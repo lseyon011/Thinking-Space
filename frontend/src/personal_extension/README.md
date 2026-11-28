@@ -34,6 +34,7 @@ when the folder is missing.
 
 - `thinkingspace-personal/` — F9 Gaps/Noticed/Study/Sim (`anuragrpatil23/Thinking-Space-Personal`), loaded by `units/privatePersonalBlock.ts`.
 - `realestate/` — Real Estate tab on the rail, route `/real-estate` (`lseyon011/Thinking-Space-Personal`), loaded by `units/privateRealEstateBlock.ts`. Setup: `git clone https://github.com/lseyon011/Thinking-Space-Personal.git realestate`.
+- `realestate/renovation.tsx` — Renovation tab (10709 Trophy Cv: Research / Design / Execution), route `/renovation`, loaded by `units/privateRenovationBlock.ts`. Its notes live in Drive, never in a repo.
 
 ## Environment
 

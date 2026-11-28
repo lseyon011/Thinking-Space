@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom'
 import {
   Bug,
   Building2,
+  Hammer,
   MoreHorizontal,
   Compass,
   FileText,
@@ -59,6 +60,7 @@ const WebullPage = lazy(() => import('./personal_extension/pages/WebullPage'))
 const PersonalToolsPage = lazy(() => import('./personal_extension/pages/PersonalToolsPage'))
 import { PrivateRealEstateBlock, REAL_ESTATE_TAB_AVAILABLE } from './personal_extension/components/lego_blocks/units/privateRealEstateBlock'
 import { PrivateOutlookBlock, OUTLOOK_TAB_AVAILABLE } from './personal_extension/components/lego_blocks/units/privateOutlookBlock'
+import { PrivateRenovationBlock, RENOVATION_TAB_AVAILABLE } from './personal_extension/components/lego_blocks/units/privateRenovationBlock'
 const StewardQueueOrch = lazy(() => import('./components/orchestrators/StewardQueueOrch'))
 const OrganizerIntegrityOrch = lazy(() => import('./components/orchestrators/OrganizerIntegrityOrch'))
 import ToolsShellBlock, { isToolsShellRoute } from './components/lego_blocks/integrations/ToolsShellBlock'
@@ -377,6 +379,8 @@ const PRIMARY_NAV_ITEMS: NavItem[] = [
   { to: '/webull', label: 'Webull', icon: WebullNavIcon, railIconClassName: 'h-[18px] w-[18px]' },
   // Private (personal_extension/realestate): only on the rail when that folder is cloned in.
   ...(REAL_ESTATE_TAB_AVAILABLE ? [{ to: '/real-estate', label: 'Real Estate', icon: Building2 }] : []),
+  // Private, same folder: the Trophy Cove renovation.
+  ...(RENOVATION_TAB_AVAILABLE ? [{ to: '/renovation', label: 'Renovation', icon: Hammer }] : []),
   // Private, same folder: the CUC email watch.
   ...(OUTLOOK_TAB_AVAILABLE ? [{ to: '/outlook', label: 'Outlook', icon: Mail }] : []),
   {
@@ -1031,6 +1035,7 @@ function App() {
       case '/new-thought':
       case '/webull':
       case '/real-estate':
+      case '/renovation':
       case '/outlook':
       case '/settings':
         return location.pathname
@@ -1899,6 +1904,7 @@ function App() {
       case '/web':
       case '/webull':
       case '/real-estate':
+      case '/renovation':
       case '/outlook':
       case '/thinking-organizer':
       case '/terminal':
@@ -3228,6 +3234,9 @@ function App() {
                   <Route path="/webull" element={<WebullPage pageLabel={webullTabLabel} />} />
                   {PrivateRealEstateBlock && (
                     <Route path="/real-estate" element={<div className="ltm-page h-full min-h-0"><PrivateRealEstateBlock /></div>} />
+                  )}
+                  {PrivateRenovationBlock && (
+                    <Route path="/renovation" element={<div className="ltm-page h-full min-h-0"><PrivateRenovationBlock /></div>} />
                   )}
                   {PrivateOutlookBlock && (
                     <Route path="/outlook" element={<div className="ltm-page h-full min-h-0"><PrivateOutlookBlock /></div>} />
