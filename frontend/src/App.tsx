@@ -5,6 +5,7 @@ import {
   Bug,
   Building2,
   Hammer,
+  Landmark,
   MoreHorizontal,
   Compass,
   FileText,
@@ -61,6 +62,7 @@ const PersonalToolsPage = lazy(() => import('./personal_extension/pages/Personal
 import { PrivateRealEstateBlock, REAL_ESTATE_TAB_AVAILABLE } from './personal_extension/components/lego_blocks/units/privateRealEstateBlock'
 import { PrivateOutlookBlock, OUTLOOK_TAB_AVAILABLE } from './personal_extension/components/lego_blocks/units/privateOutlookBlock'
 import { PrivateRenovationBlock, RENOVATION_TAB_AVAILABLE } from './personal_extension/components/lego_blocks/units/privateRenovationBlock'
+import { PrivateHomeFinanceBlock, HOME_FINANCE_TAB_AVAILABLE } from './personal_extension/components/lego_blocks/units/privateHomeFinanceBlock'
 const StewardQueueOrch = lazy(() => import('./components/orchestrators/StewardQueueOrch'))
 const OrganizerIntegrityOrch = lazy(() => import('./components/orchestrators/OrganizerIntegrityOrch'))
 import ToolsShellBlock, { isToolsShellRoute } from './components/lego_blocks/integrations/ToolsShellBlock'
@@ -381,6 +383,8 @@ const PRIMARY_NAV_ITEMS: NavItem[] = [
   ...(REAL_ESTATE_TAB_AVAILABLE ? [{ to: '/real-estate', label: 'Real Estate', icon: Building2 }] : []),
   // Private, same folder: the Trophy Cove renovation.
   ...(RENOVATION_TAB_AVAILABLE ? [{ to: '/renovation', label: 'Renovation', icon: Hammer }] : []),
+  // Private, same folder: the Trophy Cove long-term money plan.
+  ...(HOME_FINANCE_TAB_AVAILABLE ? [{ to: '/home-finance', label: 'Home Finance', icon: Landmark }] : []),
   // Private, same folder: the CUC email watch.
   ...(OUTLOOK_TAB_AVAILABLE ? [{ to: '/outlook', label: 'Outlook', icon: Mail }] : []),
   {
@@ -1036,6 +1040,7 @@ function App() {
       case '/webull':
       case '/real-estate':
       case '/renovation':
+      case '/home-finance':
       case '/outlook':
       case '/settings':
         return location.pathname
@@ -1905,6 +1910,7 @@ function App() {
       case '/webull':
       case '/real-estate':
       case '/renovation':
+      case '/home-finance':
       case '/outlook':
       case '/thinking-organizer':
       case '/terminal':
@@ -3237,6 +3243,9 @@ function App() {
                   )}
                   {PrivateRenovationBlock && (
                     <Route path="/renovation" element={<div className="ltm-page h-full min-h-0"><PrivateRenovationBlock /></div>} />
+                  )}
+                  {PrivateHomeFinanceBlock && (
+                    <Route path="/home-finance" element={<div className="ltm-page h-full min-h-0"><PrivateHomeFinanceBlock /></div>} />
                   )}
                   {PrivateOutlookBlock && (
                     <Route path="/outlook" element={<div className="ltm-page h-full min-h-0"><PrivateOutlookBlock /></div>} />
