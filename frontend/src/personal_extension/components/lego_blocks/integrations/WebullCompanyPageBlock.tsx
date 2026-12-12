@@ -1,6 +1,10 @@
+import CursorTooltipBlock from '@/components/lego_blocks/units/CursorTooltipBlock'
 import { useAppWorkAttentionBlock } from '@/components/lego_blocks/hooks/shared/useAppWorkAttentionBlock'
 import { Suspense, useMemo, useState, type ReactNode } from 'react'
-import { F9PriceChartBlock } from '../units/F9PriceChartBlock'
+import { F9PriceChartBlock, type TimedPriceBandBlock } from '../units/F9PriceChartBlock'
+import { openExternalUrlOrch } from '@/services/orchestrators/fileSystemOrch'
+import { WorkspaceWidePanelBlock } from '@/components/lego_blocks/units/ui/WorkspaceWidePanelBlock'
+import { secFilingTitleBlock, secFilingUrlBlock, type SecFilingBlock } from '@/personal_extension/services/lego_blocks/units/secFilingsBlock'
 import FileCopyMenuHostBlock, { openFileCopyMenuBlock } from '@/components/lego_blocks/integrations/FileCopyMenuBlock'
 import { ChevronRight, Download, Loader2 } from 'lucide-react'
 import TickerLogoBlock from '@/personal_extension/components/lego_blocks/units/TickerLogoBlock'
@@ -10,22 +14,12 @@ import { useEarningsCallsCompanyBlock } from '@/personal_extension/components/le
 import { useWebullTrackRecordBlock } from '@/personal_extension/components/lego_blocks/hooks/useWebullTrackRecordBlock'
 import { f9SignedMoneyKBlock, type WebullCompanyTrackRecordBlock } from '@/personal_extension/services/lego_blocks/units/webullTrackRecordBlock'
 import { F9TrackRowBlock } from '@/personal_extension/components/lego_blocks/units/F9TrackRecordPartsBlock'
-import {
-  F9FactRowBlock,
-  F9PanelBlock,
-  F9SectionLabelBlock,
-  F9SegmentedBlock,
-} from '@/personal_extension/components/lego_blocks/units/F9NativeBlock'
-import { PrivateCompanyGapsBlock, PrivateCompanyNoticedBlock } from '@/personal_extension/components/lego_blocks/units/privatePersonalBlock'
+import { WorkspaceFactRowBlock, WorkspacePanelBlock, WorkspaceSectionLabelBlock, WorkspaceSegmentedBlock } from '@/components/lego_blocks/units/ui/WorkspacePartsBlock'
+import { PrivateFeedDropsBlock, PrivateCompanyGapsBlock, PrivateCompanyNoticedBlock, PrivateCompanyPanelsBlock, readPrivateSecFilingBlock } from '@/personal_extension/components/lego_blocks/units/privatePersonalBlock'
 import { valueLineDueBlock, valueLineIssueLabelBlock, valueLineIssueRowsBlock, type ValueLineIssueRowBlock, type WebullResearchFileBlock, type WebullResearchGroupBlock } from '@/personal_extension/services/lego_blocks/units/webullCompanyDossierBlock'
-import type { WebullClosedPositionBlock } from '@/personal_extension/services/lego_blocks/units/webullClosedPositionsBlock'
-import { useWebullClosedPositionsBlock } from '@/personal_extension/components/lego_blocks/hooks/useWebullClosedPositionsBlock'
-import { useGapPositionLinksBlock } from '@/personal_extension/components/lego_blocks/hooks/useGapPositionLinksBlock'
-import { gapsForPositionBlock, type GapPositionLinkBlock } from '@/personal_extension/services/lego_blocks/units/webullGapLinkMatchBlock'
-import { GapChipsBlock } from '@/personal_extension/components/lego_blocks/units/GapChipsBlock'
+import { useSyncedPriceBlock } from '@/personal_extension/components/lego_blocks/hooks/useSyncedPriceBlock'
 import { cn } from '@/lib/utils'
 
-const OBSERVATION_PREVIEW_BLOCK = 1
 
 type PriceWindowBlock = '1m' | '1y' | '2y' | 'all'
 const PRICE_WINDOW_DAYS_BLOCK: Record<PriceWindowBlock, number> = { '1m': 31, '1y': 365, '2y': 730, all: Number.POSITIVE_INFINITY }
@@ -57,13 +51,17 @@ interface WebullCompanyPageBlockProps {
   costShare: number | null
   /** Last Webull price for the stock; falls back to prices.csv. */
   livePrice: number | null
+  /** When livePrice was fetched (ISO); a price without it is treated as undated. */
+  livePriceAsOf?: string | null
   holding: WebullCompanyHoldingBlock | null
   positionCount: number
   /** The positions table and its controls, owned by the workspace; none for a company you don't hold. */
   positionsSlot?: ReactNode
   positionsActions?: ReactNode
-  /** The name an account goes by, for the closed positions table under the open ones. */
-  accountLabel?: (accountId: string | null, accountNumber: string | null) => string | null
+  /** The same table over the company's closed positions, and how many there are. */
+  closedSlot?: ReactNode
+  closedActions?: ReactNode
+  closedCount?: number
   /** The quiet status line under the side panel: sync time, warnings, tags, diagnostics. */
   footer?: ReactNode
   onOpenFile: (path: string) => void
@@ -78,95 +76,6 @@ function formatDateBlock(iso: string | null): string {
   const date = new Date(`${iso.slice(0, 10)}T12:00:00`)
   if (Number.isNaN(date.getTime())) return iso
   return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-}
-
-function moneyBlock(value: number | null): string {
-  if (value === null) return '—'
-  return `$${Math.round(value).toLocaleString('en-US')}`
-}
-
-/**
- * Closed positions, latest first: what each cost and what it was worth the
- * last time a sync saw it open. That is the last value before it closed, not
- * the sale price; the track record has what the statements say it came back with.
- */
-function ClosedPositionsTableBlock({ rows, gapLinks, accountLabel, filePath, onOpenFile }: {
-  rows: WebullClosedPositionBlock[]
-  gapLinks: GapPositionLinkBlock[]
-  accountLabel?: (accountId: string | null, accountNumber: string | null) => string | null
-  filePath: ((row: WebullClosedPositionBlock) => string) | null
-  onOpenFile: (path: string) => void
-}) {
-  const total = rows.reduce((sum, row) => sum + (row.result ?? 0), 0)
-  const counted = rows.filter(row => row.result !== null).length
-  return (
-    <F9PanelBlock className="overflow-x-auto">
-      <table className="w-full min-w-[640px] border-collapse text-left text-[13px] tabular-nums">
-        <thead className="[&_th]:whitespace-nowrap [&_th]:border-b-[0.5px] [&_th]:border-[#E5E5EA] [&_th]:px-3 [&_th]:py-2 [&_th]:text-[11px] [&_th]:font-medium [&_th]:text-zinc-500 dark:[&_th]:border-zinc-800">
-          <tr>
-            <th className="!pl-4">Position</th>
-            <th>Account</th>
-            <th>Gap</th>
-            <th className="text-right">Qty</th>
-            <th className="text-right">Cost</th>
-            <th className="text-right" title="Its value the last time a sync saw it open">Last value</th>
-            <th className="text-right">Result</th>
-            <th className="!pr-4 text-right" title="About when it closed: the last time a sync saw it">Closed</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map(row => (
-            <tr
-              key={row.fileName}
-              onClick={filePath ? () => onOpenFile(filePath(row)) : undefined}
-              className={cn('[&>td]:border-b-[0.5px] [&>td]:border-[#EFEFF2] [&>td]:px-3 [&>td]:py-2 last:[&>td]:border-b-0 dark:[&>td]:border-zinc-800/70', filePath && 'cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-800/50')}
-            >
-              <td className="!pl-4">
-                <div className="font-medium text-zinc-900 dark:text-zinc-100">
-                  {row.kind === 'stock' ? row.symbol : `${row.symbol} ${row.strike ?? ''} ${row.kind}`}
-                </div>
-                <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                  {row.kind === 'stock' ? 'Stock' : `Expires ${formatDateBlock(row.expiry)}`}
-                </div>
-              </td>
-              <td className="text-zinc-500 dark:text-zinc-400">{accountLabel?.(row.accountId, row.accountNumber) ?? '—'}</td>
-              <td>
-                <GapChipsBlock
-                  onOpen={onOpenFile}
-                  gaps={gapsForPositionBlock(gapLinks, {
-                    id: row.webullId,
-                    symbol: row.symbol,
-                    instrumentType: row.kind === 'stock' ? 'STOCK' : 'OPTION',
-                    optionType: row.kind === 'stock' ? null : row.kind,
-                    optionExpireDate: row.expiry,
-                    optionExercisePrice: row.strike,
-                  })}
-                />
-              </td>
-              <td className="text-right">{row.quantity ?? '—'}</td>
-              <td className="text-right">{moneyBlock(row.cost)}</td>
-              <td className="text-right">{moneyBlock(row.lastValue)}</td>
-              <td className={cn('text-right', row.result !== null && (row.result >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'))}>
-                {row.result === null ? '—' : `${row.result >= 0 ? '+' : '−'}${moneyBlock(Math.abs(row.result))}`}
-              </td>
-              <td className="!pr-4 text-right text-zinc-500 dark:text-zinc-400">{formatDateBlock(row.closedOn)}</td>
-            </tr>
-          ))}
-        </tbody>
-        {counted > 1 && (
-          <tfoot>
-            <tr className="[&>td]:border-t-[0.5px] [&>td]:border-[#E5E5EA] [&>td]:px-3 [&>td]:py-2 dark:[&>td]:border-zinc-800">
-              <td colSpan={6} className="!pl-4 text-[12px] text-zinc-500 dark:text-zinc-400">Together, {counted} with a known cost</td>
-              <td className={cn('text-right font-medium', total >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600 dark:text-red-400')}>
-                {`${total >= 0 ? '+' : '−'}${moneyBlock(Math.abs(total))}`}
-              </td>
-              <td />
-            </tr>
-          </tfoot>
-        )}
-      </table>
-    </F9PanelBlock>
-  )
 }
 
 type ValueLinePanelStateBlock = ReturnType<typeof useValueLineCompanyBlock>
@@ -339,20 +248,200 @@ function EarningsCallsRowBlock({ calls, sync, expanded, onToggle, onOpenFile }: 
   )
 }
 
-// Research lives in the side panel: Value Line and the earnings calls first,
-// then each research folder folds out its files.
-function ResearchPanelBlock({ reports, calls, callsSync, groups, valueLine, onOpenFile }: {
+const monthLabelBlock = (month: string) => new Date(`${month}-15T12:00:00`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
+// "Oct 30" this year, "Oct 30, 2025" before
+const shortDayBlock = (day: string) => new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(day.slice(0, 4) === String(new Date().getFullYear()) ? {} : { year: 'numeric' }) })
+
+/** A row of the research panel that folds out a list: its label, what is newest, and a count. */
+function FoldRowBlock({ label, newest, count, expanded, onToggle, onOpenOnly, onContextMenu, children }: {
+  label: string
+  newest: string
+  count: number
+  expanded: boolean
+  onToggle: () => void
+  /** With a single item: open it instead of folding out */
+  onOpenOnly?: () => void
+  onContextMenu?: (event: React.MouseEvent) => void
+  children: React.ReactNode
+}) {
+  const folds = count > 1 || !onOpenOnly
+  return (
+    <div className="border-b border-zinc-200/70 last:border-b-0 dark:border-zinc-800">
+      <button
+        type="button"
+        aria-expanded={folds ? expanded : undefined}
+        onClick={() => (folds ? onToggle() : onOpenOnly?.())}
+        onContextMenu={onContextMenu}
+        className="ltm-motion-fast flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-[13px] transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/60"
+      >
+        <span className="truncate">{label}</span>
+        <span className="flex shrink-0 items-center gap-1 text-zinc-500 dark:text-zinc-400">
+          {newest}
+          {count > 1 && <span className="tabular-nums text-zinc-400"> · {count}</span>}
+          {folds && <ChevronRight className={cn('h-3.5 w-3.5 opacity-60 transition-transform', expanded && 'rotate-90')} />}
+        </span>
+      </button>
+      {expanded && <ul className="max-h-80 overflow-y-auto pb-1.5">{children}</ul>}
+    </div>
+  )
+}
+
+const FOLD_ITEM_CLASS = 'flex w-full items-baseline gap-2 px-4 py-1.5 pl-7 text-left text-xs text-zinc-600 transition-colors hover:bg-zinc-50 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800/60'
+
+// The SEC filings the sync lists (filings.csv). Reports (annual, quarterly,
+// the proxy) first; the news (8-K, 6-K) folded under them, since a foreign
+// company files dozens. Each opens in the app as a note, fetched the first time.
+const NEWS_FORMS_BLOCK = new Set(['8-K', '6-K'])
+
+function FilingItemBlock({ f, state, onRead }: { f: SecFilingBlock; state: 'idle' | 'reading' | string; onRead: () => void }) {
+  const { title, covers } = secFilingTitleBlock(f)
+  const failed = state !== 'idle' && state !== 'reading'
+  return (
+    <li>
+      <button type="button" onClick={onRead} disabled={state === 'reading'} title={`Read it here (form ${f.form})`} className={cn(FOLD_ITEM_CLASS, 'items-start')}>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-zinc-800 dark:text-zinc-200">{title}</span>
+          {(covers || state === 'reading' || failed) && (
+            <span className={cn('block truncate text-[11px]', failed ? 'text-red-600 dark:text-red-400' : 'text-zinc-500 dark:text-zinc-400')}>
+              {state === 'reading' ? 'Fetching from the SEC…' : failed ? state : covers}
+            </span>
+          )}
+        </span>
+        <span className="shrink-0 text-right">
+          <span className="block tabular-nums text-zinc-500 dark:text-zinc-400">{shortDayBlock(f.date)}</span>
+          <span className="block text-[10.5px] text-zinc-400 dark:text-zinc-500">{f.form}</span>
+        </span>
+      </button>
+    </li>
+  )
+}
+
+function SecFilingsRowBlock({ filings, companyFolder, ticker, expanded, onToggle, onOpenFile }: {
+  filings: SecFilingBlock[]
+  companyFolder: string | null
+  ticker: string
+  expanded: boolean
+  onToggle: () => void
+  onOpenFile: (path: string) => void
+}) {
+  const [states, setStates] = useState<Record<string, string>>({})
+  const [newsOpen, setNewsOpen] = useState(false)
+  if (filings.length === 0) return null
+  const reports = filings.filter(f => !NEWS_FORMS_BLOCK.has(f.form))
+  const news = filings.filter(f => NEWS_FORMS_BLOCK.has(f.form))
+  const read = (f: SecFilingBlock) => {
+    const key = f.accession
+    setStates(s => ({ ...s, [key]: 'reading' }))
+    void (companyFolder ? readPrivateSecFilingBlock(companyFolder, ticker, f) : Promise.resolve(null))
+      .then((path) => {
+        if (path) onOpenFile(path)
+        else void openExternalUrlOrch(secFilingUrlBlock(f))
+        setStates(s => ({ ...s, [key]: 'idle' }))
+      })
+      .catch((err: unknown) => setStates(s => ({ ...s, [key]: `Could not fetch it: ${err instanceof Error ? err.message : String(err)}` })))
+  }
+  const item = (f: SecFilingBlock) => <FilingItemBlock key={`${f.accession}-${f.document}`} f={f} state={states[f.accession] ?? 'idle'} onRead={() => read(f)} />
+  const newest = reports[0] ?? filings[0]
+  return (
+    <FoldRowBlock label="SEC filings" newest={`${secFilingTitleBlock(newest).title} · ${shortDayBlock(newest.date)}`} count={filings.length} expanded={expanded} onToggle={onToggle}>
+      {reports.map(item)}
+      {news.length > 0 && (
+        <li>
+          <button type="button" onClick={() => setNewsOpen(v => !v)} aria-expanded={newsOpen} className={cn(FOLD_ITEM_CLASS, 'items-center text-zinc-500 dark:text-zinc-400')}>
+            <span className="flex-1">Company news <span className="tabular-nums text-zinc-400">{news.length}</span></span>
+            <ChevronRight className={cn('h-3 w-3 opacity-60 transition-transform', newsOpen && 'rotate-90')} />
+          </button>
+        </li>
+      )}
+      {newsOpen && news.map(item)}
+    </FoldRowBlock>
+  )
+}
+
+// The annual reports in the vault: each year's 10-K as text, and the booklet to shareholders
+function AnnualReportsRowBlock({ reports, expanded, onToggle, onOpenFile }: { reports: WebullResearchFileBlock[]; expanded: boolean; onToggle: () => void; onOpenFile: (path: string) => void }) {
+  if (reports.length === 0) return null
+  return (
+    <FoldRowBlock
+      label="Annual reports"
+      newest={reports[0].name.slice(0, 4)}
+      count={reports.length}
+      expanded={expanded}
+      onToggle={onToggle}
+      onOpenOnly={() => onOpenFile(reports[0].path)}
+      onContextMenu={(event) => openFileCopyMenuBlock(event, { kind: 'folder', path: folderOfBlock(reports[0].path) })}
+    >
+      {reports.map(r => (
+        <li key={r.path}>
+          <button type="button" onClick={() => onOpenFile(r.path)} onContextMenu={(event) => openFileCopyMenuBlock(event, { kind: 'file', path: r.path })} className={FOLD_ITEM_CLASS}>
+            <span className="w-10 shrink-0 tabular-nums text-zinc-800 dark:text-zinc-200">{r.name.slice(0, 4)}</span>
+            <span className="min-w-0 flex-1 truncate">{/annual report/i.test(r.name) ? 'Annual report to shareholders' : `Annual report (form ${r.name.slice(5)})`}</span>
+          </button>
+        </li>
+      ))}
+    </FoldRowBlock>
+  )
+}
+
+// The option prices the sync records each trading day, a file a month
+function OptionPricesRowBlock({ months, expanded, onToggle, onOpenFile, onShowTable }: { months: WebullResearchFileBlock[]; expanded: boolean; onToggle: () => void; onOpenFile: (path: string) => void; onShowTable?: () => void }) {
+  if (months.length === 0) return null
+  // With the private folder: this company's row of the Drops table, in a side panel
+  if (onShowTable) {
+    return (
+      <div className="border-b border-zinc-200/70 last:border-b-0 dark:border-zinc-800">
+        <button type="button" onClick={onShowTable} className="ltm-motion-fast flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-[13px] transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/60">
+          <span className="truncate">Options</span>
+          <span className="flex shrink-0 items-center gap-1 text-zinc-500 dark:text-zinc-400">
+            {monthLabelBlock(months[0].name)}
+            <ChevronRight className="h-3.5 w-3.5 opacity-60" />
+          </span>
+        </button>
+      </div>
+    )
+  }
+  return (
+    <FoldRowBlock
+      label="Option prices"
+      newest={monthLabelBlock(months[0].name)}
+      count={months.length}
+      expanded={expanded}
+      onToggle={onToggle}
+      onOpenOnly={() => onOpenFile(months[0].path)}
+      onContextMenu={(event) => openFileCopyMenuBlock(event, { kind: 'folder', path: folderOfBlock(months[0].path) })}
+    >
+      {months.map(m => (
+        <li key={m.path}>
+          <button type="button" onClick={() => onOpenFile(m.path)} onContextMenu={(event) => openFileCopyMenuBlock(event, { kind: 'file', path: m.path })} className={FOLD_ITEM_CLASS}>
+            {monthLabelBlock(m.name)}
+          </button>
+        </li>
+      ))}
+    </FoldRowBlock>
+  )
+}
+
+// Research lives in the side panel: Value Line, the earnings calls, the annual
+// reports, the SEC's filings and the option prices first, then each research
+// folder folds out its files.
+function ResearchPanelBlock({ reports, calls, filings, annualReports, optionMonths, companyFolder, ticker, callsSync, groups, valueLine, onOpenFile }: {
+  companyFolder: string | null
+  ticker: string
   reports: WebullResearchFileBlock[]
   calls: WebullResearchFileBlock[]
+  filings: SecFilingBlock[]
+  annualReports: WebullResearchFileBlock[]
+  optionMonths: WebullResearchFileBlock[]
   callsSync: { checking: boolean; notCovered: boolean }
   groups: WebullResearchGroupBlock[]
   valueLine: ValueLinePanelStateBlock
   onOpenFile: (path: string) => void
 }) {
   const [openGroup, setOpenGroup] = useState<string | null>(null)
+  const [dropsOpen, setDropsOpen] = useState(false)
   const toggle = (label: string) => setOpenGroup(prev => (prev === label ? null : label))
   return (
-    <F9PanelBlock id="webull-company-research" className="scroll-mt-4 overflow-hidden">
+    <WorkspacePanelBlock id="webull-company-research" className="scroll-mt-4 overflow-hidden">
       <ValueLineRowBlock
         reports={reports}
         valueLine={valueLine}
@@ -366,6 +455,15 @@ function ResearchPanelBlock({ reports, calls, callsSync, groups, valueLine, onOp
         expanded={openGroup === 'Earnings calls'}
         onToggle={() => toggle('Earnings calls')}
         onOpenFile={onOpenFile}
+      />
+      <AnnualReportsRowBlock reports={annualReports} expanded={openGroup === 'Annual reports'} onToggle={() => toggle('Annual reports')} onOpenFile={onOpenFile} />
+      <SecFilingsRowBlock filings={filings} companyFolder={companyFolder} ticker={ticker} expanded={openGroup === 'SEC filings'} onToggle={() => toggle('SEC filings')} onOpenFile={onOpenFile} />
+      <OptionPricesRowBlock
+        months={optionMonths}
+        expanded={openGroup === 'Option prices'}
+        onToggle={() => toggle('Option prices')}
+        onOpenFile={onOpenFile}
+        onShowTable={PrivateFeedDropsBlock && ticker ? () => setDropsOpen(true) : undefined}
       />
       {groups.map(group => {
         const expanded = openGroup === group.label
@@ -403,7 +501,12 @@ function ResearchPanelBlock({ reports, calls, callsSync, groups, valueLine, onOp
           </div>
         )
       })}
-    </F9PanelBlock>
+      {dropsOpen && PrivateFeedDropsBlock && (
+        <WorkspaceWidePanelBlock title={`${ticker} in Drops`} subtitle="Its row of the Drops table: the drop, the valuation, and the calls 4 to 24 months out" onClose={() => setDropsOpen(false)}>
+          <Suspense fallback={null}><PrivateFeedDropsBlock groups={{}} only={ticker} /></Suspense>
+        </WorkspaceWidePanelBlock>
+      )}
+    </WorkspacePanelBlock>
   )
 }
 
@@ -417,7 +520,7 @@ function TrackRecordPanelBlock({ record, reportPath, onOpenFile }: {
 }) {
   const through = new Date(`${record.throughStatement}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
   return (
-    <F9PanelBlock className="px-4 py-3.5 text-[13px]">
+    <WorkspacePanelBlock className="px-4 py-3.5 text-[13px]">
       <div className="flex items-baseline justify-between gap-2">
         <span className="font-semibold">Track record</span>
         <span className="text-xs text-zinc-400" title="From the Webull statements; re-run webull_statements_to_csv.py for newer ones">through {through}</span>
@@ -444,7 +547,7 @@ function TrackRecordPanelBlock({ record, reportPath, onOpenFile }: {
           Full history ›
         </button>
       )}
-    </F9PanelBlock>
+    </WorkspacePanelBlock>
   )
 }
 
@@ -454,11 +557,14 @@ export default function WebullCompanyPageBlock({
   executionRoot,
   costShare,
   livePrice,
+  livePriceAsOf = null,
   holding,
   positionCount,
   positionsSlot,
   positionsActions,
-  accountLabel,
+  closedSlot,
+  closedActions,
+  closedCount = 0,
   footer,
   onOpenFile,
 }: WebullCompanyPageBlockProps) {
@@ -466,23 +572,54 @@ export default function WebullCompanyPageBlock({
   const callsSync = useEarningsCallsCompanyBlock(executionRoot, ticker)
   const { dossier, loading, error } = useWebullCompanyDossierBlock(executionRoot, ticker, companyName, valueLine.fetchedCount + callsSync.fetchedCount)
   const { record: trackRecord, reportPath } = useWebullTrackRecordBlock(executionRoot, ticker)
-  const closedPositions = useWebullClosedPositionsBlock(executionRoot, ticker)
+  const syncedPrice = useSyncedPriceBlock(executionRoot, ticker)
   // Time studying the company is filed in its folder.
   const workRef = useAppWorkAttentionBlock(executionRoot ? `${executionRoot}/${ticker.toUpperCase()}/company` : null, `${ticker.toUpperCase()} company page`)
-  const gapLinks = useGapPositionLinksBlock(executionRoot)
+  const [privateChartBands, setPrivateChartBands] = useState<TimedPriceBandBlock[]>([])
+  const [positionsTab, setPositionsTab] = useState<'open' | 'closed'>('open')
   const [priceWindow, setPriceWindow] = useState<PriceWindowBlock>('2y')
-  const [observationsExpanded, setObservationsExpanded] = useState(false)
+  const [priceChart, setPriceChart] = useState<'price' | 'range'>('price')
 
   const study = dossier?.study ?? null
   const range = study?.currentRange ?? null
   const prices = useMemo(() => dossier?.prices ?? [], [dossier?.prices])
   const lastClose = prices.length > 0 ? prices[prices.length - 1] : null
-  const price = livePrice ?? lastClose?.price ?? null
+  // The 52-week high from the daily closes, as the Drops page shows it: how far
+  // below it the price is, when it was, and how many trading days since.
+  const yearHigh = useMemo(() => {
+    if (prices.length === 0) return null
+    const last = prices[prices.length - 1].date
+    const d = new Date(`${last}T12:00:00`)
+    d.setFullYear(d.getFullYear() - 1)
+    const from = d.toISOString().slice(0, 10)
+    let best: { date: string; price: number; index: number } | null = null
+    prices.forEach((point, index) => {
+      if (point.date >= from && (!best || point.price > best.price)) best = { date: point.date, price: point.price, index }
+    })
+    if (!best) return null
+    const b = best as { date: string; price: number; index: number }
+    return { price: b.price, date: b.date, daysAgo: prices.length - 1 - b.index }
+  }, [prices])
+  // One price for the whole page: the newest dated one. A live quote taken
+  // after the Webull account was last read wins; otherwise the Webull price
+  // wins only when it is at least as new as the latest daily close.
+  const current = useMemo((): { price: number; date: string | null; from: string | null } | null => {
+    const clock = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : null)
+    const quote = syncedPrice?.live && syncedPrice.at ? syncedPrice : null
+    if (quote && (!lastClose || quote.day > lastClose.date) && (livePrice === null || !livePriceAsOf || Date.parse(quote.at!) > Date.parse(livePriceAsOf))) {
+      return { price: quote.price, date: quote.day, from: `Live quote, ${clock(quote.at)}` }
+    }
+    const liveDay = livePriceAsOf ? livePriceAsOf.slice(0, 10) : null
+    const webull = { price: livePrice ?? 0, date: liveDay, from: livePriceAsOf ? `Webull, ${clock(livePriceAsOf)}` : 'Webull' }
+    if (livePrice !== null && (!lastClose || (liveDay !== null && liveDay >= lastClose.date))) return webull
+    if (lastClose) return { price: lastClose.price, date: lastClose.date, from: `Close of ${formatDateBlock(lastClose.date)}` }
+    return livePrice !== null ? webull : null
+  }, [livePrice, livePriceAsOf, lastClose, syncedPrice])
+  const price = current?.price ?? null
+  // Older than four days (a weekend plus a holiday): shown, but marked, and no range verdict.
+  const priceStale = current?.date ? Date.now() - Date.parse(`${current.date}T23:59:59`) > 4 * 86_400_000 : current !== null
   const mid = range ? (range.low + range.high) / 2 : null
   const fromMid = price !== null && mid ? price - mid : null
-  const rangeState = price !== null && range
-    ? (price < range.low ? 'Below range' : price > range.high ? 'Above range' : 'In range')
-    : null
   const rangePosition = price !== null && range && range.high > range.low
     ? Math.min(1, Math.max(0, (price - range.low) / (range.high - range.low)))
     : null
@@ -497,19 +634,19 @@ export default function WebullCompanyPageBlock({
   }, [priceWindow, prices])
 
   const reports = dossier?.valueLineReports ?? []
-  const observations = dossier?.observations ?? []
-  const visibleObservations = observationsExpanded ? observations : observations.slice(0, OBSERVATION_PREVIEW_BLOCK)
   const sublineParts = [
     ticker ? displayName : null,
     costShare !== null ? `Held · ${(costShare * 100).toFixed(costShare >= 0.1 ? 0 : 1)}% of cost` : dossier && !study ? 'Not studied yet' : 'Watchlist',
-    rangeState,
   ].filter(Boolean)
 
   return (
     <div ref={workRef} className="grid gap-5 pb-12 lg:grid-cols-[minmax(0,1fr)_minmax(290px,340px)]">
       <FileCopyMenuHostBlock />
       <div className="flex min-w-0 flex-col gap-5">
-      <header id="webull-company-overview" className="scroll-mt-4 flex flex-wrap items-end justify-between gap-4">
+      <header id="webull-company-overview" className="scroll-mt-4 flex flex-col gap-3">
+        {/* The update stamp gets its own row, so the name and the price start on the same line beneath it */}
+        {footer && <div className="flex justify-end">{footer}</div>}
+        <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex min-w-0 items-center gap-3.5">
           {executionRoot && ticker && <TickerLogoBlock ticker={ticker} executionRoot={executionRoot} className="h-11 w-11 shadow-[0_0_0_0.5px_rgba(0,0,0,0.08)]" />}
           <div className="min-w-0">
@@ -517,67 +654,117 @@ export default function WebullCompanyPageBlock({
             <p className="mt-0.5 text-[13px] text-zinc-500 dark:text-zinc-400">{sublineParts.join(' · ')}</p>
           </div>
         </div>
-        {(price !== null || footer) && (
+        {price !== null && (
           <div className="flex flex-col items-end text-right tabular-nums">
-            {footer && <div className="mb-1.5">{footer}</div>}
             {price !== null && (<>
-            <p className="text-[26px] font-semibold leading-tight">{formatPriceBlock(price)}</p>
-            <p className="text-[13px] text-zinc-500 dark:text-zinc-400">
-              {fromMid !== null && mid ? (
-                <span className={cn(fromMid >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400')}>
-                  {fromMid >= 0 ? '+' : '−'}{Math.abs((fromMid / mid) * 100).toFixed(1)}% · {fromMid >= 0 ? '+' : '−'}{formatPriceBlock(Math.abs(fromMid))} from range mid
-                </span>
-              ) : null}
-              {livePrice === null && lastClose && <span className="ml-1.5">as of {formatDateBlock(lastClose.date)}</span>}
-            </p>
+            <p className="text-[26px] font-semibold leading-tight" title={current?.from ?? undefined}>{formatPriceBlock(price)}</p>
+            {/* Two small stacks side by side, as the Drops table sets a row: the figure, then
+                what it is and what it is measured against in grey. Hover either for the dollars. */}
+            {((fromMid !== null && mid && range) || (yearHigh && yearHigh.price > 0 && price < yearHigh.price)) && (
+              <div className="mt-3 flex items-start justify-end gap-7 text-right">
+                {fromMid !== null && mid && range ? (
+                  <CursorTooltipBlock instant content={`${fromMid >= 0 ? '+' : '−'}${formatPriceBlock(Math.abs(fromMid))} from your range mid of ${formatPriceBlock(mid)}`}>
+                    <div className="cursor-default">
+                      <p className={cn('text-[15px] font-medium leading-tight', fromMid >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400')}>
+                        {fromMid >= 0 ? '+' : '−'}{Math.abs(Math.round((fromMid / mid) * 100))}%
+                      </p>
+                      <p className="text-[10px] leading-snug text-zinc-500 dark:text-zinc-400">{fromMid >= 0 ? 'above' : 'below'} your range</p>
+                      <p className="text-[10px] leading-snug text-zinc-500 dark:text-zinc-400">{formatPriceBlock(range.low)} to {formatPriceBlock(range.high)}</p>
+                    </div>
+                  </CursorTooltipBlock>
+                ) : null}
+                {yearHigh && yearHigh.price > 0 && price < yearHigh.price && (
+                  <CursorTooltipBlock instant content={`−${formatPriceBlock(yearHigh.price - price)} from the high of ${formatPriceBlock(yearHigh.price)}`}>
+                    <div className="cursor-default">
+                      <p className="text-[15px] font-medium leading-tight text-red-600 dark:text-red-400">−{Math.round((1 - price / yearHigh.price) * 100)}%</p>
+                      <p className="text-[10px] leading-snug text-zinc-500 dark:text-zinc-400">below its high</p>
+                      <p className="text-[10px] leading-snug text-zinc-500 dark:text-zinc-400">
+                        {formatPriceBlock(yearHigh.price)} on {new Date(`${yearHigh.date}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                      </p>
+                      {yearHigh.daysAgo > 0 && (
+                        <p className="text-[10px] leading-snug text-zinc-500 dark:text-zinc-400">{yearHigh.daysAgo} trading {yearHigh.daysAgo === 1 ? 'day' : 'days'} ago</p>
+                      )}
+                    </div>
+                  </CursorTooltipBlock>
+                )}
+              </div>
+            )}
+            {(priceStale || !current?.date) && (
+              <p className="text-[13px] font-medium text-amber-600 dark:text-amber-400">
+                {current?.date ? `Price from ${formatDateBlock(current.date)} · stale` : 'Price date unknown'}
+              </p>
+            )}
             </>)}
           </div>
         )}
+        </div>
       </header>
 
       {error && <p className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
       {loading && !dossier && <div className="h-1 w-full animate-pulse rounded-full bg-gradient-to-r from-transparent via-primary/40 to-transparent" />}
 
-      <F9PanelBlock className="flex flex-1 flex-col p-4">
+      <WorkspacePanelBlock className="flex flex-1 flex-col p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <span className="text-[13px] font-semibold">Price</span>
-          <F9SegmentedBlock
+          {PrivateCompanyPanelsBlock && executionRoot && ticker
+            ? <WorkspaceSegmentedBlock ariaLabel="Price chart" value={priceChart} onChange={setPriceChart} options={[{ value: 'price' as const, label: 'Price' }, { value: 'range' as const, label: '365-day range' }]} />
+            : <span className="text-[13px] font-semibold">Price</span>}
+          <WorkspaceSegmentedBlock
             ariaLabel="Price window"
             value={priceWindow}
             onChange={setPriceWindow}
             options={[{ value: '1m', label: '1M' }, { value: '1y', label: '1Y' }, { value: '2y', label: '2Y' }, { value: 'all', label: 'All' }]}
           />
         </div>
-        {chartPoints.length > 1 ? (
+        {priceChart === 'range' && PrivateCompanyPanelsBlock && executionRoot && ticker ? (
+          <Suspense fallback={null}>
+            <PrivateCompanyPanelsBlock slot="price-range" windowFrom={chartPoints[0]?.date ?? null} ticker={ticker} executionRoot={executionRoot} prices={prices} livePrice={null} studyFrontmatter={null} onOpenFile={onOpenFile} />
+          </Suspense>
+        ) : chartPoints.length > 1 ? (
           <div
             className="flex min-h-[260px] flex-1"
             onContextMenu={(event) => { if (executionRoot && ticker) openFileCopyMenuBlock(event, { kind: 'file', path: `${executionRoot.replace(/\/+$/, '')}/${ticker}/prices.csv` }) }}
           >
-            <F9PriceChartBlock points={chartPoints} range={range} bands={dossier?.bands?.bands ?? []} idKey={ticker || 'company'} />
+            <F9PriceChartBlock points={chartPoints} range={range} bands={dossier?.bands?.bands ?? []} timedBands={privateChartBands} idKey={ticker || 'company'} />
           </div>
         ) : (
           <p className="py-10 text-center text-sm text-zinc-500">{dossier ? 'No prices yet: they fill in with the next daily pass (Feed → Sources → Prices).' : 'Loading…'}</p>
         )}
-      </F9PanelBlock>
+      </WorkspacePanelBlock>
 
       </div>
 
       <div className="flex min-w-0 flex-col gap-4 lg:row-start-1 lg:col-start-2">
         {holding && (
-          <F9PanelBlock className="flex-1 px-5 pb-3 pt-[18px] text-[13px]">
+          <WorkspacePanelBlock className="flex-1 px-5 pb-3 pt-[18px] text-[13px]">
             <p className="font-semibold">Holding</p>
             <p className="mt-2.5 text-2xl font-semibold tabular-nums">{holding.totalCost}</p>
             <p className="mb-1.5 mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">Total cost · {holding.portfolioShare} of portfolio</p>
-            <F9FactRowBlock divided label="Stock" value={holding.stockCost} sub={`${holding.stockShare} of cost`} />
-            <F9FactRowBlock label="Options" value={holding.optionCost} sub={`${holding.optionShare} of cost`} />
-            <F9FactRowBlock divided label="Open P/L" value={holding.pl} sub={holding.plReturn} tone={holding.plTone} />
-            <F9FactRowBlock label="Stock P/L" value={holding.stockPl} sub={holding.stockPlReturn} tone={holding.stockPlTone} />
-            <F9FactRowBlock label="Options P/L" value={holding.optionPl} sub={holding.optionPlReturn} tone={holding.optionPlTone} />
-          </F9PanelBlock>
+            <WorkspaceFactRowBlock divided label="Stock" value={holding.stockCost} sub={`${holding.stockShare} of cost`} />
+            <WorkspaceFactRowBlock label="Options" value={holding.optionCost} sub={`${holding.optionShare} of cost`} />
+            <WorkspaceFactRowBlock divided label="Open P/L" value={holding.pl} sub={holding.plReturn} tone={holding.plTone} />
+            <WorkspaceFactRowBlock label="Stock P/L" value={holding.stockPl} sub={holding.stockPlReturn} tone={holding.stockPlTone} />
+            <WorkspaceFactRowBlock label="Options P/L" value={holding.optionPl} sub={holding.optionPlReturn} tone={holding.optionPlTone} />
+          </WorkspacePanelBlock>
         )}
       </div>
 
       <div className="min-w-0 space-y-5">
+      {PrivateCompanyPanelsBlock && executionRoot && ticker && (
+        <Suspense fallback={null}>
+          <PrivateCompanyPanelsBlock
+            slot="main"
+            ticker={ticker}
+            executionRoot={executionRoot}
+            prices={prices}
+            livePrice={current && current.date ? { price: current.price, date: current.date } : null}
+            studyFrontmatter={study?.rawFrontmatter ?? null}
+            studyFilePath={study?.filePath ?? null}
+            onOpenFile={onOpenFile}
+            onChartBands={setPrivateChartBands}
+          />
+        </Suspense>
+      )}
+
       {PrivateCompanyGapsBlock && executionRoot && ticker && (
         <section id="webull-company-gaps" className="scroll-mt-4">
           <Suspense fallback={null}>
@@ -594,25 +781,28 @@ export default function WebullCompanyPageBlock({
         </section>
       )}
 
-      {positionsSlot && (
-        <section id="webull-company-positions" className="scroll-mt-4">
-          <F9SectionLabelBlock trailing={positionsActions}>Positions · {positionCount}</F9SectionLabelBlock>
-          {positionsSlot}
-        </section>
-      )}
+      {(positionsSlot || (closedSlot && closedCount > 0)) && (() => {
+        // Open and closed positions are one table with two tabs.
+        const hasClosed = Boolean(closedSlot) && closedCount > 0
+        const tab = !positionsSlot ? 'closed' : hasClosed ? positionsTab : 'open'
+        return (
+          <section id="webull-company-positions" className="scroll-mt-4">
+            <WorkspaceSectionLabelBlock trailing={tab === 'open' ? positionsActions : closedActions}>
+              <WorkspaceSegmentedBlock
+                ariaLabel="Open or closed positions"
+                value={tab}
+                onChange={setPositionsTab}
+                options={[
+                  ...(positionsSlot ? [{ value: 'open' as const, label: 'Open', count: positionCount }] : []),
+                  ...(hasClosed ? [{ value: 'closed' as const, label: 'Closed', count: closedCount }] : []),
+                ]}
+              />
+            </WorkspaceSectionLabelBlock>
+            {tab === 'open' ? positionsSlot : closedSlot}
+          </section>
+        )
+      })()}
 
-      {closedPositions.length > 0 && (
-        <section id="webull-company-closed-positions" className="scroll-mt-4">
-          <F9SectionLabelBlock>Closed · {closedPositions.length}</F9SectionLabelBlock>
-          <ClosedPositionsTableBlock
-            rows={closedPositions}
-            gapLinks={gapLinks}
-            accountLabel={accountLabel}
-            filePath={executionRoot ? (row) => `${executionRoot}/${ticker.toUpperCase()}/archived_positions/${row.fileName}` : null}
-            onOpenFile={onOpenFile}
-          />
-        </section>
-      )}
 
 
       </div>
@@ -620,7 +810,7 @@ export default function WebullCompanyPageBlock({
       <aside aria-label={`${ticker} details`} className="flex min-w-0 flex-col gap-4 self-start">
         {trackRecord && <TrackRecordPanelBlock record={trackRecord} reportPath={reportPath} onOpenFile={onOpenFile} />}
 
-        <F9PanelBlock id="webull-company-study" className="scroll-mt-4 px-4 py-3.5 text-[13px]">
+        <WorkspacePanelBlock id="webull-company-study" className="scroll-mt-4 px-4 py-3.5 text-[13px]">
           <div className="flex items-center justify-between">
             <span className="font-semibold">Study</span>
             {study && <button type="button" onClick={() => onOpenFile(study.filePath)} className="text-xs text-sky-600 hover:text-sky-700 dark:text-sky-400">Open</button>}
@@ -651,44 +841,27 @@ export default function WebullCompanyPageBlock({
                 </dd>
                 <dt className="text-zinc-500">Last updated</dt><dd>{formatDateBlock(study.lastUpdated)}</dd>
               </dl>
+              {PrivateCompanyPanelsBlock && executionRoot && ticker && (
+                <Suspense fallback={null}>
+                  <PrivateCompanyPanelsBlock slot="study" ticker={ticker} executionRoot={executionRoot} prices={prices} livePrice={null} studyFrontmatter={study.rawFrontmatter} onOpenFile={onOpenFile} />
+                </Suspense>
+              )}
               <button type="button" onClick={() => onOpenFile(study.filePath)} className="mt-2.5 text-xs text-sky-600 hover:text-sky-700 dark:text-sky-400">Read full study ›</button>
             </>
           ) : (
             <p className="mt-1 text-zinc-500">{dossier ? `No study record for ${ticker} yet.` : 'Loading…'}</p>
           )}
-        </F9PanelBlock>
+        </WorkspacePanelBlock>
 
-        <F9PanelBlock id="webull-company-observations" className="scroll-mt-4 px-4 py-3.5 text-[13px]">
-          <div className="flex items-center justify-between">
-            <span className="font-semibold">Observations</span>
-            <span className="text-xs text-zinc-500 tabular-nums">{observations.length || ''}</span>
-          </div>
-          {visibleObservations.length > 0 ? (
-            <div className="mt-1.5 space-y-3">
-              {visibleObservations.map(entry => (
-                <div key={entry.date}>
-                  <p className="text-xs text-zinc-500">{formatDateBlock(entry.date)}</p>
-                  <p className={cn('mt-0.5 whitespace-pre-line text-xs leading-relaxed', !observationsExpanded && 'line-clamp-4')}>{entry.body}</p>
-                </div>
-              ))}
-              <div className="flex gap-4 text-xs">
-                {observations.length > OBSERVATION_PREVIEW_BLOCK && (
-                  <button type="button" onClick={() => setObservationsExpanded(prev => !prev)} className="text-sky-600 hover:text-sky-700 dark:text-sky-400">
-                    {observationsExpanded ? 'Show latest only' : 'Show all ›'}
-                  </button>
-                )}
-                {dossier?.observationsPath && (
-                  <button type="button" onClick={() => onOpenFile(dossier.observationsPath!)} className="text-sky-600 hover:text-sky-700 dark:text-sky-400">Open file</button>
-                )}
-              </div>
-            </div>
-          ) : (
-            <p className="mt-1 text-zinc-500">{dossier ? 'No observations yet.' : 'Loading…'}</p>
-          )}
-        </F9PanelBlock>
+        {/* Its own card under the study: levels change more often than a study, and companies without one need them too. */}
+        {PrivateCompanyPanelsBlock && executionRoot && ticker && (
+          <Suspense fallback={null}>
+            <PrivateCompanyPanelsBlock slot="levels" ticker={ticker} executionRoot={executionRoot} prices={prices} livePrice={null} studyFrontmatter={study?.rawFrontmatter ?? null} onOpenFile={onOpenFile} />
+          </Suspense>
+        )}
 
-        {dossier && (dossier.researchFolderPath || reports.length > 0 || dossier.earningsCalls.length > 0 || valueLine.available) && (
-          <ResearchPanelBlock reports={reports} calls={dossier.earningsCalls} callsSync={callsSync} groups={dossier.researchGroups} valueLine={valueLine} onOpenFile={onOpenFile} />
+        {dossier && (dossier.researchFolderPath || reports.length > 0 || dossier.earningsCalls.length > 0 || dossier.filings.length > 0 || dossier.optionMonths.length > 0 || valueLine.available) && (
+          <ResearchPanelBlock reports={reports} calls={dossier.earningsCalls} filings={dossier.filings} annualReports={dossier.annualReports} optionMonths={dossier.optionMonths} companyFolder={executionRoot && ticker ? `${executionRoot.replace(/\/+$/, '')}/${ticker}` : null} ticker={ticker} callsSync={callsSync} groups={dossier.researchGroups} valueLine={valueLine} onOpenFile={onOpenFile} />
         )}
       </aside>
     </div>

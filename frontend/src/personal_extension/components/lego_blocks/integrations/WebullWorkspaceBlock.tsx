@@ -1,9 +1,10 @@
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { closedPositionsBlock } from '@/personal_extension/services/lego_blocks/units/webullClosedPositionsBlock'
+import { privateSetCompanyIgnoredBlock as setCompanyIgnoredBlock } from '@/personal_extension/components/lego_blocks/units/privatePersonalBlock'
 import { BookOpen, ChevronRight, Binoculars, Crosshair, Eye, EyeOff, History, Rss, Wallet, type LucideIcon } from 'lucide-react'
-import {
-  dispatchWebullSidebarChromeStateBlock,
-  Webull_SIDEBAR_CHROME_TOGGLE_EVENT_BLOCK,
-} from '@/personal_extension/services/lego_blocks/units/webullSidebarChromeBlock'
+import { webullSidebarChromeBlock } from '@/personal_extension/services/lego_blocks/units/webullSidebarChromeBlock'
+import { WorkspaceShellBlock, WORKSPACE_GROUND_CLASS_BLOCK } from '@/components/lego_blocks/integrations/WorkspaceShellBlock'
+import { useWorkspaceShellBlock } from '@/components/lego_blocks/hooks/useWorkspaceShellBlock'
 import BacklogListBlock from '@/components/lego_blocks/integrations/BacklogListBlock'
 import { chipColorClassBlock, type ChipColorBlock } from '@/services/lego_blocks/units/chipColorBlock'
 import NodeDetailPanelBlock from '@/components/lego_blocks/integrations/NodeDetailPanelBlock'
@@ -11,16 +12,23 @@ import WebullCompanyPageBlock, { type WebullCompanyHoldingBlock } from './Webull
 import { useGapPositionLinksBlock } from '@/personal_extension/components/lego_blocks/hooks/useGapPositionLinksBlock'
 import { gapsForPositionBlock } from '@/personal_extension/services/lego_blocks/units/webullGapLinkMatchBlock'
 import { GapChipsBlock } from '@/personal_extension/components/lego_blocks/units/GapChipsBlock'
+import { useWebullAccountNamesBlock } from '@/personal_extension/components/lego_blocks/hooks/useWebullAccountNamesBlock'
+import { resolveAccountNamesBlock } from '@/personal_extension/services/lego_blocks/units/webullAccountNamesBlock'
+import { PositionBoughtCellBlock } from '@/personal_extension/components/lego_blocks/units/PositionBoughtCellBlock'
+import { daysAheadBlock } from '@/personal_extension/services/lego_blocks/units/daysAheadBlock'
+import { usePositionBoughtBlock } from '@/personal_extension/components/lego_blocks/hooks/usePositionBoughtBlock'
+import { positionBoughtKeyBlock, positionBoughtViewBlock } from '@/personal_extension/services/lego_blocks/units/webullPositionBoughtBlock'
 import WebullOverallPageBlock from './WebullOverallPageBlock'
 import WebullSidebarBlock from './WebullSidebarBlock'
+import { F9SyncLineBlock, openF9SyncPanelBlock } from '../units/F9SyncLineBlock'
 import { useWebullCompanyUniverseBlock } from '@/personal_extension/components/lego_blocks/hooks/useWebullCompanyUniverseBlock'
-import { useValueLinePassBlock } from '@/personal_extension/components/lego_blocks/hooks/useValueLinePassBlock'
+import { loadF9SyncEngineBlock } from '@/personal_extension/components/lego_blocks/hooks/useF9AppSyncBlock'
 import type { WebullUniverseCompanyBlock } from '@/personal_extension/services/lego_blocks/units/webullCompanyUniverseBlock'
-import { F9_PANEL_CLASS_BLOCK } from '@/personal_extension/components/lego_blocks/units/F9NativeBlock'
+import { WORKSPACE_PANEL_CLASS_BLOCK } from '@/components/lego_blocks/units/ui/WorkspacePartsBlock'
 import { scanWebullStudyVaultBlock } from '@/personal_extension/services/lego_blocks/integrations/webullStudyVaultBlock'
 import TickerLogoBlock from '@/personal_extension/components/lego_blocks/units/TickerLogoBlock'
 import WebullFeedBlock from './WebullFeedBlock'
-import { PrivateGapsBlock, PrivateNoticedBlock, PrivateSimBlock, PrivateStudyBlock } from '../units/privatePersonalBlock'
+import { type PrivateWhatIfBreakdownBlock, PrivateCompanyPanelsBlock, PrivateCompanyWhatIfBlock, PrivatePositionMarkBlock, PrivatePositionPanelBlock, PrivateGapsBlock, PrivateNoticedBlock, PrivateSimBlock, PrivateStudyBlock } from '../units/privatePersonalBlock'
 import ScrollableZoomSurfaceBlock from '@/components/lego_blocks/integrations/ScrollableZoomSurfaceBlock'
 import { TagDisclosureButtonBlock, TagListEditorBlock } from '@/components/lego_blocks/integrations/TagManagerBlock'
 import type { BacklogRowColumnBlock } from '@/components/lego_blocks/units/BacklogRowColumnsBlock'
@@ -28,14 +36,8 @@ import { Button } from '@/components/lego_blocks/units/ui/button'
 import OverflowMenuButtonBlock from '@/components/lego_blocks/units/ui/OverflowMenuButtonBlock'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/lego_blocks/units/ui/card'
 import { cn } from '@/lib/utils'
-import { useUILayoutBlock } from '@/components/lego_blocks/hooks/shared/useUILayoutBlock'
-import { useIosSidebarSwipeBlock } from '@/components/lego_blocks/hooks/shared/useIosSidebarSwipeBlock'
-import { useNativeBackHandlerBlock } from '@/components/lego_blocks/hooks/shared/useNativeBackHandlerBlock'
-import { isCapacitorNative } from '@/services/lego_blocks/integrations/fsBlock'
-import {
-  pushNativeWithForwardBlock,
-  setNativeNavigationStackBlock,
-} from '@/services/lego_blocks/units/topChromeNativeBridgeBlock'
+import { InlineEditorBlock, preloadInlineEditorBlock, type InlineEditorBlockHandle } from '@/components/kit'
+import { useAppWorkAttentionBlock } from '@/components/lego_blocks/hooks/shared/useAppWorkAttentionBlock'
 import { getAllNodes, type NodeRecord } from '@/services/lego_blocks/integrations/dbBlock'
 import { STORAGE_KEYS, getJsonStorageItem, setJsonStorageItem } from '@/services/orchestrators/storageOrch'
 import {
@@ -58,6 +60,15 @@ import type {
 } from '@/personal_extension/services/orchestrators/webullExecutionOrch'
 
 type WebullSubtabIdBlock = 'overall' | 'study' | 'sim' | 'noticed' | 'gaps' | 'feed'
+
+const WEBULL_SUBTAB_WORK_TITLE_BLOCK: Record<WebullSubtabIdBlock, string> = {
+  overall: 'Overall',
+  study: 'Study',
+  sim: 'Sim',
+  noticed: 'Noticed',
+  gaps: 'Gaps',
+  feed: 'Feed',
+}
 
 interface WebullSubtabBlock {
   id: WebullSubtabIdBlock
@@ -96,7 +107,6 @@ interface WebullWorkspaceBlockProps {
     accountPositionsLegacy: string | null
     assetsAccount: string | null
     assetsPositions: string | null
-    marketQuotes: string | null
   }
   selectedAccount: WebullSelectedAccountOrch | null
   accounts: WebullAccountSnapshotOrch[]
@@ -105,7 +115,6 @@ interface WebullWorkspaceBlockProps {
   accountPositionsLegacy: unknown | null
   assetsAccount: unknown | null
   assetsPositions: unknown | null
-  marketQuotes: unknown | null
   warnings: string[]
   attempts: string[]
   executionRoot: string | null
@@ -358,6 +367,7 @@ function formatRuntimeLabelBlock(value: WebullRuntimeSurfaceOrch | null): string
 }
 
 const SYNTHETIC_NODE_TIMESTAMP_BLOCK = '1970-01-01T00:00:00.000Z'
+const CLOSED_PAGE_SIZE_BLOCK = 50
 
 function asRecordArrayBlock(value: unknown): Array<Record<string, unknown>> {
   if (Array.isArray(value)) {
@@ -577,77 +587,44 @@ interface WebullAccountLabelEntryBlock {
   label: string
   accountId: string | null
   accountNumber: string | null
+  accountClass: string | null
 }
 
-// Friendly personal-account display names. These are now derived primarily from
-// the stable Webull `account_class` / `account_label` carried on each account, so
-// labels follow account identity rather than discovery order (which previously
-// crossed the two labels whenever Webull returned accounts in a different order).
-// The order-based list below is only a last-resort fallback for accounts that
-// arrive without any class/label; any account beyond it falls back to "Account N".
-const PERSONAL_WEBULL_ACCOUNT_CLASS_LABELS_BLOCK: Record<string, string> = {
-  ROTH_IRA: 'Roth IRA',
-  INDIVIDUAL_CASH: 'Individual Cash',
-  TRADITIONAL_IRA: 'Traditional IRA',
-  MARGIN: 'Margin',
-}
-const PERSONAL_WEBULL_ACCOUNT_LABELS_BLOCK = ['Individual Cash', 'Roth IRA']
-
-// Resolve a friendly label for a single account, preferring stable identity
-// (account_class, then Webull's own account_label) and only falling back to the
-// discovery-order list when neither is present.
-function resolveFriendlyAccountLabelBlock(
-  account: { accountClass?: string | null; accountLabel?: string | null },
-  orderIndex: number,
-): string {
-  const normalizedClass = (account.accountClass ?? '').trim().toUpperCase()
-  if (normalizedClass && PERSONAL_WEBULL_ACCOUNT_CLASS_LABELS_BLOCK[normalizedClass]) {
-    return PERSONAL_WEBULL_ACCOUNT_CLASS_LABELS_BLOCK[normalizedClass]
-  }
-  const apiLabel = (account.accountLabel ?? '').trim()
-  if (apiLabel) return apiLabel
-  return PERSONAL_WEBULL_ACCOUNT_LABELS_BLOCK[orderIndex] ?? `Account ${orderIndex + 1}`
-}
-
+// What each account is called: the name set in Settings → Webull → Accounts,
+// else the one from Webull's account type (webullAccountNamesBlock). Keyed by
+// account identity, never by the order Webull lists them in.
 function buildAccountLabelEntriesBlock(
   accounts: WebullAccountSnapshotOrch[],
   selectedAccount: WebullSelectedAccountOrch | null,
+  customNames: Record<string, string>,
 ): WebullAccountLabelEntryBlock[] {
   const sourceAccounts = accounts.length > 0
     ? accounts.map((snapshot) => snapshot.account)
     : (selectedAccount ? [selectedAccount] : [])
-  const seen = new Set<string>()
-  const entries: WebullAccountLabelEntryBlock[] = []
-
-  for (const account of sourceAccounts) {
-    const accountId = firstStringBlock(account.accountId) || null
-    const accountNumber = firstStringBlock(account.accountNumber) || null
-    if (!accountId && !accountNumber) continue
-    const dedupeKey = `${accountId ?? ''}::${accountNumber ?? ''}`
-    if (seen.has(dedupeKey)) continue
-    seen.add(dedupeKey)
-    entries.push({
-      label: resolveFriendlyAccountLabelBlock(account, entries.length),
-      accountId,
-      accountNumber,
-    })
-  }
-
-  return entries
+  return resolveAccountNamesBlock(sourceAccounts.map(account => ({
+    accountId: firstStringBlock(account.accountId) || null,
+    accountNumber: firstStringBlock(account.accountNumber) || null,
+    accountClass: firstStringBlock(account.accountClass) || null,
+    accountLabel: firstStringBlock(account.accountLabel) || null,
+  })), customNames).map(a => ({ label: a.name, accountId: a.accountId, accountNumber: a.accountNumber, accountClass: a.accountClass }))
 }
 
-function resolveAccountLabelBlock(
+function resolveAccountEntryBlock(
   accountLabels: WebullAccountLabelEntryBlock[],
   accountId: unknown,
   accountNumber: unknown,
-): string | null {
+): WebullAccountLabelEntryBlock | null {
   const normalizedAccountId = firstStringBlock(accountId) || null
   const normalizedAccountNumber = firstStringBlock(accountNumber) || null
   for (const entry of accountLabels) {
-    if (normalizedAccountId && entry.accountId === normalizedAccountId) return entry.label
-    if (normalizedAccountNumber && entry.accountNumber === normalizedAccountNumber) return entry.label
+    if (normalizedAccountId && entry.accountId === normalizedAccountId) return entry
+    if (normalizedAccountNumber && entry.accountNumber === normalizedAccountNumber) return entry
   }
   return null
+}
+
+function resolveAccountLabelBlock(accountLabels: WebullAccountLabelEntryBlock[], accountId: unknown, accountNumber: unknown): string | null {
+  return resolveAccountEntryBlock(accountLabels, accountId, accountNumber)?.label ?? null
 }
 
 function formatAccountDescriptorBlock(entry: WebullAccountLabelEntryBlock): string {
@@ -655,10 +632,10 @@ function formatAccountDescriptorBlock(entry: WebullAccountLabelEntryBlock): stri
   return suffix ? `${entry.label} (${suffix})` : entry.label
 }
 
-// Pastel account chip colors: Roth IRA = bright amber, Individual Cash (and any other) = soft blue.
-function accountPillClassBlock(label: string | null): string {
+// Pastel account chip colors by account type, so a renamed account keeps its color: Roth IRA = bright amber, any other = soft blue.
+function accountPillClassBlock(accountClass: string | null): string {
   const base = 'inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium'
-  const color: ChipColorBlock = label === 'Roth IRA' ? 'amber' : 'sky'
+  const color: ChipColorBlock = (accountClass ?? '').toUpperCase() === 'ROTH_IRA' ? 'amber' : 'sky'
   return `${base} ${chipColorClassBlock(color)}`
 }
 
@@ -1088,39 +1065,19 @@ export default function WebullWorkspaceBlock({
   onOpenNodeFile,
   onOpenFileForReading,
 }: WebullWorkspaceBlockProps) {
-  const { layout } = useUILayoutBlock()
-  const isIos = layout.surface === 'capacitor-ios'
-  const isIPhoneIosSurface = isIos && layout.mode === 'phone'
 
   // iPhone list/detail: Webull sidebar (subtabs + companies + add) is the
   // list page; tapping a subtab or company pushes into its content view.
   // Back returns to list. Add-company input stays in the list.
-  const [phonePickedItem, setPhonePickedItem] = useState(false)
-  const phoneListMode = isIPhoneIosSurface && !phonePickedItem
-  const phoneDetailMode = isIPhoneIosSurface && phonePickedItem
-  useNativeBackHandlerBlock({
-    active: phoneDetailMode,
-    onBack: () => setPhonePickedItem(false),
+  const shell = useWorkspaceShellBlock({
+    route: '/webull',
+    chrome: webullSidebarChromeBlock,
+    label: 'webull',
+    collapsedStorageKey: Webull_SIDE_TABS_COLLAPSED_STORAGE_KEY_BLOCK,
+    // F9 stays mounted while another tab is in front, so it keeps its button's state.
+    releaseChromeOnUnmount: false,
   })
-  const pushDetailIfPhone = useCallback((mutation: () => void) => {
-    if (!(isCapacitorNative() && isIPhoneIosSurface)) {
-      mutation()
-      return
-    }
-    void (async () => {
-      try {
-        await setNativeNavigationStackBlock(['/webull'])
-        await pushNativeWithForwardBlock('/webull', () => {
-          mutation()
-          setPhonePickedItem(true)
-        })
-      } catch (err) {
-        console.warn('[Webull] phone push failed, falling back', err)
-        mutation()
-        setPhonePickedItem(true)
-      }
-    })()
-  }, [isIPhoneIosSurface])
+  const { phoneListMode, select: pushDetailIfPhone } = shell
 
   const allWarnings = [...warnings, ...executionSyncWarnings]
   const overallRows = useMemo(() => {
@@ -1132,10 +1089,6 @@ export default function WebullWorkspaceBlock({
     [accountBalanceLegacy, assetsAccount],
   )
   const [preserveOverallContext, setPreserveOverallContext] = useState(false)
-  const [sideTabsCollapsed, setSideTabsCollapsed] = useState(() => {
-    if (typeof window === 'undefined') return false
-    return window.localStorage.getItem(Webull_SIDE_TABS_COLLAPSED_STORAGE_KEY_BLOCK) === '1'
-  })
   const [companyOrder, setCompanyOrder] = useState<string[]>(() => readPersistedCompanyOrderBlock())
   const [showArchivedByDefault, setShowArchivedByDefault] = useState<boolean>(() => readPersistedShowArchivedDefaultBlock())
   const [archivedOverrides, setArchivedOverrides] = useState<Record<string, boolean>>(() => readPersistedArchivedOverridesBlock())
@@ -1195,26 +1148,6 @@ export default function WebullWorkspaceBlock({
     return () => { cancelled = true }
   }, [executionRoot])
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return
-    window.localStorage.setItem(Webull_SIDE_TABS_COLLAPSED_STORAGE_KEY_BLOCK, sideTabsCollapsed ? '1' : '0')
-  }, [sideTabsCollapsed])
-
-  useEffect(() => {
-    dispatchWebullSidebarChromeStateBlock({
-      enabled: true,
-      collapsed: sideTabsCollapsed,
-      label: 'webull',
-    })
-  }, [sideTabsCollapsed])
-
-  useEffect(() => {
-    const handler = () => setSideTabsCollapsed(prev => !prev)
-    window.addEventListener(Webull_SIDEBAR_CHROME_TOGGLE_EVENT_BLOCK, handler)
-    return () => window.removeEventListener(Webull_SIDEBAR_CHROME_TOGGLE_EVENT_BLOCK, handler)
-  }, [])
-
-  const handleToggleSidebar = useCallback(() => setSideTabsCollapsed(prev => !prev), [])
   // Stable callbacks for BacklogListBlock — without these, the inline arrows
   // at the call sites broke React.memo on BacklogListBlock and forced the
   // full hierarchy list to re-render on every parent render.
@@ -1251,12 +1184,6 @@ export default function WebullWorkspaceBlock({
       </div>
     )
   }, [backlogLayoutEditMode, executionRoot, isArchivedVisibleForTickerBlock, toggleArchivedOverrideForTicker])
-  useIosSidebarSwipeBlock({
-    isIos,
-    isOpen: !sideTabsCollapsed,
-    keyboardVisible: layout.keyboardVisible,
-    onToggle: handleToggleSidebar,
-  })
 
   const selectedCompany = useMemo(
     () => executionOverview?.companies.find((company) => company.companyTicker === activeCompanyTicker) ?? null,
@@ -1294,10 +1221,13 @@ export default function WebullWorkspaceBlock({
       if ((executionOverview?.companies.length ?? 0) > 0) return executionOverview?.companies ?? []
       return buildFallbackCompaniesFromOverallRowsBlock(overallRows)
     })()
-    const mapped = sourceCompanies.map(company => ({
-      ...company,
-      positions: sortWebullPositionsAscendingBlock(company.positions),
-    }))
+    const mapped = sourceCompanies
+      // The overall table is what's held: a company with nothing open (all of it closed, or only history) isn't a row
+      .filter(company => showCompanyView || company.positions.some(p => normalizePositionStatusBlock(p.status) !== 'archived'))
+      .map(company => ({
+        ...company,
+        positions: sortWebullPositionsAscendingBlock(company.positions),
+      }))
     if (companyOrder.length === 0 || showCompanyView) return mapped
     const indexByTicker = new Map<string, number>()
     companyOrder.forEach((ticker, idx) => { indexByTicker.set(ticker.toUpperCase(), idx) })
@@ -1454,8 +1384,86 @@ export default function WebullWorkspaceBlock({
     }
   }, [companiesForTable, executionRoot, isArchivedVisibleForTickerBlock, tickerToCompanyName])
 
+  // Closed positions ride the same table as the open ones: one section, newest
+  // close first. A company's page lists all of its own; Overall lists every
+  // company's, fifty at a time (each row's sale is worked out once it is shown).
+  const [closedShown, setClosedShown] = useState(CLOSED_PAGE_SIZE_BLOCK)
+  const closedTableModel = useMemo(() => {
+    const companies = showCompanyView ? (selectedCompany ? [selectedCompany] : []) : (executionOverview?.companies ?? [])
+    const all = companies.flatMap((company) => {
+      const companyTicker = company.companyTicker.toUpperCase()
+      const archived = company.positions.filter(p => normalizePositionStatusBlock(p.status) === 'archived')
+      const byFile = new Map(archived.map(p => [p.fileName, p]))
+      // Copies of one position (older syncs named the file differently) are folded into one row
+      return closedPositionsBlock(archived).flatMap((row) => {
+        const position = byFile.get(row.fileName)
+        return position ? [{ row, position, companyTicker }] : []
+      })
+    })
+    all.sort((a, b) => (b.row.closedOn ?? '').localeCompare(a.row.closedOn ?? '') || a.row.fileName.localeCompare(b.row.fileName))
+    const shown = showCompanyView ? all : all.slice(0, closedShown)
+    const root = executionRoot?.replace(/\/+$/, '') ?? 'webull'
+    const programUuid = showCompanyView && selectedCompany
+      ? `webull-closed-${normalizeKeyFragmentBlock(selectedCompany.companyTicker.toUpperCase())}`
+      : 'webull-closed-all'
+    const nodes: NodeRecord[] = shown.map(({ row, position, companyTicker }, index) => {
+      const uuid = `webull-closed-pos-${normalizeKeyFragmentBlock(companyTicker)}-${normalizeKeyFragmentBlock(row.fileName)}`
+      return {
+        uuid,
+        key: uuid,
+        title: positionTitleFromSummaryBlock(position),
+        type: 'epic',
+        level: 1,
+        parent: programUuid,
+        parentUuid: programUuid,
+        parentType: 'program',
+        filePath: `${root}/${companyTicker}/archived_positions/${row.fileName}`,
+        projectRoot: executionRoot ?? 'webull-execution',
+        tags: normalizeTagListBlock(['webull', 'execution', companyTicker.toLowerCase(), ...(position.tags ?? [])]),
+        projectPresetTags: normalizeTagListBlock(position.projectPresetTags ?? []),
+        relatedNodes: (position.relatedNodes ?? []).map(path => path.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')).filter(Boolean),
+        status: 'archived',
+        sortOrder: index,
+        createdAt: SYNTHETIC_NODE_TIMESTAMP_BLOCK,
+        updatedAt: SYNTHETIC_NODE_TIMESTAMP_BLOCK,
+        metadata: {
+          webull_company_ticker: companyTicker,
+          webull_position_file_name: row.fileName,
+          webull_position_status: 'archived',
+          webull_linked_idea_id: position.linkedIdeaId ?? '',
+          webull_position_quantity: position.quantity ?? '',
+          webull_position_payload: positionPayloadFromSummaryBlock(position),
+          webull_closed_on: row.closedOn ?? '',
+          webull_closed_cost: row.cost,
+          webull_closed_last_value: row.lastValue,
+          webull_closed_result: row.result,
+        },
+      } satisfies NodeRecord
+    })
+    const program: NodeRecord = {
+      uuid: programUuid,
+      key: programUuid,
+      title: showCompanyView && selectedCompany
+        ? `${tickerToCompanyName.get(selectedCompany.companyTicker.toUpperCase()) ?? selectedCompany.companyTicker.toUpperCase()} Closed`
+        : 'Closed positions',
+      type: 'program',
+      level: 0,
+      filePath: (showCompanyView && selectedCompany?.indexFilePath) || `${root}/closed`,
+      projectRoot: executionRoot ?? 'webull-execution',
+      tags: ['webull', 'execution'],
+      status: 'active',
+      createdAt: SYNTHETIC_NODE_TIMESTAMP_BLOCK,
+      // The table keeps a section's rows until the section changes: this is what tells it the rows did
+      updatedAt: new Date(all.length * 100_000 + shown.length).toISOString(),
+      metadata: {},
+    }
+    return { programs: nodes.length > 0 ? [program] : [], nodes, total: all.length }
+  }, [closedShown, executionOverview, executionRoot, selectedCompany, showCompanyView, tickerToCompanyName])
+
 
   const [detailPanelNodeId, setDetailPanelNodeId] = useState<string | null>(null)
+  // A position opened by its file (a closed row on the company page), when the private position panel is present.
+  const [positionPanelPath, setPositionPanelPath] = useState<string | null>(null)
   const [projectPresetTagsByRoot, setProjectPresetTagsByRoot] = useState<WebullProjectPresetTagsByRootBlock>(
     () => getJsonStorageItem<WebullProjectPresetTagsByRootBlock>(STORAGE_KEYS.webullProjectPresetTags, {}),
   )
@@ -1784,9 +1792,14 @@ export default function WebullWorkspaceBlock({
     setDetailPanelNodeId(null)
   }, [backlogTableModel.nodeByUuid, detailPanelNodeId])
 
+  const { accounts: namedAccounts } = useWebullAccountNamesBlock(executionRoot, fetchedAt)
+  const customAccountNames = useMemo(
+    () => Object.fromEntries(namedAccounts.filter(a => a.custom && a.accountNumber).map(a => [a.accountNumber as string, a.name])),
+    [namedAccounts],
+  )
   const accountLabelEntries = useMemo(
-    () => buildAccountLabelEntriesBlock(accounts, selectedAccount),
-    [accounts, selectedAccount],
+    () => buildAccountLabelEntriesBlock(accounts, selectedAccount, customAccountNames),
+    [accounts, selectedAccount, customAccountNames],
   )
 
   // A position's name as two lines: "$300 Call" over its raw symbol, or the
@@ -1803,16 +1816,30 @@ export default function WebullWorkspaceBlock({
       ? `$${Number(option[2])} ${option[4] === 'CALL' ? 'Call' : 'Put'}`
       : raw
     const sub = option ? raw : instrumentType === 'EQUITY' || instrumentType === 'STOCK' ? 'Stock' : (instrumentType ? instrumentType.charAt(0) + instrumentType.slice(1).toLowerCase() : null)
+    const ref = backlogTableModel.positionRefByNodeUuid.get(node.uuid)
+    const root = executionRoot?.replace(/\/+$/, '')
+    const Mark = PrivatePositionMarkBlock
+    // A closed row carries its own file; an open one is found through the table
+    const markPath = metadata.webull_position_status === 'archived' && metadata.webull_closed_on !== undefined
+      ? node.filePath ?? null
+      : ref && root ? `${root}/${ref.companyTicker}/positions/${ref.fileName}` : null
     return (
       <>
-        <span className="block">{name}</span>
+        <span className="block">
+          {name}
+          {Mark && markPath && <Suspense fallback={null}><Mark filePath={markPath} /></Suspense>}
+        </span>
         {sub && <span className="block text-[11px] text-zinc-500 dark:text-zinc-400">{sub}</span>}
       </>
     )
-  }, [])
+  }, [backlogTableModel.positionRefByNodeUuid, executionRoot])
 
   // Which gap holds each position, from the gaps' positions logs
-  const gapLinks = useGapPositionLinksBlock(executionRoot)
+  // Read again after the table's own refresh, and whenever a gap's positions change
+  const gapLinks = useGapPositionLinksBlock(executionRoot, fetchedAt)
+  const positionBought = usePositionBoughtBlock(executionRoot, fetchedAt)
+  // The company what-if's answer, position by position, while a price is asked in it
+  const [whatIfBreakdown, setWhatIfBreakdown] = useState<PrivateWhatIfBreakdownBlock | null>(null)
   const openGapFile = onOpenFileForReading ?? onOpenNodeFile
   const webullRowColumns = useMemo<BacklogRowColumnBlock[]>(() => {
     return [
@@ -1847,21 +1874,18 @@ export default function WebullWorkspaceBlock({
           const expiry = firstStringBlock(payload?.option_expire_date).slice(0, 10)
             || ((node.title ?? '').match(/-(\d{4}-\d{2}-\d{2})-(?:CALL|PUT)$/)?.[1] ?? '')
           if (!expiry) return null
-          const days = Math.round((Date.parse(`${expiry}T00:00:00`) - new Date().setHours(0, 0, 0, 0)) / 86_400_000)
-          // Weekdays from tomorrow through expiry; market holidays aren't subtracted.
-          let businessDays = 0
-          for (let i = 1; i <= days; i += 1) {
-            const day = new Date(Date.parse(`${expiry}T12:00:00`) - (days - i) * 86_400_000).getDay()
-            if (day !== 0 && day !== 6) businessDays += 1
-          }
+          // Counted the one way every what-if counts it
+          const { calendar: days, trading: businessDays } = daysAheadBlock(expiry)
           return (
             <span className="block leading-tight">
               <span className="block tabular-nums">
                 {new Date(`${expiry}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
               </span>
-              <span className={cn('block text-[11px] tabular-nums', days <= 30 ? 'text-amber-600 dark:text-amber-400' : 'text-zinc-500 dark:text-zinc-400')}>
-                {days < 0 ? 'expired' : days === 0 ? 'today' : `in ${days}d · ${businessDays} business days`}
-              </span>
+              {metadata.webull_position_status !== 'archived' && (
+                <span className={cn('block text-[11px] tabular-nums', days <= 30 ? 'text-amber-600 dark:text-amber-400' : 'text-zinc-500 dark:text-zinc-400')}>
+                  {days < 0 ? 'expired' : days === 0 ? 'today' : `in ${days}d · ${businessDays} business days`}
+                </span>
+              )}
             </span>
           )
         },
@@ -1934,12 +1958,66 @@ export default function WebullWorkspaceBlock({
           return formatCurrencyFromUnknownBlock(payload?.last_price)
         },
       },
+      // What the company what-if asks, for each position: shown only while a price is asked
+      ...(whatIfBreakdown ? [{
+        id: 'what-if',
+        label: `If ${whatIfBreakdown.label}`,
+        widthClassName: 'w-[9rem]',
+        align: 'right' as const,
+        render: (node: Parameters<BacklogRowColumnBlock['render']>[0]) => {
+          // The company row: all of them together
+          let r: { worth: number; made: number } | undefined
+          let paid = 0
+          if (node.type === 'program') {
+            r = whatIfBreakdown.total
+            paid = whatIfBreakdown.paid
+          } else if (node.type === 'epic') {
+            const payload = asMetadataRecordBlock(node).webull_position_payload as Record<string, unknown> | undefined
+            const id = firstStringBlock(payload?.id).split('::').pop() ?? ''
+            r = id ? whatIfBreakdown.byId[id] : undefined
+            paid = r ? r.worth - r.made : 0
+          }
+          if (!r) return null
+          const tone = r.made >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'
+          return (
+            <span className={cn('block leading-tight tabular-nums', node.type === 'program' && 'font-semibold')} title={`Worth about ${formatCurrencyBlock(r.worth)}, against ${formatCurrencyBlock(paid)} paid`}>
+              <span className={cn('block', tone)}>{r.made >= 0 ? '+' : '−'}{formatCurrencyBlock(Math.abs(r.made))}</span>
+              {paid > 0 && <span className={cn('block text-[11px] font-normal', tone)}>{r.made >= 0 ? '+' : '−'}{Math.abs((r.made / paid) * 100).toFixed(Math.abs(r.made / paid) < 0.1 ? 1 : 0)}%</span>}
+            </span>
+          )
+        },
+      }] : []),
+      // When it was bought: each buy still held, when there were several
+      {
+        id: 'bought',
+        label: 'Bought',
+        widthClassName: 'w-[8.5rem]',
+        align: 'right',
+        render: (node) => {
+          if (node.type !== 'epic') return null
+          const metadata = asMetadataRecordBlock(node)
+          const payload = metadata.webull_position_payload as Record<string, unknown> | undefined
+          if (!payload) return null
+          const type = firstStringBlock(payload.instrument_type).toUpperCase()
+          if (type === 'CASH') return null
+          const key = positionBoughtKeyBlock({
+            account: firstStringBlock(payload.account_number, payload.accountNumber) || null,
+            symbol: firstStringBlock(payload.symbol) || null,
+            isOption: type === 'OPTION' || Boolean(firstStringBlock(payload.option_expire_date)),
+            strike: firstStringBlock(payload.option_exercise_price) || null,
+            right: firstStringBlock(payload.option_type) || null,
+            expiry: firstStringBlock(payload.option_expire_date) || null,
+          })
+          const view = positionBoughtViewBlock(key ? positionBought[key] : undefined, readNumberFromRecordBlock(metadata, 'webull_position_quantity'))
+          return <PositionBoughtCellBlock view={view} />
+        },
+      },
       // Last, beside Status: which gap holds the position
       {
         id: 'gap',
         label: 'Gap',
         widthClassName: 'w-[8rem]',
-        align: 'left',
+        align: 'right',
         render: (node) => {
           if (node.type !== 'epic') return null
           const payload = asMetadataRecordBlock(node).webull_position_payload as Record<string, unknown> | undefined
@@ -1956,7 +2034,84 @@ export default function WebullWorkspaceBlock({
         },
       },
     ]
-  }, [accountLabelEntries, gapLinks, openGapFile])
+  }, [accountLabelEntries, gapLinks, openGapFile, positionBought, whatIfBreakdown])
+
+  // The closed tab is the same table with the columns a closed position has:
+  // what it sold for and how it came out, in place of today's price and P/L.
+  const closedRowColumns = useMemo<BacklogRowColumnBlock[]>(() => {
+    const shared = (id: string) => webullRowColumns.find(column => column.id === id)!
+    const SaleCell = PrivateCompanyPanelsBlock
+    const root = executionRoot?.replace(/\/+$/, '') ?? null
+    const saleCell = (node: NodeRecord, slot: 'closed-sold' | 'closed-result') => (SaleCell && root && node.filePath ? (
+      <Suspense fallback={null}>
+        <SaleCell slot={slot} rowFilePath={node.filePath} ticker={firstStringBlock(asMetadataRecordBlock(node).webull_company_ticker)} executionRoot={root} prices={[]} livePrice={null} studyFrontmatter={null} onOpenFile={openGapFile} />
+      </Suspense>
+    ) : null)
+    return [
+      shared('account'),
+      shared('expiry'),
+      shared('quantity'),
+      {
+        id: 'cost',
+        label: 'Cost',
+        widthClassName: 'w-24',
+        align: 'right',
+        render: node => (node.type === 'epic' ? formatCurrencyBlock(firstNumberBlock(asMetadataRecordBlock(node).webull_closed_cost)) : null),
+      },
+      {
+        // With the statements: what it sold for. Without: its value the last time a sync saw it open.
+        id: 'sold',
+        label: SaleCell ? 'Sold' : 'Last value',
+        widthClassName: 'w-40',
+        align: 'right',
+        render: (node) => {
+          if (node.type !== 'epic') return null
+          return saleCell(node, 'closed-sold') ?? formatCurrencyBlock(firstNumberBlock(asMetadataRecordBlock(node).webull_closed_last_value))
+        },
+      },
+      {
+        id: 'result',
+        label: 'Result',
+        widthClassName: 'w-28',
+        align: 'right',
+        render: (node) => {
+          if (node.type !== 'epic') return null
+          const own = saleCell(node, 'closed-result')
+          if (own) return own
+          const value = firstNumberBlock(asMetadataRecordBlock(node).webull_closed_result)
+          return (
+            <span className={cn(value !== null && value > 0 && 'text-emerald-600 dark:text-emerald-400', value !== null && value < 0 && 'text-red-600 dark:text-red-400')}>
+              {formatCurrencyBlock(value)}
+            </span>
+          )
+        },
+      },
+      {
+        // About when it closed: the last time a sync saw it
+        id: 'closed-on',
+        label: 'Closed',
+        widthClassName: 'w-28',
+        align: 'right',
+        render: (node) => {
+          const day = node.type === 'epic' ? firstStringBlock(asMetadataRecordBlock(node).webull_closed_on) : ''
+          return day ? new Date(`${day}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : null
+        },
+      },
+      shared('gap'),
+    ]
+  }, [executionRoot, openGapFile, webullRowColumns])
+
+  const loadClosedEpics = useCallback(async (): Promise<NodeRecord[]> => closedTableModel.nodes, [closedTableModel.nodes])
+  // A closed position opens in the position panel, as an open one does: its fills, how it ended, its comments
+  const onSelectClosedNode = useCallback((node: NodeRecord) => {
+    if (node.type !== 'epic' || !node.filePath) return
+    if (PrivatePositionPanelBlock) {
+      setDetailPanelNodeId(null)
+      setPositionPanelPath(node.filePath)
+    } else {
+      (onOpenFileForReading ?? onOpenNodeFile)(node.filePath)
+    }
+  }, [onOpenFileForReading, onOpenNodeFile])
 
   const linkOptionsByPath = useMemo(() => {
     const map = new Map<string, WebullLinkOptionBlock>()
@@ -1994,7 +2149,7 @@ export default function WebullWorkspaceBlock({
       <div className="space-y-1.5 text-xs text-muted-foreground">
         <div className="flex flex-wrap items-center gap-2">
           {accountLabel && (
-            <span className={accountPillClassBlock(accountLabel)}>
+            <span className={accountPillClassBlock(resolveAccountEntryBlock(accountLabelEntries, payload?.account_id ?? payload?.accountId, payload?.account_number ?? payload?.accountNumber)?.accountClass ?? null)}>
               {accountLabel}
             </span>
           )}
@@ -2145,11 +2300,15 @@ export default function WebullWorkspaceBlock({
     return { ticker: company.companyTicker, cost: Math.max(0, metrics.stockCost ?? 0) + Math.max(0, metrics.optionCost ?? 0) }
   }), [executionOverview])
   const companyUniverse = useWebullCompanyUniverseBlock(executionRoot, universeExecutionCompanies)
-  // Every tracked company gets its newest Value Line report, once a day (desktop only)
   const universeTickers = useMemo(() => companyUniverse.map(company => company.ticker), [companyUniverse])
-  useValueLinePassBlock(executionRoot, universeTickers)
+  // The companies in your lists, told to F9 sync (kept in the vault, so syncing needs no page open)
+  useEffect(() => {
+    if (!executionRoot || universeTickers.length === 0) return
+    // Once the list has settled: it grows as the page's sources load, and each change would be a vault write
+    const settled = window.setTimeout(() => { void loadF9SyncEngineBlock().then(engine => engine.publishYours(universeTickers.filter((t): t is string => Boolean(t)))) }, 5000)
+    return () => window.clearTimeout(settled)
+  }, [executionRoot, universeTickers])
   const [createPositionOpen, setCreatePositionOpen] = useState(false)
-  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
   // The company positions table docks its zoom controls in the section header.
   const [positionsZoomHost, setPositionsZoomHost] = useState<HTMLElement | null>(null)
   const sidebarCompanyGroups = useMemo(() => {
@@ -2181,6 +2340,9 @@ export default function WebullWorkspaceBlock({
   const [newOptionStrike, setNewOptionStrike] = useState('')
   const [newLinkedIdeaId, setNewLinkedIdeaId] = useState('')
   const [newPositionNotes, setNewPositionNotes] = useState('')
+  const newPositionNotesRef = useRef<InlineEditorBlockHandle | null>(null)
+  const newPositionTitleRef = useRef<InlineEditorBlockHandle | null>(null)
+  const newLinkedIdeaIdRef = useRef<InlineEditorBlockHandle | null>(null)
   const [projectPresetTagDraft, setProjectPresetTagDraft] = useState('')
   const [projectTagsOpen, setProjectTagsOpen] = useState(false)
 
@@ -2247,6 +2409,17 @@ export default function WebullWorkspaceBlock({
   const workspaceTitle = showCompanyView && selectedCompany
     ? `${selectedCompany.companyTicker} Positions`
     : (feedTabActive ? 'Feed' : studyTabActive ? 'Study' : simTabActive ? 'Sim' : noticedTabActive ? 'Noticed' : gapsTabActive ? 'Gaps' : 'Overall Positions')
+  // Work anywhere in the tab is F9 work: typing, clicking and scrolling in any
+  // view, the sidebar included. Filed under the view, inside the F9 folder, so
+  // it lands on the project. A page that measures its own time (a company, one
+  // gap, one noticed entry, the feed's reading) takes over while it is open;
+  // this is the fallback for everything else. The company page is left out
+  // outright: it is the whole view when open, and it credits itself.
+  const tabWorkRef = useAppWorkAttentionBlock(
+    executionRoot && !companyPageOpen ? `${executionRoot}/${activeSubtabId}` : null,
+    `F9 · ${WEBULL_SUBTAB_WORK_TITLE_BLOCK[activeSubtabId]}`,
+    { fallback: true },
+  )
   const workspaceDescription = showCompanyView && selectedCompany
     ? 'Company-specific position rows and overlay edits.'
     : (studyTabActive
@@ -2289,6 +2462,103 @@ export default function WebullWorkspaceBlock({
     return row ? firstNumberBlock(row.last_price, row.lastPrice) : null
   })()
 
+  // The Webull sync behind these numbers, in full: shown in the sync sheet's Webull account tab
+  const webullAccountDetails = (
+            <div className="space-y-4 text-xs">
+              {(() => {
+                // One list of what needs attention, without saying the same thing twice.
+                const notices = [
+                  ...allWarnings,
+                  ...(!liveRefreshAvailable ? ['Live Webull refresh runs only in the Electron app; this view shows the saved data from your last Electron refresh.'] : []),
+                  ...(liveRefreshAvailable && !hasConfig ? ['Missing Webull credentials. Open Settings > Webull and save your app key and app secret to secure device storage.'] : []),
+                ]
+                if (notices.length === 0) return null
+                return (
+                  <ul className="space-y-1.5 rounded-lg bg-amber-50 px-3 py-2.5 text-[12px] text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
+                    {notices.map(notice => (
+                      <li key={notice} className="flex gap-2">
+                        <span className="mt-[5px] h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
+                        <span>{notice}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )
+              })()}
+
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                {([
+                  {
+                    title: 'Sync',
+                    rows: [
+                      ['Runtime', formatRuntimeLabelBlock(runtime)],
+                      ['Fetched', formatFetchedTimestampBlock(fetchedAt)],
+                      ['Fetched in', formatRuntimeLabelBlock(lastRefreshRuntime)],
+                    ],
+                  },
+                  {
+                    title: 'Execution',
+                    rows: [
+                      ['Root', executionRoot ?? 'Not configured'],
+                      ['Companies', String(executionCompanyCount)],
+                      ['Positions', String(executionPositionCount)],
+                      ['Source', executionSyncSource],
+                    ],
+                  },
+                  {
+                    title: `Accounts · ${accounts.length || (selectedAccount ? 1 : 0)}`,
+                    rows: accountLabelEntries.length > 0
+                      ? accountLabelEntries.map(entry => [
+                          entry.label,
+                          `${entry.accountNumber ?? entry.accountId ?? 'Unknown'}${entry.accountId && entry.accountNumber ? ` · ${entry.accountId}` : ''}`,
+                        ])
+                      : [
+                          ['Account id', selectedAccount?.accountId ?? 'Not available'],
+                          ['Account number', selectedAccount?.accountNumber ?? 'Not available'],
+                        ],
+                  },
+                  {
+                    title: 'Endpoints',
+                    rows: [
+                      ['Account list', endpoints.accountList ?? 'Not requested'],
+                      ['Legacy balance', endpoints.accountBalanceLegacy ?? 'Not requested'],
+                      ['Legacy positions', endpoints.accountPositionsLegacy ?? 'Not requested'],
+                      ['OpenAPI positions', endpoints.assetsPositions ?? 'Not requested'],
+                    ],
+                  },
+                ] as Array<{ title: string; rows: Array<[string, string]> }>).map(group => (
+                  <div key={group.title} className="min-w-0 rounded-lg bg-zinc-50 px-3 py-2.5 dark:bg-zinc-800/50">
+                    <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.02em] text-zinc-500 dark:text-zinc-400">{group.title}</p>
+                    <dl>
+                      {group.rows.map(([label, value]) => (
+                        <div key={label} className="flex items-baseline justify-between gap-3 py-1">
+                          <dt className="shrink-0 text-zinc-500 dark:text-zinc-400">{label}</dt>
+                          <dd className={cn('min-w-0 break-all text-right text-zinc-800 dark:text-zinc-200', value === 'Not requested' && 'text-zinc-400 dark:text-zinc-500')}>{value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </div>
+                ))}
+              </div>
+
+              {attempts.length > 0 && (
+                <div>
+                  <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.02em] text-zinc-500 dark:text-zinc-400">Sync log</p>
+                  <pre className="max-h-48 overflow-auto rounded-lg bg-zinc-50 px-3 py-2 font-mono text-[11px] leading-5 text-zinc-700 dark:bg-zinc-800/50 dark:text-zinc-300">{attempts.join('\n')}</pre>
+                </div>
+              )}
+              <details className="group/raw">
+                <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[12px] text-sky-600 hover:text-sky-700 dark:text-sky-400 [&::-webkit-details-marker]:hidden">
+                  <ChevronRight className="h-3 w-3 transition-transform group-open/raw:rotate-90" />
+                  Raw account positions payloads
+                </summary>
+                <pre className="mt-2 max-h-64 overflow-auto rounded-lg bg-zinc-50 px-3 py-2 font-mono text-[11px] leading-5 text-zinc-700 dark:bg-zinc-800/50 dark:text-zinc-300">{toJsonBlock({
+                  accountPositionsLegacy,
+                  assetsPositions,
+                })}</pre>
+              </details>
+            </div>
+  )
+
   const nativeSnapshotNotice = liveRefreshAvailable ? null : `${fetchedAt ? `Updated ${new Date(fetchedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} ` : ''}from saved snapshot`
   const nativeFooter = (
     <p className="flex flex-wrap items-center justify-end gap-1.5 text-right text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
@@ -2301,7 +2571,8 @@ export default function WebullWorkspaceBlock({
       {allWarnings.length > 0 && (
         <button
           type="button"
-          onClick={() => { setDiagnosticsOpen(true); requestAnimationFrame(() => document.getElementById('webull-diagnostics')?.scrollIntoView({ behavior: 'smooth' })) }}
+          onClick={() => openF9SyncPanelBlock('account')}
+          title="Open the Webull account's sync details"
           className="inline-flex h-[22px] items-center rounded-full px-2 font-medium text-amber-800 shadow-[inset_0_0_0_1px_rgba(245,158,11,0.45)] transition-colors hover:bg-amber-50 dark:text-amber-300 dark:hover:bg-amber-500/10"
         >
           {allWarnings.length} {allWarnings.length === 1 ? 'warning' : 'warnings'}
@@ -2319,16 +2590,22 @@ export default function WebullWorkspaceBlock({
           },
           {
             key: 'diagnostics',
-            label: diagnosticsOpen ? 'Hide diagnostics' : 'Diagnostics',
-            onClick: () => { setDiagnosticsOpen(prev => !prev); requestAnimationFrame(() => document.getElementById('webull-diagnostics')?.scrollIntoView({ behavior: 'smooth' })) },
+            label: 'Webull sync details',
+            onClick: () => openF9SyncPanelBlock('account'),
           },
+          // Ignore: the folder and its old positions stay; the company leaves every list and fetch (Settings → Webull brings it back)
+          ...(companyPageOpen && activeCompanyTicker && executionRoot ? [{
+            key: 'ignore',
+            label: `Ignore ${activeCompanyTicker}`,
+            onClick: () => { void setCompanyIgnoredBlock(executionRoot, activeCompanyTicker, true).then(() => onSelectCompanyTicker(null)) },
+          }] : []),
         ]}
       />
     </p>
   )
   const nativePositionsActions = (
     <div className="flex items-center gap-4 text-xs">
-      <button type="button" onClick={() => setCreatePositionOpen(prev => !prev)} className="text-sky-600 hover:text-sky-700 dark:text-sky-400">
+      <button type="button" onPointerEnter={preloadInlineEditorBlock} onClick={() => setCreatePositionOpen(prev => !prev)} className="text-sky-600 hover:text-sky-700 dark:text-sky-400">
         {createPositionOpen ? 'Cancel' : 'Add position…'}
       </button>
       <button type="button" onClick={() => setBacklogLayoutEditMode(prev => !prev)} className="text-sky-600 hover:text-sky-700 dark:text-sky-400">
@@ -2346,7 +2623,7 @@ export default function WebullWorkspaceBlock({
     </div>
   )
   const overallPositionsTable = (
-    <div className={cn(F9_PANEL_CLASS_BLOCK, 'overflow-hidden pt-2')}>
+    <div className={cn(WORKSPACE_PANEL_CLASS_BLOCK, 'overflow-hidden pt-2')}>
       {backlogLayoutEditMode && (
         <div className="flex flex-wrap items-center gap-3 px-4 pb-2">
           <label className="flex cursor-pointer items-center gap-2 text-xs text-zinc-500">
@@ -2426,78 +2703,116 @@ export default function WebullWorkspaceBlock({
   )
 
 
-  return (
-    <div className="ltm-webull-shell flex h-full min-h-0 w-full">
-      {/* On iPhone, the desktop collapse state is ignored — list/detail mode
-          is the sole authority. Sidebar always shows in list mode. */}
-      {!phoneDetailMode && (
-        <aside
-          className={cn(
-            'ltm-webull-shell-nav overflow-hidden',
-            phoneListMode
-              ? 'flex-1'
-              : cn(
-                  'shrink-0 transition-[width,opacity] duration-200 ease-out',
-                  sideTabsCollapsed ? 'w-0 opacity-0' : 'w-[220px] opacity-100',
-                ),
-          )}
-          aria-hidden={!phoneListMode && sideTabsCollapsed}
+  // Closed: the same table, zoom and all, over the closed positions
+  const closedPositionsActions = (
+    <div className="flex items-center gap-4 text-xs">
+      <span ref={setPositionsZoomHost} className="flex items-center" />
+    </div>
+  )
+  const closedPositionsTable = (
+    <div className="space-y-2">
+      <div className={cn(WORKSPACE_PANEL_CLASS_BLOCK, 'overflow-hidden pt-2')}>
+        <ScrollableZoomSurfaceBlock
+          minWidthClassName={Webull_WIDE_TABLE_MIN_WIDTH_CLASS_BLOCK}
+          controlsLabel="Zoom"
+          controlsAppearance="quiet"
+          controlsHost={positionsZoomHost}
+          fitToWidthLabel="Fit"
+          fitColumnsToWidthLabel="Fit columns"
+          showFitColumnsToWidthButton
+          persistStateKey={showCompanyView ? 'webull-company-positions' : 'webull-overall-positions'}
         >
-        <div className={cn(
-          'h-full overflow-y-auto px-3 py-4',
-          phoneListMode ? 'w-full bg-background/40' : 'w-[220px] border-r border-border/60 bg-background/40 px-2.5',
-          // The native dock floats over the web view (64pt above the home
-          // indicator) — nothing reserves room for it, so the last company
-          // row sat under it with no way to scroll clear.
-          // No padding of its own: the large-title bar spans edge to edge and
-          // the list cards inset themselves.
-          phoneListMode && 'px-0 pt-0 pb-[calc(var(--ltm-safe-bottom,0px)+5.5rem)]',
-          !phoneListMode && sideTabsCollapsed && 'pointer-events-none',
-        )}>
-          <WebullSidebarBlock
-            phoneListMode={phoneListMode}
-            executionRoot={executionRoot}
-            views={subtabs.map((subtab) => ({
-              id: subtab.id,
-              label: subtab.label,
-              icon: WEBULL_SUBTAB_ICONS[subtab.id],
-              active: activeSubtabId === subtab.id && !companyPageOpen,
-              onSelect: () => pushDetailIfPhone(() => {
-                onSelectSubtab(subtab.id)
-                setPreserveOverallContext(false)
-                setVirtualCompany(null)
-                onSelectCompanyTicker(null)
-              }),
-            }))}
-            companies={companyUniverse}
-            activeCompanyKey={showCompanyView && selectedCompany
-              ? selectedCompany.companyTicker.toUpperCase()
-              : showVirtualCompany ? virtualCompany?.key ?? null : null}
-            onSelectCompany={(company) => pushDetailIfPhone(() => {
-              setPreserveOverallContext(false)
-              const folder = company.hasExecutionFolder && company.ticker
-                ? executionOverview?.companies.find(c => c.companyTicker.toUpperCase() === company.ticker)
-                : undefined
-              if (folder) {
-                setVirtualCompany(null)
-                onSelectCompanyTicker(folder.companyTicker)
-              } else {
-                onSelectCompanyTicker(null)
-                setVirtualCompany(company)
-              }
-            })}
+          <BacklogListBlock
+            renderNodeTitle={renderPositionTitle}
+            programs={closedTableModel.programs}
+            showProgramLayoutToggle={false}
+            appearance="native"
+            loadEpics={loadClosedEpics}
+            loadChildren={loadBacklogChildren}
+            selectedNodeId={closedTableModel.nodes.find(node => node.filePath === positionPanelPath)?.uuid ?? null}
+            readOnly
+            onSelectNode={onSelectClosedNode}
+            relatedNodeOptions={linkOptions}
+            onOpenRelatedNode={handleBacklogOpenRelated}
+            projectPresetTagsByRoot={rowProjectPresetTagsByRoot}
+            canOpenNodeDetails={handleBacklogCanOpenDetails}
+            rowColumns={closedRowColumns}
+            showRowColumnsOnCompact
+            rowPresetTagLimit={5}
+            rowPresetTagsClassName="w-[12rem]"
+            linksColumnLabel="Links"
+            linksColumnWidthClassName="w-[4.5rem]"
+            linksColumnAlign="left"
+            linksColumnPaddingClassName="px-0"
+            linksBeforeTags
+            rowDetailsRenderer={renderWebullInlineDetails}
+            titleColumnClassName="w-[11rem]"
+            wrapTitleText
+            showProgramStatus={false}
+            showProgramCopyButton={false}
+            preferInlineDetailsButton
+            showNodeTypeIcons={false}
+            showExpandToggles={false}
+            showPriorityDots={false}
           />
-        </div>
-        </aside>
+        </ScrollableZoomSurfaceBlock>
+      </div>
+      {closedTableModel.total > closedTableModel.nodes.length && (
+        <button type="button" onClick={() => setClosedShown(n => n + CLOSED_PAGE_SIZE_BLOCK)} className="text-sm text-sky-600 hover:text-sky-700 dark:text-sky-400">
+          Show {Math.min(CLOSED_PAGE_SIZE_BLOCK, closedTableModel.total - closedTableModel.nodes.length)} more <span className="text-zinc-500">({closedTableModel.total - closedTableModel.nodes.length} older)</span>
+        </button>
       )}
+    </div>
+  )
 
-      <div className={cn(
-        'min-w-0 overflow-auto px-6 py-5',
+  return (
+    <WorkspaceShellBlock
+      shell={shell}
+      shellRef={tabWorkRef}
+      sidebar={(
+        <WebullSidebarBlock
+          phoneListMode={phoneListMode}
+          executionRoot={executionRoot}
+          views={subtabs.map((subtab) => ({
+            id: subtab.id,
+            label: subtab.label,
+            icon: WEBULL_SUBTAB_ICONS[subtab.id],
+            active: activeSubtabId === subtab.id && !companyPageOpen,
+            onSelect: () => pushDetailIfPhone(() => {
+              onSelectSubtab(subtab.id)
+              setPreserveOverallContext(false)
+              setVirtualCompany(null)
+              onSelectCompanyTicker(null)
+            }),
+          }))}
+          companies={companyUniverse}
+          activeCompanyKey={showCompanyView && selectedCompany
+            ? selectedCompany.companyTicker.toUpperCase()
+            : showVirtualCompany ? virtualCompany?.key ?? null : null}
+          onSelectCompany={(company) => pushDetailIfPhone(() => {
+            setPreserveOverallContext(false)
+            const folder = company.hasExecutionFolder && company.ticker
+              ? executionOverview?.companies.find(c => c.companyTicker.toUpperCase() === company.ticker)
+              : undefined
+            if (folder) {
+              setVirtualCompany(null)
+              onSelectCompanyTicker(folder.companyTicker)
+            } else {
+              onSelectCompanyTicker(null)
+              setVirtualCompany(company)
+            }
+          })}
+        />
+      )}
+      // How fresh your data is, and Sync yours (desktop)
+      sidebarFooter={<F9SyncLineBlock account={{ details: webullAccountDetails, warnings: allWarnings.length, fetchedAt: fetchedAt ?? null }} />}
+      paneClassName={cn(
+        'px-6 py-5',
         // The company page is the first F9 view on the native ground: grey,
         // with white panels instead of one big card.
-        nativeView && 'bg-[#F5F5F7] px-7 py-6 dark:bg-zinc-950',
-        phoneListMode ? 'hidden' : 'flex-1',
-      )}>
+        nativeView && WORKSPACE_GROUND_CLASS_BLOCK,
+      )}
+    >
       {pageTitle && !privateViewActive && !nativeView && (
         <div className="mb-4">
           <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{pageTitle}</h1>
@@ -2532,7 +2847,7 @@ export default function WebullWorkspaceBlock({
 
         <CardContent className={cn('space-y-4', nativeView && 'p-0')}>
           {projectTagsOpen && !privateViewActive && (
-            <div id="webull-project-tags" className={cn('scroll-mt-4 p-3', nativeView ? F9_PANEL_CLASS_BLOCK : 'rounded-xl border bg-background')}>
+            <div id="webull-project-tags" className={cn('scroll-mt-4 p-3', nativeView ? WORKSPACE_PANEL_CLASS_BLOCK : 'rounded-xl border bg-background')}>
               <TagListEditorBlock
                 heading="Project Tags"
                 tags={availableProjectPresetTags}
@@ -2677,6 +2992,9 @@ export default function WebullWorkspaceBlock({
             const allocation = slices.length > 0 && total > 0 ? { slices, total, legend, optionExpiries } : null
             return (
               <WebullOverallPageBlock
+                closedSlot={closedPositionsTable}
+                closedActions={closedPositionsActions}
+                closedCount={closedTableModel.total}
                 executionRoot={executionRoot}
                 onOpenFile={onOpenFileForReading ?? onOpenNodeFile}
                 accountCount={accountCount}
@@ -2719,15 +3037,31 @@ export default function WebullWorkspaceBlock({
               executionRoot={executionRoot}
               costShare={sidebarCompanyGroups.held.find(entry => entry.company.companyTicker === selectedCompany.companyTicker)?.share ?? null}
               livePrice={selectedCompanyLivePrice}
+              livePriceAsOf={fetchedAt}
               footer={nativeFooter}
               holding={selectedCompanyHolding}
               positionsActions={nativePositionsActions}
               positionCount={selectedCompany.positions.filter(p => normalizePositionStatusBlock(p.status) !== 'archived').length}
-              accountLabel={(accountId, accountNumber) => resolveAccountLabelBlock(accountLabelEntries, accountId, accountNumber)}
+              closedSlot={closedPositionsTable}
+              closedActions={closedPositionsActions}
+              closedCount={closedTableModel.total}
               onOpenFile={onOpenFileForReading ?? onOpenNodeFile}
               positionsSlot={(
                 <div className="space-y-3">
-                  <div className={cn(F9_PANEL_CLASS_BLOCK, 'overflow-hidden pt-2')}>
+                  {PrivateCompanyWhatIfBlock && executionRoot && (
+                    <Suspense fallback={null}>
+                      <div className={cn(WORKSPACE_PANEL_CLASS_BLOCK, 'px-4 py-3')}>
+                        <PrivateCompanyWhatIfBlock
+                          ticker={selectedCompany.companyTicker}
+                          executionRoot={executionRoot}
+                          positions={selectedCompany.positions.filter(p => normalizePositionStatusBlock(p.status) !== 'archived')}
+                          livePrice={selectedCompanyLivePrice}
+                          onBreakdown={setWhatIfBreakdown}
+                        />
+                      </div>
+                    </Suspense>
+                  )}
+                  <div className={cn(WORKSPACE_PANEL_CLASS_BLOCK, 'overflow-hidden pt-2')}>
                     {backlogLayoutEditMode && (
                     <div className="flex flex-wrap items-center gap-3 px-4 pb-2">
                         <label className="flex cursor-pointer items-center gap-2 text-xs text-zinc-500">
@@ -2814,13 +3148,20 @@ export default function WebullWorkspaceBlock({
                     <div className="rounded-xl border bg-background p-3">
                       <p className="mb-2 text-xs font-medium uppercase tracking-[0.12em] text-muted-foreground">Create Position</p>
                       <div className="grid gap-2 md:grid-cols-2">
-                        <input
-                          type="text"
-                          value={newPositionTitle}
-                          onChange={(event) => setNewPositionTitle(event.target.value)}
-                          placeholder="Position title"
-                          className="h-9 rounded-md border border-input bg-background px-2.5 text-sm outline-none focus:border-ring"
-                        />
+                        <div
+                          onMouseDown={(event) => { if (event.target === event.currentTarget) { event.preventDefault(); newPositionTitleRef.current?.focus() } }}
+                          className="flex h-9 items-center rounded-md border border-input bg-background px-2.5 text-sm focus-within:border-ring"
+                        >
+                          <InlineEditorBlock
+                            ref={newPositionTitleRef}
+                            value={newPositionTitle}
+                            onChange={setNewPositionTitle}
+                            placeholder="Position title"
+                            ariaLabel="Position title"
+                            markdown={false}
+                            className="min-w-0 flex-1 overflow-hidden"
+                          />
+                        </div>
                         <select
                           value={newPositionStatus}
                           onChange={(event) => setNewPositionStatus(event.target.value as NodeStatus)}
@@ -2839,13 +3180,20 @@ export default function WebullWorkspaceBlock({
                           <option value="STOCK">STOCK</option>
                           <option value="OPTION">OPTION</option>
                         </select>
-                        <input
-                          type="text"
-                          value={newLinkedIdeaId}
-                          onChange={(event) => setNewLinkedIdeaId(event.target.value)}
-                          placeholder="Linked idea UUID (optional)"
-                          className="h-9 rounded-md border border-input bg-background px-2.5 font-mono text-xs outline-none focus:border-ring"
-                        />
+                        <div
+                          onMouseDown={(event) => { if (event.target === event.currentTarget) { event.preventDefault(); newLinkedIdeaIdRef.current?.focus() } }}
+                          className="flex h-9 items-center rounded-md border border-input bg-background px-2.5 font-mono text-xs focus-within:border-ring"
+                        >
+                          <InlineEditorBlock
+                            ref={newLinkedIdeaIdRef}
+                            value={newLinkedIdeaId}
+                            onChange={setNewLinkedIdeaId}
+                            placeholder="Linked idea UUID (optional)"
+                            ariaLabel="Linked idea UUID (optional)"
+                            markdown={false}
+                            className="min-w-0 flex-1 overflow-hidden"
+                          />
+                        </div>
                         {newInstrumentType === 'OPTION' && (
                           <>
                             <select
@@ -2871,12 +3219,20 @@ export default function WebullWorkspaceBlock({
                             />
                           </>
                         )}
-                        <textarea
-                          value={newPositionNotes}
-                          onChange={(event) => setNewPositionNotes(event.target.value)}
-                          placeholder="Initial notes (optional)"
-                          className="min-h-[90px] rounded-md border border-input bg-background px-2.5 py-2 text-sm outline-none focus:border-ring md:col-span-2"
-                        />
+                        <div
+                          onMouseDown={(event) => { if (event.target === event.currentTarget) { event.preventDefault(); newPositionNotesRef.current?.focus() } }}
+                          className="min-h-[90px] cursor-text rounded-md border border-input bg-background px-2.5 py-2 text-sm outline-none focus-within:border-ring md:col-span-2"
+                        >
+                          <InlineEditorBlock
+                            ref={newPositionNotesRef}
+                            value={newPositionNotes}
+                            onChange={setNewPositionNotes}
+                            multiline
+                            submitOn="mod-enter"
+                            placeholder="Initial notes (optional)"
+                            ariaLabel="Initial notes"
+                          />
+                        </div>
                       </div>
                       <div className="mt-2 flex justify-end">
                         <Button
@@ -2931,120 +3287,32 @@ export default function WebullWorkspaceBlock({
               onOpenFile={onOpenFileForReading ?? onOpenNodeFile}
             />
           ) : null}
-
-          <details
-            id="webull-diagnostics"
-            open={diagnosticsOpen}
-            onToggle={(event) => setDiagnosticsOpen(event.currentTarget.open)}
-            className={cn(
-              'group scroll-mt-4 overflow-hidden',
-              F9_PANEL_CLASS_BLOCK,
-              (privateViewActive || (nativeView && !diagnosticsOpen)) && 'hidden',
-            )}
-          >
-            <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 [&::-webkit-details-marker]:hidden">
-              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-400 transition-transform group-open:rotate-90" />
-              <span className="text-[13px] font-semibold">Diagnostics</span>
-              <span className="truncate text-xs text-zinc-500 dark:text-zinc-400">The sync, accounts and endpoints behind these numbers</span>
-            </summary>
-            <div className="space-y-4 border-t-[0.5px] border-[#E5E5EA] px-4 pb-4 pt-3 text-xs dark:border-zinc-800">
-              {(() => {
-                // One list of what needs attention, without saying the same thing twice.
-                const notices = [
-                  ...(nativeView ? allWarnings : []),
-                  ...(!liveRefreshAvailable ? ['Live Webull refresh runs only in the Electron app; this view shows the saved data from your last Electron refresh.'] : []),
-                  ...(liveRefreshAvailable && !hasConfig ? ['Missing Webull credentials. Open Settings > Webull and save your app key and app secret to secure device storage.'] : []),
-                ]
-                if (notices.length === 0) return null
-                return (
-                  <ul className="space-y-1.5 rounded-lg bg-amber-50 px-3 py-2.5 text-[12px] text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
-                    {notices.map(notice => (
-                      <li key={notice} className="flex gap-2">
-                        <span className="mt-[5px] h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
-                        <span>{notice}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )
-              })()}
-
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                {([
-                  {
-                    title: 'Sync',
-                    rows: [
-                      ['Runtime', formatRuntimeLabelBlock(runtime)],
-                      ['Fetched', formatFetchedTimestampBlock(fetchedAt)],
-                      ['Fetched in', formatRuntimeLabelBlock(lastRefreshRuntime)],
-                    ],
-                  },
-                  {
-                    title: 'Execution',
-                    rows: [
-                      ['Root', executionRoot ?? 'Not configured'],
-                      ['Companies', String(executionCompanyCount)],
-                      ['Positions', String(executionPositionCount)],
-                      ['Source', executionSyncSource],
-                    ],
-                  },
-                  {
-                    title: `Accounts · ${accounts.length || (selectedAccount ? 1 : 0)}`,
-                    rows: accountLabelEntries.length > 0
-                      ? accountLabelEntries.map(entry => [
-                          entry.label,
-                          `${entry.accountNumber ?? entry.accountId ?? 'Unknown'}${entry.accountId && entry.accountNumber ? ` · ${entry.accountId}` : ''}`,
-                        ])
-                      : [
-                          ['Account id', selectedAccount?.accountId ?? 'Not available'],
-                          ['Account number', selectedAccount?.accountNumber ?? 'Not available'],
-                        ],
-                  },
-                  {
-                    title: 'Endpoints',
-                    rows: [
-                      ['Account list', endpoints.accountList ?? 'Not requested'],
-                      ['Legacy balance', endpoints.accountBalanceLegacy ?? 'Not requested'],
-                      ['Legacy positions', endpoints.accountPositionsLegacy ?? 'Not requested'],
-                      ['OpenAPI positions', endpoints.assetsPositions ?? 'Not requested'],
-                    ],
-                  },
-                ] as Array<{ title: string; rows: Array<[string, string]> }>).map(group => (
-                  <div key={group.title} className="min-w-0 rounded-lg bg-zinc-50 px-3 py-2.5 dark:bg-zinc-800/50">
-                    <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.02em] text-zinc-500 dark:text-zinc-400">{group.title}</p>
-                    <dl>
-                      {group.rows.map(([label, value]) => (
-                        <div key={label} className="flex items-baseline justify-between gap-3 py-1">
-                          <dt className="shrink-0 text-zinc-500 dark:text-zinc-400">{label}</dt>
-                          <dd className={cn('min-w-0 break-all text-right text-zinc-800 dark:text-zinc-200', value === 'Not requested' && 'text-zinc-400 dark:text-zinc-500')}>{value}</dd>
-                        </div>
-                      ))}
-                    </dl>
-                  </div>
-                ))}
-              </div>
-
-              {attempts.length > 0 && (
-                <div>
-                  <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.02em] text-zinc-500 dark:text-zinc-400">Sync log</p>
-                  <pre className="max-h-48 overflow-auto rounded-lg bg-zinc-50 px-3 py-2 font-mono text-[11px] leading-5 text-zinc-700 dark:bg-zinc-800/50 dark:text-zinc-300">{attempts.join('\n')}</pre>
-                </div>
-              )}
-              <details className="group/raw">
-                <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[12px] text-sky-600 hover:text-sky-700 dark:text-sky-400 [&::-webkit-details-marker]:hidden">
-                  <ChevronRight className="h-3 w-3 transition-transform group-open/raw:rotate-90" />
-                  Raw account positions payloads
-                </summary>
-                <pre className="mt-2 max-h-64 overflow-auto rounded-lg bg-zinc-50 px-3 py-2 font-mono text-[11px] leading-5 text-zinc-700 dark:bg-zinc-800/50 dark:text-zinc-300">{toJsonBlock({
-                  accountPositionsLegacy,
-                  assetsPositions,
-                })}</pre>
-              </details>
-            </div>
-          </details>
         </CardContent>
       </Card>
 
-      {detailPanelNode && (
+      {(() => {
+        const PositionPanel = PrivatePositionPanelBlock
+        const root = executionRoot?.replace(/\/+$/, '')
+        if (!PositionPanel || !root) return null
+        const ref = detailPanelPositionRef
+        const path = positionPanelPath ?? (detailPanelNode && ref ? `${root}/${ref.companyTicker}/positions/${ref.fileName}` : null)
+        if (!path) return null
+        const ticker = path.slice(root.length + 1).split('/')[0]
+        return (
+          <Suspense fallback={null}>
+            <PositionPanel
+              filePath={path}
+              ticker={ticker}
+              executionRoot={root}
+              accountLabel={(accountId, accountNumber) => resolveAccountLabelBlock(accountLabelEntries, accountId, accountNumber)}
+              onOpenPosition={(next) => { setDetailPanelNodeId(null); setPositionPanelPath(next) }}
+              onClose={() => { setPositionPanelPath(null); setDetailPanelNodeId(null) }}
+              onOpenFile={onOpenFileForReading ?? onOpenNodeFile}
+            />
+          </Suspense>
+        )
+      })()}
+      {detailPanelNode && !(PrivatePositionPanelBlock && executionRoot && detailPanelPositionRef) && (
         <NodeDetailPanelBlock
           node={detailPanelNode}
           frontmatter={detailPanelFrontmatter}
@@ -3109,7 +3377,6 @@ export default function WebullWorkspaceBlock({
           onOpenFile={() => onOpenNodeFile(detailPanelNode.filePath)}
         />
       )}
-      </div>
-    </div>
+    </WorkspaceShellBlock>
   )
 }

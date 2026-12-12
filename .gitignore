@@ -16,6 +16,7 @@ frontend/electron/resources/cli/thinkspc-runner.mjs
 
 # Local tooling outputs
 .vite/
+frontend/.cache/
 
 # IDE
 .idea/
@@ -39,7 +40,7 @@ test-fixtures/vault/.*/
 # OS
 .DS_Store
 
-# Bundled Node runtime for thinkspc CLI (rebuilt locally, do not commit)
+# Left behind by the retired CLI installer (a 105 MB Node copy); safe to delete
 frontend/electron/src/cli/bin/
 
 # Vault-state artifacts written when a workspace profile points at this repo
@@ -56,6 +57,10 @@ frontend/electron/src/cli/bin/
 
 # Private Gaps tab: its own private repo, cloned into this folder.
 frontend/src/personal_extension/thinkingspace-personal/
+frontend/tests/.model-diagram-check/
+
+# A person's own tabs: their own repository, cloned into this folder (docs/personal-tabs/README.md).
+frontend/src/personal_extension/my-tabs/
 
 # Private Real Estate tab: its own private repo, cloned into this folder.
 frontend/src/personal_extension/realestate/

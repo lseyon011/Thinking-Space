@@ -1,10 +1,5 @@
-import type { ThoughtMonthData, ThoughtSectionMonthData } from '@/services/lego_blocks/units/typesBlock'
 import { getVaultFS } from '@/services/lego_blocks/integrations/fsBlock'
 import { getNodeByKey } from '@/services/lego_blocks/integrations/dbBlock'
-import {
-  getThoughtsMonth as scanThoughtsMonth,
-  getThoughtsSectionMonth as scanThoughtsSectionMonth,
-} from '@/services/lego_blocks/integrations/thoughtsScannerBlock'
 import { createNote, generateKey, stringifyNote } from '@/services/lego_blocks/units/yamlNoteBlock'
 import { syncSingleFile } from './vaultSyncOrch'
 import {
@@ -12,19 +7,6 @@ import {
   readMarkdownDocument,
   saveMarkdownDocument,
 } from './markdownDocumentsOrch'
-export async function getThoughtsMonth(year: number, month: number): Promise<ThoughtMonthData> {
-  const fs = getVaultFS()
-  return scanThoughtsMonth(fs, year, month)
-}
-
-export async function getThoughtsSectionMonth(
-  year: number,
-  month: number,
-  sections: string[],
-): Promise<ThoughtSectionMonthData> {
-  const fs = getVaultFS()
-  return scanThoughtsSectionMonth(fs, year, month, sections)
-}
 
 export async function getThoughtForEdit(path: string): Promise<{
   path: string
@@ -63,6 +45,10 @@ export async function createThought(params: {
    *  `meeting` value there would need a schema change. Defaults to 'thought'
    *  so every existing caller keeps its behaviour. */
   note_kind?: 'thought' | 'meeting' | 'none'
+  /** Further frontmatter fields, written as given. For a link a thought
+   *  carries to what it came from (a highlight, say). Never overrides a field
+   *  this function sets. */
+  extra_frontmatter?: Record<string, string>
 }): Promise<{ output_path: string }> {
   const fs = getVaultFS()
   const outputPath = `${params.folder_path}/${params.filename}`
@@ -101,6 +87,10 @@ export async function createThought(params: {
   note.frontmatter.key = await ensureUniqueKeyForPath(outputPath, note.frontmatter.key)
   if (emotions.length > 0) {
     note.frontmatter.emotions = emotions
+  }
+  for (const [field, value] of Object.entries(params.extra_frontmatter ?? {})) {
+    const frontmatter = note.frontmatter as unknown as Record<string, unknown>
+    if (!(field in frontmatter)) frontmatter[field] = value
   }
 
   await fs.mkdir(params.folder_path)

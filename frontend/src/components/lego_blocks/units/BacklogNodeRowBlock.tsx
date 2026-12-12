@@ -28,7 +28,7 @@ import {
   NodeStatusSelectBlock,
 } from '@/components/lego_blocks/units/NodeStatusBlock'
 import TagChipListBlock from '@/components/lego_blocks/units/TagChipListBlock'
-import { scaledWidthStyleFromClassBlock, type BacklogRowColumnBlock } from '@/components/lego_blocks/units/BacklogRowColumnsBlock'
+import { columnLeadClassBlock, scaledWidthStyleFromClassBlock, type BacklogRowColumnBlock } from '@/components/lego_blocks/units/BacklogRowColumnsBlock'
 import { cn } from '@/lib/utils'
 
 interface BacklogNodeRowBlockProps {
@@ -64,6 +64,8 @@ interface BacklogNodeRowBlockProps {
   titleSlot?: ReactNode
   /** Native tables: the grid template shared with the header (nativeRowGridTemplateBlock). */
   nativeGridTemplate?: string
+  /** False when the table has no status column (a native table without a status label). */
+  showStatus?: boolean
   showRowColumnsOnCompact?: boolean
   rowPresetTagsClassName?: string
   reserveTagsSlotWhenEmpty?: boolean
@@ -121,6 +123,7 @@ export const BacklogNodeRowBlock = memo(function BacklogNodeRowBlock({
   native = false,
   titleSlot,
   nativeGridTemplate,
+  showStatus = true,
   showRowColumnsOnCompact = false,
   rowPresetTagsClassName,
   reserveTagsSlotWhenEmpty = false,
@@ -162,6 +165,15 @@ export const BacklogNodeRowBlock = memo(function BacklogNodeRowBlock({
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
+      // The whole row opens it, not only the title: a click on the row's own
+      // controls (status, links, notes) or one that ends a text selection does not.
+      onClick={(event) => {
+        if (event.defaultPrevented) return
+        const target = event.target as HTMLElement
+        if (target.closest('button, a, input, select, textarea, label, [role="button"], [contenteditable="true"]')) return
+        if (window.getSelection()?.toString()) return
+        onSelectNode()
+      }}
       className={cn(
         // Native rows don't scroll on their own: the table's viewport does, so the title can pin to it.
         native ? 'group/noderow cursor-pointer' : 'cursor-pointer overflow-x-auto overflow-y-hidden [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden',
@@ -234,6 +246,7 @@ export const BacklogNodeRowBlock = memo(function BacklogNodeRowBlock({
                   nativeGridTemplate ? 'min-w-0' : (column.widthClassName ?? 'w-24'),
                   column.align === 'center' && 'text-center',
                   column.align === 'right' && 'text-right',
+                  columnLeadClassBlock(rowColumns, column.id),
                 )}
                 style={nativeGridTemplate ? undefined : scaledWidthStyleFromClassBlock(column.widthClassName ?? 'w-24')}
                 title={typeof content === 'string' ? content : undefined}
@@ -265,7 +278,7 @@ export const BacklogNodeRowBlock = memo(function BacklogNodeRowBlock({
         </div>
       )}
       {!native && !linksBeforeTags && linksSlot}
-      {taskNode ? (
+      {showStatus && (taskNode ? (
         statusReadOnly || !canEditTaskStatus ? (
           <div className={cn(
             'shrink-0 self-center',
@@ -342,7 +355,7 @@ export const BacklogNodeRowBlock = memo(function BacklogNodeRowBlock({
             )}
           </div>
         )
-      )}
+      ))}
       {native && (linksSlot ?? <span aria-hidden="true" />)}
       {canToggleDetails && (
         <button

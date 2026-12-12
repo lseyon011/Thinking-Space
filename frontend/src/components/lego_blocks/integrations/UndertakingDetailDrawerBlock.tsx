@@ -1,18 +1,18 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Check, Copy, Loader2, Plus, Trash2, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import InlineEditorBlock, { preloadInlineEditorBlock, type InlineEditorBlockHandle } from '@/components/lego_blocks/units/ui/InlineEditorBlock'
 import {
   DRAWER_HEADER_BUTTON,
-  DRAWER_INPUT,
   DRAWER_SELECT,
   DrawerShellBlock,
   Field,
   FieldHeading,
   FIELD_SURFACE,
-  GrowTextarea,
+  GrowTextBlock,
   LinkTitle,
   NoteAvatar,
   PRIMARY_BUTTON,
@@ -27,7 +27,6 @@ import { useUndertakingDetailBlock } from '@/components/lego_blocks/hooks/units/
 import {
   addUndertakingCommentOrch,
   getUndertakingLinksOrch,
-  listUndertakingSectionsOrch,
   listUndertakingTitlesOrch,
   removeUndertakingCommentOrch,
   tagUndertakingOrch,
@@ -35,6 +34,8 @@ import {
   updateUndertakingHeadOrch,
   type UndertakingLinks,
 } from '@/services/orchestrators/aiActivityUndertakingOrch'
+import { listSectionsBlock } from '@/services/lego_blocks/integrations/aiActivityUndertakingStoreBlock'
+import { humanDurationBlock } from '@/services/lego_blocks/units/localDateBlock'
 
 // The page behind an index entry, as a right-hand drawer — the index stays
 // mounted behind it. Everything an undertaking carries that is Anurag's judgment
@@ -55,14 +56,6 @@ interface Props {
  *  rail strip is the only place you see one undertaking's shape on its own. */
 const DRAWER_SPARKLINE_BUCKETS = 40
 
-function humanDuration(ms: number): string {
-  const m = Math.max(0, Math.round(ms / 60_000))
-  if (m < 60) return `${m}m`
-  const h = Math.floor(m / 60)
-  const rem = m % 60
-  return rem ? `${h}h ${rem}m` : `${h}h`
-}
-
 export default function UndertakingDetailDrawerBlock({ projectId, undertakingKey, onOpen, onClose }: Props) {
   const { view, loading, error, reload } = useUndertakingDetailBlock(projectId, undertakingKey)
   const navigate = useNavigate()
@@ -71,6 +64,8 @@ export default function UndertakingDetailDrawerBlock({ projectId, undertakingKey
   const [headDraft, setHeadDraft] = useState('')
   const [savingHead, setSavingHead] = useState(false)
   const [commentDraft, setCommentDraft] = useState('')
+  const commentEditorRef = useRef<InlineEditorBlockHandle | null>(null)
+  useEffect(() => { preloadInlineEditorBlock() }, [])
   const [tagDraft, setTagDraft] = useState('')
   const [busy, setBusy] = useState(false)
   const [removingIndex, setRemovingIndex] = useState<number | null>(null)
@@ -99,7 +94,7 @@ export default function UndertakingDetailDrawerBlock({ projectId, undertakingKey
   useEffect(() => {
     let cancelled = false
     void Promise.all([
-      listUndertakingSectionsOrch(projectId),
+      listSectionsBlock(projectId),
       listUndertakingTitlesOrch(projectId),
     ]).then(([secs, titles]) => {
       if (cancelled) return
@@ -245,7 +240,7 @@ export default function UndertakingDetailDrawerBlock({ projectId, undertakingKey
     if (record.head) lines.push(record.head, '')
     lines.push(
       `- **Section:** ${record.section || '(unfiled)'}`,
-      `- **Trail:** ${humanDuration(tail.activeDurationMs)} active · ` +
+      `- **Trail:** ${humanDurationBlock(tail.activeDurationMs)} active · ` +
         `${tail.chainCount} session${tail.chainCount === 1 ? '' : 's'} · ` +
         `${tail.dayCount} day${tail.dayCount === 1 ? '' : 's'}` +
         (tail.firstDate ? ` · ${tail.firstDate}${tail.lastDate !== tail.firstDate ? ` → ${tail.lastDate}` : ''}` : ''),
@@ -266,7 +261,7 @@ export default function UndertakingDetailDrawerBlock({ projectId, undertakingKey
       for (const chain of chains) {
         lines.push(
           `- ${chain.date} — ${chain.title || '(untitled session)'} ` +
-            `(${humanDuration(chain.activeDurationMs > 0 ? chain.activeDurationMs : chain.durationMs)})`,
+            `(${humanDurationBlock(chain.activeDurationMs > 0 ? chain.activeDurationMs : chain.durationMs)})`,
         )
       }
     }
@@ -326,15 +321,13 @@ export default function UndertakingDetailDrawerBlock({ projectId, undertakingKey
               {/* Title — editable, saved on blur / ⌘↵. Reads as the drawer's
                   heading until you touch it: the edit affordance is a hover/focus
                   surface rather than a permanent input box. */}
-              <GrowTextarea
+              <GrowTextBlock
                 value={titleDraft}
-                onChange={e => setTitleDraft(e.target.value)}
+                onChange={setTitleDraft}
                 onBlur={saveTitle}
-                onKeyDown={e => {
-                  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.currentTarget.blur() }
-                }}
-                aria-label="Undertaking title"
-                className="-mx-2 w-[calc(100%+1rem)] rounded-lg bg-transparent px-2 py-1 text-[1.6rem] font-semibold leading-[1.25] tracking-[-0.015em] outline-none transition-colors hover:bg-black/[0.03] focus:bg-black/[0.03] dark:hover:bg-white/[0.04] dark:focus:bg-white/[0.04]"
+                commitBlurs
+                ariaLabel="Undertaking title"
+                className="-mx-2 w-[calc(100%+1rem)] rounded-lg bg-transparent px-2 py-1 text-[1.6rem] font-semibold leading-[1.25] tracking-[-0.015em] transition-colors hover:bg-black/[0.03] focus-within:bg-black/[0.03] dark:hover:bg-white/[0.04] dark:focus-within:bg-white/[0.04]"
               />
 
               {/* "Head" is the internal field name; what it holds is the
@@ -346,12 +339,12 @@ export default function UndertakingDetailDrawerBlock({ projectId, undertakingKey
                   it was previously squeezed into a two-thirds column. */}
               <Field label="Outcome">
                 <div className="flex flex-col gap-2">
-                  <GrowTextarea
+                  <GrowTextBlock
                     value={headDraft}
-                    onChange={e => setHeadDraft(e.target.value)}
+                    onChange={setHeadDraft}
                     placeholder="What came out of this — one line…"
-                    aria-label="Outcome"
-                    className="-mx-2 w-[calc(100%+1rem)] rounded-lg bg-transparent px-2 py-1 text-[15px] leading-relaxed outline-none transition-colors placeholder:text-muted-foreground/50 hover:bg-black/[0.03] focus:bg-black/[0.03] dark:hover:bg-white/[0.04] dark:focus:bg-white/[0.04]"
+                    ariaLabel="Outcome"
+                    className="-mx-2 w-[calc(100%+1rem)] rounded-lg bg-transparent px-2 py-1 text-[15px] leading-relaxed transition-colors hover:bg-black/[0.03] focus-within:bg-black/[0.03] dark:hover:bg-white/[0.04] dark:focus-within:bg-white/[0.04]"
                   />
                   {headChanged && (
                     <button
@@ -383,7 +376,7 @@ export default function UndertakingDetailDrawerBlock({ projectId, undertakingKey
                         with context. */}
                     <p className="flex items-baseline gap-1.5">
                       <span className="text-[1.75rem] font-semibold leading-none tracking-[-0.02em] tabular-nums text-foreground">
-                        {tail.activeDurationMs > 0 ? humanDuration(tail.activeDurationMs) : '—'}
+                        {tail.activeDurationMs > 0 ? humanDurationBlock(tail.activeDurationMs) : '—'}
                       </span>
                       <span className="text-[11px] text-muted-foreground/70">active</span>
                     </p>
@@ -454,7 +447,7 @@ export default function UndertakingDetailDrawerBlock({ projectId, undertakingKey
                                 {chain.title || '(untitled session)'}
                               </span>
                               <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground/50">
-                                {humanDuration(chain.activeDurationMs > 0 ? chain.activeDurationMs : chain.durationMs)}
+                                {humanDurationBlock(chain.activeDurationMs > 0 ? chain.activeDurationMs : chain.durationMs)}
                               </span>
                             </button>
                           </li>
@@ -514,12 +507,14 @@ export default function UndertakingDetailDrawerBlock({ projectId, undertakingKey
                       </div>
                     )}
                     <div className="mt-2 flex items-center gap-1.5">
-                      <input
+                      <InlineEditorBlock
                         value={tagDraft}
-                        onChange={e => setTagDraft(e.target.value)}
-                        onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addTag() } }}
+                        onChange={setTagDraft}
+                        onCommit={() => addTag()}
+                        markdown={false}
                         placeholder="Add a tag…"
-                        className={cn(DRAWER_INPUT, 'min-w-0 flex-1 px-2.5 py-1.5 text-[13px]')}
+                        ariaLabel="Add a tag"
+                        className={cn(FIELD_SURFACE, 'min-w-0 flex-1 overflow-hidden px-2.5 py-1.5 text-[13px] transition-colors focus-within:border-black/[0.12] focus-within:bg-black/[0.035] dark:focus-within:border-white/[0.14] dark:focus-within:bg-white/[0.05]')}
                       />
                       <button
                         type="button"
@@ -627,17 +622,22 @@ export default function UndertakingDetailDrawerBlock({ projectId, undertakingKey
                     'dark:focus-within:border-white/[0.14] dark:focus-within:bg-white/[0.05]',
                   )}
                 >
-                  <textarea
-                    value={commentDraft}
-                    onChange={e => setCommentDraft(e.target.value)}
-                    onKeyDown={e => {
-                      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void addComment() }
-                    }}
-                    rows={5}
-                    placeholder="Add a comment…"
-                    aria-label="Add a comment"
-                    className="block w-full resize-y bg-transparent px-3.5 py-3 text-sm leading-relaxed outline-none placeholder:text-muted-foreground/50"
-                  />
+                  <div
+                    onMouseDown={(e) => { if (e.target === e.currentTarget) { e.preventDefault(); commentEditorRef.current?.focus() } }}
+                    className="block w-full cursor-text px-3.5 py-3 text-sm leading-relaxed"
+                  >
+                    <InlineEditorBlock
+                      ref={commentEditorRef}
+                      value={commentDraft}
+                      onChange={setCommentDraft}
+                      onCommit={() => { void addComment() }}
+                      multiline
+                      submitOn="mod-enter"
+                      placeholder="Add a comment…"
+                      ariaLabel="Add a comment"
+                      style={{ minHeight: `${5 * 1.625}em` }}
+                    />
+                  </div>
                   <div className="flex items-center justify-between gap-2 border-t border-black/[0.05] px-3 py-2 dark:border-white/[0.06]">
                     <span className="flex items-center gap-2 text-[11px] text-muted-foreground/70">
                       <NoteAvatar author={null} size="sm" />

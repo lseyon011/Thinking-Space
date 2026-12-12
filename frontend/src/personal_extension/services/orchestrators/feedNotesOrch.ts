@@ -102,6 +102,12 @@ export function addFeedNoteOrch(params: { kind: Exclude<FeedNoteKindBlock, 'tagg
   return editBlock(content => appendFeedNoteBlock(content, note))
 }
 
+/** Mark a question answered and keep the answer with it (an empty answer just ticks it). */
+export function answerFeedNoteOrch(id: string, answer: string): Promise<void> {
+  const text = answer.replace(/\s+/g, ' ').trim()
+  return updateNoteBlock(id, note => ({ ...note, done: true, ...(text ? { answer: text } : {}) }))
+}
+
 function updateNoteBlock(id: string, change: (note: FeedNoteBlock) => FeedNoteBlock | null): Promise<void> {
   return editBlock((content) => {
     if (!content) return null

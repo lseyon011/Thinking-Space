@@ -17,6 +17,7 @@ export const STORAGE_KEYS = {
   appShellExcalidrawExpanded: 'ltm-app-shell-excalidraw-expanded',
   appShellTabs: 'ltm-app-shell-tabs',
   appShellActiveTabId: 'ltm-app-shell-active-tab-id',
+  sampleTabsShown: 'ltm-sample-tabs-shown',
   appTheme: 'ltm-app-theme',
   appColorMode: 'ltm-app-color-mode',
   thinkingSpaceExplorerCollapsed: 'ltm-thinking-space-explorer-collapsed',
@@ -38,20 +39,21 @@ export const STORAGE_KEYS = {
   sheetWidthPrefix: 'ltm-sheet-width:',
   /** The last library full-text pass (time and counts), this device only. */
   libraryFillLast: 'ltm-library-fill-last',
-  valueLinePassLast: 'ltm-value-line-pass-last',
   /** Which model reads feed articles (provider + model), this device only. */
   feedAiReader: 'ltm-feed-ai-reader',
   feedAiReadLast: 'ltm-feed-ai-read-last',
   valueLineChecks: 'ltm-value-line-checks',
   valueLineIssueLists: 'ltm-value-line-issue-lists',
   earningsCallChecks: 'ltm-earnings-call-checks',
-  earningsCallPassLast: 'ltm-earnings-call-pass-last',
-  pricesPassLast: 'ltm-prices-pass-last',
   pricesChecks: 'ltm-prices-checks',
+  /** F9 sync: the companies it covers (set by the F9 page) and each source's last run, this device only. */
   webullOverallRememberByProjectRoot: 'ltm-webull-overall-remember-by-project-root',
   aiManualCredentials: 'ltm-ai-manual-credentials',
   aiOauthCredentials: 'ltm-ai-oauth-credentials',
   googleDriveAuth: 'ltm-google-drive-auth',
+  // GitHub repos read as linked code folders outside the desktop app. The token is a secret: it never roams.
+  githubSourceToken: 'ltm-github-source-token',
+  githubSourceRepos: 'ltm-github-source-repos',
   googleDriveOauthClientId: 'ltm-google-drive-oauth-client-id',
   rssFeedConfigs: 'ltm-rss-feed-configs',
   rssReadItemIds: 'ltm-rss-read-item-ids',
@@ -60,6 +62,8 @@ export const STORAGE_KEYS = {
   webSites: 'ltm-web-sites',
   fileActivityIgnoredPaths: 'ltm-file-activity-ignored-paths',
   aiActivityProjectMapping: 'ltm-ai-activity-project-mapping',
+  aiActivitySpawnPatterns: 'ltm-ai-activity-spawn-patterns',
+  aiActivityActorView: 'ltm-ai-activity-actor-view',
   aiActivityVaultSourcePrefixes: 'ltm-ai-activity-vault-source-prefixes',
   readingKeepScreenAwake: 'ltm-reading-keep-screen-awake',
   readingInstallId: 'ltm-reading-install-id',
@@ -92,6 +96,7 @@ const STATIC_WEB_SECRET_KEYS_BLOCK: ReadonlySet<StorageKey> = new Set<StorageKey
   STORAGE_KEYS.aiManualCredentials,
   STORAGE_KEYS.aiOauthCredentials,
   STORAGE_KEYS.googleDriveAuth,
+  STORAGE_KEYS.githubSourceToken,
 ])
 
 function isStaticWebSecretKeyBlock(key: StorageKey): boolean {

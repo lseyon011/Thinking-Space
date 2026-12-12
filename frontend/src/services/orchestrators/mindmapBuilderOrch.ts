@@ -46,20 +46,6 @@ export function getDefaultMindmapBuildOptionsOrch(): MindmapBuildOptions {
   return { ...DEFAULT_MINDMAP_BUILD_OPTIONS }
 }
 
-export async function listMindmapSourceFilesOrch(limit = 2000): Promise<string[]> {
-  const fs = getVaultFS()
-  const entries = await fs.walkVault(['.md'])
-  return entries
-    .map(entry => entry.path)
-    .filter(path => !/\.excalidraw(\.md)?$/i.test(path))
-    .sort((a, b) => a.localeCompare(b))
-    .slice(0, Math.max(limit, 1))
-}
-
-export function suggestMindmapOutputPathOrch(inputPath: string): string {
-  return suggestMindmapOutputPathBlock(inputPath)
-}
-
 export async function buildMindmapPreviewOrch(
   inputPath: string,
   options: MindmapBuildOptions,
@@ -129,7 +115,7 @@ export async function saveMindmapSceneOrch(params: {
   outputPath?: string
 }): Promise<MindmapSaveResult> {
   const started = nowMs()
-  const outputPath = params.outputPath?.trim() || suggestMindmapOutputPathOrch(params.inputPath)
+  const outputPath = params.outputPath?.trim() || suggestMindmapOutputPathBlock(params.inputPath)
   const preview = await buildMindmapPreviewOrch(params.inputPath, params.options)
 
   const fs = getVaultFS()
@@ -157,7 +143,7 @@ export async function saveMindmapSceneFromContentOrch(params: {
   outputPath?: string
 }): Promise<MindmapSaveResult> {
   const started = nowMs()
-  const outputPath = params.outputPath?.trim() || suggestMindmapOutputPathOrch(params.inputPath)
+  const outputPath = params.outputPath?.trim() || suggestMindmapOutputPathBlock(params.inputPath)
   const preview = buildMindmapPreviewFromContentOrch({
     inputPath: params.inputPath,
     content: params.content,

@@ -2,8 +2,9 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode
 import { Loader2 } from 'lucide-react'
 import { BacklogNodeRowBlock } from '@/components/lego_blocks/units/BacklogNodeRowBlock'
 import { BacklogProgramRowBlock } from '@/components/lego_blocks/units/BacklogProgramRowBlock'
-import { nativeRowGridTemplateBlock, nativeSlotWidthBlock, scaledWidthStyleFromClassBlock, type BacklogRowColumnBlock } from '@/components/lego_blocks/units/BacklogRowColumnsBlock'
+import { columnLeadClassBlock, nativeRowGridTemplateBlock, nativeSlotWidthBlock, scaledWidthStyleFromClassBlock, type BacklogRowColumnBlock } from '@/components/lego_blocks/units/BacklogRowColumnsBlock'
 import { Button } from '@/components/lego_blocks/units/ui/button'
+import InlineEditorBlock, { preloadInlineEditorBlock } from '@/components/lego_blocks/units/ui/InlineEditorBlock'
 import { BacklogInlineCreateBlock } from '@/components/lego_blocks/integrations/BacklogInlineCreateBlock'
 import { BacklogInlineNotesEditorBlock } from '@/components/lego_blocks/integrations/BacklogInlineNotesEditorBlock'
 import { ProgramGroupHeaderBlock } from '@/components/lego_blocks/integrations/ProgramGroupHeaderBlock'
@@ -24,13 +25,13 @@ import {
   iconColorForNodeType,
   isTaskNode,
   NEW_ROW_HIGHLIGHT_MS,
-  normalizePath,
   nodeDisplayTitle,
   ROOT_INPUT_KEY,
   selectedPresetTagsForNode,
   sortNodesForDisplay,
   type TaskStatusOption,
 } from '@/components/lego_blocks/units/BacklogListDomainBlock'
+import { normalizeVaultRelPathBlock } from '@/services/lego_blocks/units/vaultRelPathBlock'
 import { useBacklogDragAndReorderBlock } from '@/components/lego_blocks/hooks/integrations/useBacklogDragAndReorderBlock'
 import { useBacklogInlineNotesBlock } from '@/components/lego_blocks/hooks/integrations/useBacklogInlineNotesBlock'
 
@@ -87,7 +88,7 @@ function normalizeRelatedNodePathsBlock(paths: string[] | undefined): string[] {
   const seen = new Set<string>()
   const normalized: string[] = []
   for (const path of paths) {
-    const next = normalizePath(path)
+    const next = normalizeVaultRelPathBlock(path)
     if (!next || seen.has(next)) continue
     seen.add(next)
     normalized.push(next)
@@ -96,7 +97,7 @@ function normalizeRelatedNodePathsBlock(paths: string[] | undefined): string[] {
 }
 
 function fileNameFromPathBlock(path: string): string {
-  const normalized = normalizePath(path)
+  const normalized = normalizeVaultRelPathBlock(path)
   const base = normalized.split('/').pop() || normalized
   return base.toLowerCase().endsWith('.md') ? base.slice(0, -3) : base
 }
@@ -280,6 +281,7 @@ function BacklogListBlockImpl({
   onSelectEpic,
   epicBorderClassByProgramUuid,
 }: BacklogListBlockProps) {
+  useEffect(() => { if (onCreateProgramGroup) preloadInlineEditorBlock() }, [onCreateProgramGroup])
   const normalizedPersistenceKey = persistenceKey?.trim() ?? ''
   const storageKey = normalizedPersistenceKey ? `${BACKLOG_LIST_PERSISTENCE_PREFIX}:${normalizedPersistenceKey}` : ''
   const [childrenByNode, setChildrenByNode] = useState<Record<string, ChildStateBlock>>(
@@ -326,7 +328,7 @@ function BacklogListBlockImpl({
   }, [controlledProgramLayoutEditMode, onProgramLayoutEditModeChange])
 
   const lookupTagColor = useCallback((node: NodeRecord, tag: string): string | undefined => {
-    const projectRoot = normalizePath(node.projectRoot ?? '')
+    const projectRoot = normalizeVaultRelPathBlock(node.projectRoot ?? '')
     if (!projectRoot) return undefined
     const colorsByTag = projectTagColorsByRoot[projectRoot]
     if (!colorsByTag) return undefined
@@ -682,7 +684,7 @@ function BacklogListBlockImpl({
   const relatedNodeOptionsByPath = useMemo(() => {
     const map = new Map<string, BacklogRelatedNodeOptionBlock>()
     for (const option of relatedNodeOptions) {
-      const normalizedPath = normalizePath(option.path)
+      const normalizedPath = normalizeVaultRelPathBlock(option.path)
       if (!normalizedPath) continue
       if (map.has(normalizedPath)) continue
       map.set(normalizedPath, {
@@ -967,6 +969,7 @@ function BacklogListBlockImpl({
           native={appearance === 'native'}
           nativeGridTemplate={nativeGridTemplate}
           titleSlot={renderNodeTitle?.(node)}
+          showStatus={!nativeGridTemplate || Boolean(statusColumnLabel)}
           node={node}
           depth={depth}
           siblingIndex={siblingIndex}
@@ -1060,7 +1063,7 @@ function BacklogListBlockImpl({
         )}
       </div>
     )
-  }, [nativeGridTemplate, appearance, renderNodeTitle, actionsRightEdge, allowInlineNotesInReadOnly, allowProgramLayoutEditing, canOpenNodeDetails, childrenByNode, copiedRowNodeId, copyRowLabelForNode, dragOverEdge, dragOverNodeId, ensureChildrenLoaded, epicBorderClassByProgramUuid, expandedNodes, groupingInfoOpenByNode, handleDragEnd, handleDragLeave, handleDragOver, handleDrop, handleInlineNodeStatusChange, handleInlineTaskStatusChange, inlineNotesNode?.uuid, inlineNotesSaving, linksBeforeTags, lookupTagColor, makeDragStart, newlyCreatedNodeIds, onOpenNodeDetails, onSelectNode, onUpdateNodeNotes, onUpdateNodeStatus, onUpdateTaskStatus, projectPresetTagsByRoot, readOnly, renderInlineCreate, renderInlineDetailsPanel, renderInlineNotesEditor, renderRelatedNodeLinksSlot, renderTicketBadge, reserveTagsSlotWhenEmpty, rowColumns, rowDetailsNodeId, rowDetailsRenderer, rowPresetTagLimit, rowPresetTagsClassName, selectedNodeId, showRowColumnsOnCompact, statusBusyByNode, statusRightAligned, titleColumnClassName, toggleNode, toggleRowDetails, wrapTitleText])
+  }, [nativeGridTemplate, statusColumnLabel, appearance, renderNodeTitle, actionsRightEdge, allowInlineNotesInReadOnly, allowProgramLayoutEditing, canOpenNodeDetails, childrenByNode, copiedRowNodeId, copyRowLabelForNode, dragOverEdge, dragOverNodeId, ensureChildrenLoaded, epicBorderClassByProgramUuid, expandedNodes, groupingInfoOpenByNode, handleDragEnd, handleDragLeave, handleDragOver, handleDrop, handleInlineNodeStatusChange, handleInlineTaskStatusChange, inlineNotesNode?.uuid, inlineNotesSaving, linksBeforeTags, lookupTagColor, makeDragStart, newlyCreatedNodeIds, onOpenNodeDetails, onSelectNode, onUpdateNodeNotes, onUpdateNodeStatus, onUpdateTaskStatus, projectPresetTagsByRoot, readOnly, renderInlineCreate, renderInlineDetailsPanel, renderInlineNotesEditor, renderRelatedNodeLinksSlot, renderTicketBadge, reserveTagsSlotWhenEmpty, rowColumns, rowDetailsNodeId, rowDetailsRenderer, rowPresetTagLimit, rowPresetTagsClassName, selectedNodeId, showRowColumnsOnCompact, statusBusyByNode, statusRightAligned, titleColumnClassName, toggleNode, toggleRowDetails, wrapTitleText])
 
   const renderProgramSection = useCallback((program: NodeRecord, programIndex: number) => {
     // Programs with status='archived' are collapsed by default and gated by
@@ -1196,7 +1199,10 @@ function BacklogListBlockImpl({
     : 'text-[10px] font-semibold uppercase tracking-wide text-muted-foreground'
 
   return (
-    <div className={cn('flex flex-col', appearance === 'native' ? 'space-y-0' : 'space-y-3')}>
+    // With a native grid, the list is at least as wide as its column minimums:
+    // otherwise the tracks overflow a w-full row and the header, row borders and
+    // backgrounds stop short of the trailing (links) columns.
+    <div className={cn('flex flex-col', appearance === 'native' ? 'space-y-0' : 'space-y-3', nativeGridTemplate && 'min-w-min')}>
       {showProgramLayoutToggle && allowProgramLayoutModeToggle && (
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Button
@@ -1221,7 +1227,7 @@ function BacklogListBlockImpl({
           {rowColumns.map(column => (
             <span
               key={`column-header-${column.id}`}
-              className={cn('min-w-0 truncate', headerLabelClassName, column.align === 'center' && 'text-center', column.align === 'right' && 'text-right')}
+              className={cn('min-w-0 truncate', headerLabelClassName, column.align === 'center' && 'text-center', column.align === 'right' && 'text-right', columnLeadClassBlock(rowColumns, column.id))}
             >
               {column.label}
             </span>
@@ -1254,7 +1260,7 @@ function BacklogListBlockImpl({
               key={`column-header-${column.id}`}
               className={`shrink-0 truncate ${headerLabelClassName} ${column.widthClassName ?? 'w-24'} ${
                 column.align === 'center' ? 'text-center' : column.align === 'right' ? 'text-right' : ''
-              }`}
+              } ${columnLeadClassBlock(rowColumns, column.id)}`}
               style={scaledWidthStyleFromClassBlock(column.widthClassName ?? 'w-24')}
             >
               {column.label}
@@ -1291,21 +1297,19 @@ function BacklogListBlockImpl({
               {`Groups put ${programNounPlural.toLowerCase()} under a shared heading, like a year or a theme. Make one here, then pick each ${programNounSingular.toLowerCase()}'s group from its row.`}
             </p>
           )}
-          <input
+          <InlineEditorBlock
             value={programGroupDraft}
-            onChange={event => setProgramGroupDraft(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key !== 'Enter') return
-              event.preventDefault()
-              createProgramGroupFromDraft()
-            }}
+            onChange={setProgramGroupDraft}
+            onCommit={() => createProgramGroupFromDraft()}
+            markdown={false}
+            ariaLabel={`New ${programGroupNounSingular.toLowerCase()}`}
             // "company group" already names the company; don't say it twice
             placeholder={programGroupNounSingular.toLowerCase().startsWith(programNounSingular.toLowerCase())
               ? `New ${programGroupNounSingular.toLowerCase()}, e.g. 2025 or Core holdings`
               : `Add ${programNounSingular} ${programGroupNounSingular} (e.g. 2025)`}
             className={appearance === 'native'
-              ? 'h-7 flex-1 rounded-md bg-zinc-100 px-2.5 text-[12px] placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-sky-500/40 dark:bg-zinc-800 dark:placeholder:text-zinc-500'
-              : 'h-7 flex-1 rounded-md border border-input bg-background px-2 text-xs focus:outline-none focus:ring-2 focus:ring-ring'}
+              ? 'flex h-7 min-w-0 flex-1 items-center overflow-hidden rounded-md bg-zinc-100 px-2.5 text-[12px] focus-within:ring-2 focus-within:ring-sky-500/40 dark:bg-zinc-800'
+              : 'flex h-7 min-w-0 flex-1 items-center overflow-hidden rounded-md border border-input bg-background px-2 text-xs focus-within:ring-2 focus-within:ring-ring'}
           />
           {appearance === 'native' ? (
             <button

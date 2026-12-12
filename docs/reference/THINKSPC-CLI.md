@@ -8,6 +8,10 @@ Both default to `actor: {kind: "agent", id: "claude-code"}`. Cold start ~0.1s (n
 
 Legacy alias: `./ltm` forwards to `./thinkspc`.
 
+**How it is built and installed (one path).** `frontend/scripts/bundle-cli.mjs` bundles `capabilityRunner.ts` into `frontend/electron/resources/cli/thinkspc-runner.mjs` (git-ignored; built by every packaging run) and the package ships it in `Resources/cli`. On each launch `cliProvisionBlock.ts` copies it to `~/.thinking-space/bin/`, writes the shim and writes `config.json` with the app's vault; **Tools → Install CLI Tool** runs the same step on demand. macOS does not put `~/.local/bin` on the PATH by default: if a terminal says "command not found", add it.
+
+An older installer wrote a second copy to `/usr/local/bin/thinkspc` (with its own bundle and a 105 MB Node inside the app). It was retired on 2026-12-11 and the app no longer touches that file. One left on a machine stops working after the next app update; remove it with `sudo rm /usr/local/bin/thinkspc`.
+
 Wrapper defaults are token-efficient (`text` + `brief` output). Use `--full` for detailed text or `--json` for machine parsing.
 Global output flags (`--json`, `--text`, `--brief`, `--full`) must appear before the command.
 Shortcuts are supported: `search`, `claim`, `comment`, `done`, `wip`, `ready`, `blocked`, `context`.
@@ -67,7 +71,7 @@ Some jobs (parsing broker statements, say) are too brittle for the app to own. T
 ./thinkspc skill.validate --name statements             # done when this passes
 ```
 
-- Skills live in `frontend/src/skills/<name>/` (public) and `frontend/src/personal_extension/thinkingspace-personal/skills/<name>/` (private), each with `SKILL.md` (standard Agent Skills frontmatter: `name`, `description`), `contract.json` and optional `reference/`. The folder is a valid skill on its own, so a user can copy it into their agent; we never install it. `scripts/bundle-cli.mjs` embeds them in the CLI bundle; rebuild the CLI after editing one.
+- Skills live in `frontend/src/skills/<name>/` (public) and `frontend/src/personal_extension/thinkingspace-personal/skills/<name>/` (private), each with `SKILL.md` (standard Agent Skills frontmatter: `name`, `description`), `contract.json` and optional `reference/`. The folder is a valid skill on its own, so a user can copy it into their agent; we never install it. `scripts/bundle-cli.mjs` embeds them in the CLI bundle; rebuild the CLI after editing one. `./build.sh` packaging runs it (the "CLI bundle" step, added 2026-11-06: before that, `electron:pack` and so every checkpoint ship carried whatever runner was last bundled by hand, and the installed `thinkspc` validated skills against weeks-old contracts).
 - Contract rules (`skillContractBlock.ts`): `onlyFiles`, `files`, `csv` (exact columns, typed values), `monthsContiguous`.
 - **Thinking Space never edits a user's agent configuration** (CLAUDE.md, AGENTS.md, `.claude/`). Agents find skills through `skill.list` or a README in the folder the skill is about.
 - A failed validation comes back as `ok: false` listing each failing check; the exit code stays 0, like every other capability.
@@ -84,7 +88,7 @@ Organizer links like `http://localhost:5173/.../thinking-organizer?tab=backlog&p
 
 Active multi-agent operations run in the vault-native organizer workspace at `lifeblood_systems/thinkingspace.ai/thinking-organizer/*`.
 
-**Before coding:** read `CLAUDE.md` (architecture, contracts, locked decisions) → check active tasks (`./thinkspc organizer.nodes.search --query "status active" --limit 10`) → read further docs only as the task requires.
+**Before coding:** read `CLAUDE.md` (architecture, contracts, locked decisions) → if the work has an organizer record, find it by its words (`./thinkspc search --query "<topic>" --limit 10`; searching for `status active` matches nearly every node and tells you nothing) → read further docs only as the task requires.
 
 **During work:** claim one task (`task.claim`); keep scope tied to the acceptance criteria recorded on the task node; record a plan before executing anything non-trivial (>5 min); record durable principles/decisions in the organizer workspace when new reusable context appears.
 
@@ -111,3 +115,5 @@ Rules:
 - Use detailed commit messages that capture scope + intent + key changes; never `fix`, `update`, or `wip`.
 - Commit body must be the final task output copied verbatim from the agent response (headings, bullets, wording, and order intact — no paraphrase, truncation, reordering, or restyling).
 - Follow `agents/TEMPLATES/COMMIT_MESSAGE_TEMPLATE.md`.
+- One task, one owner at a time. Task states: `ready` (unclaimed), `in_progress` (owned by one agent), `blocked` (say what unblocks it), `done`.
+- A handoff follows `agents/TEMPLATES/HANDOFF_TEMPLATE.md` and records the commands and tests that were run.

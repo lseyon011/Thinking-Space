@@ -40,11 +40,11 @@ Capability naming:
 - `organizer.node.*` for single-node CRUD/read operations.
 
 Execution source of truth:
-- `frontend/src/services/lego_blocks/capabilityRegistryBlock.ts`
+- `frontend/src/services/lego_blocks/integrations/capabilityRegistryBlock.ts`
 - `frontend/src/services/orchestrators/capabilityRouterOrch.ts`
 
 Audit + safety requirements:
-- Every invocation attempts to write audit entry under `.think-space/audit/capability-audit.log`.
+- Every invocation attempts to write audit entry under `.thinking-space/audit/capability-audit.log` (`capabilityAuditLogBlock.ts`).
 - Policy checks run before execution (payload size + optional node-type/project-root restrictions + agent write controls).
 - Destructive dry-run support is required for:
   - `organizer.node.move`
@@ -83,7 +83,7 @@ Long values can be loaded from files with `--<flag>-file` (for example `--text-f
 
 # Invoke with --flag syntax
 ./thinkspc organizer.nodes.list_roots --typeFilter program
-./thinkspc search --query "status active" --limit 10
+./thinkspc search --query "<topic>" --limit 10
 ./thinkspc organizer.node.get --uuid "abc-123"
 ./thinkspc organizer.node.create --type task --title "My task" --parentKey "epic-key" --extra-record_kind task
 ./thinkspc task.claim --uuid "abc-123" --owner claude-code

@@ -116,7 +116,7 @@ export function isAutoApplicableBlock(
 /** Stable identity for a target, used to group and to compare a verdict against
  *  what was proposed. `new` groups by title because that is all it has — two
  *  passes proposing the same new title mean the same undertaking. */
-export function targetIdBlock(target: ProposalTargetBlock): string {
+function targetIdBlock(target: ProposalTargetBlock): string {
   switch (target.kind) {
     case 'existing':
       return `existing:${target.key}`
@@ -205,7 +205,7 @@ export function buildQueueGroupsBlock(
   const groups = new Map<string, QueueGroupBlock>()
   for (const proposal of proposals) {
     const targetId = targetIdBlock(proposal.target)
-    const groupId = `${proposal.projectId} ${targetId}`
+    const groupId = `${proposal.projectId}\u0000${targetId}`
     const existing = groups.get(groupId)
     if (existing) {
       existing.proposals.push(proposal)

@@ -1,24 +1,15 @@
-import { buildObsidianOpenUrl } from '@/services/lego_blocks/integrations/obsidianLinkBlock'
 import {
   buildWikilinkSuggestionsBlock,
-  buildObsidianWikilinkBlock,
   buildThinkingSpaceWikilinkHrefBlock,
   deriveWikilinkLabelBlock,
-  isThinkingSpaceWikilinkHrefBlock,
   parseWikilinkTargetBlock,
-  parseThinkingSpaceWikilinkHrefBlock,
   resolveWikilinkPathBlock,
   splitTextByWikilinksBlock,
-  toObsidianWikilinkTargetBlock,
   type ResolveWikilinkPathBlockResult,
   type WikilinkSuggestionBlock,
 } from '@/services/lego_blocks/integrations/obsidianWikilinkBlock'
 import { listMarkdownPaths } from './fileSystemOrch'
 import { getVaultFS } from '@/services/lego_blocks/integrations/fsBlock'
-
-export function buildObsidianOpenUrlOrch(path: string): string {
-  return buildObsidianOpenUrl(path)
-}
 
 const WIKILINK_CACHE_TTL_MS = 20_000
 
@@ -118,30 +109,10 @@ async function refreshMarkdownPathCache(): Promise<string[]> {
   return nextPaths
 }
 
-export function invalidateWikilinkPathCacheOrch(): void {
-  wikilinkPathCache = null
-}
-
 export function remarkObsidianWikilinksOrch() {
   return (tree: unknown) => {
     transformMarkdownTreeWithWikilinks(tree)
   }
-}
-
-export function toObsidianWikilinkTargetOrch(path: string): string {
-  return toObsidianWikilinkTargetBlock(path)
-}
-
-export function buildObsidianWikilinkOrch(pathOrTarget: string, alias?: string): string {
-  return buildObsidianWikilinkBlock(pathOrTarget, alias)
-}
-
-export function isThinkingSpaceWikilinkHrefOrch(href: string | null | undefined): boolean {
-  return isThinkingSpaceWikilinkHrefBlock(href)
-}
-
-export function parseThinkingSpaceWikilinkHrefOrch(href: string): { target: string } | null {
-  return parseThinkingSpaceWikilinkHrefBlock(href)
 }
 
 export async function resolveWikilinkTargetOrch(input: {

@@ -1,9 +1,8 @@
 import yaml from 'js-yaml'
 import {
-  LEGACY_POSITION_MARKS_FILE_BLOCK,
   POSITION_HISTORY_DIR_BLOCK,
   appendPositionMarksBlock,
-  legacyPositionMarksBlock,
+  changedMarksBlock,
   webullMarksMonthFileBlock,
   type PositionMarkBlock,
 } from '../units/positionMarksCsvBlock'
@@ -391,14 +390,13 @@ export async function syncWebullExecutionStorageBlock(
         const existing = (await fs.exists(path)) ? await fs.read(path) : null
         await fs.write(path, appendPositionMarksBlock(existing, rows))
       }
-      // An old single file moves over once: its rows into the month files
-      // first, and only then is it removed, so a failure in between loses nothing
-      const legacyPath = joinPathBlock(companyDir, LEGACY_POSITION_MARKS_FILE_BLOCK)
-      if (await fs.exists(legacyPath)) {
-        for (const [file, rows] of legacyPositionMarksBlock(await fs.read(legacyPath))) await appendTo(file, rows)
-        await fs.delete(legacyPath)
+      if (marks.length > 0) {
+        // Only the positions whose figures moved since their last row
+        const file = webullMarksMonthFileBlock(markedAt)
+        const path = joinPathBlock(companyDir, file)
+        const moved = changedMarksBlock((await fs.exists(path)) ? await fs.read(path) : null, marks)
+        if (moved.length > 0) await appendTo(file, moved)
       }
-      if (marks.length > 0) await appendTo(webullMarksMonthFileBlock(markedAt), marks)
     } catch (err) {
       console.warn('[webull] failed to append position marks', ticker, err)
     }
@@ -430,6 +428,35 @@ export async function syncWebullExecutionStorageBlock(
     if (archivedThisSync.length > 0) {
       const names = archivedThisSync.map(r => r.fileName).join(', ')
       warnings.push(`Archived ${archivedThisSync.length} position file(s) under ${ticker}: ${names}`)
+    }
+
+    // Same-position copies: two files can resolve to one position id (a file
+    // left behind by an older naming scheme, or a collision suffix). The map
+    // above keeps only one of them, so the other was never written, archived
+    // or removed, and sat frozen in positions/. Fold any notes it has that the
+    // current file lacks into the current file, then remove it, so each
+    // position has exactly one file.
+    const sameIdCopiesRemoved: string[] = []
+    for (const record of activeRecords) {
+      if (writtenFilePaths.has(record.filePath)) continue
+      const current = activeById.get(record.id)
+      if (!current || current.filePath === record.filePath || !writtenFilePaths.has(current.filePath)) continue
+      try {
+        const extra = positionBodyNotInBlock(record.body, current.filePath && (await fs.exists(current.filePath))
+          ? parseMarkdownFrontmatterBlock(await fs.read(current.filePath)).body
+          : current.body)
+        if (extra) {
+          const text = await fs.read(current.filePath)
+          await fs.write(current.filePath, `${text.replace(/\s*$/, '')}\n\n## Notes from an older copy (${record.fileName})\n\n${extra}\n`)
+        }
+        if (await fs.exists(record.filePath)) await fs.delete(record.filePath)
+        sameIdCopiesRemoved.push(record.fileName)
+      } catch (err) {
+        console.warn('[webull] failed to remove same-position copy', record.filePath, err)
+      }
+    }
+    if (sameIdCopiesRemoved.length > 0) {
+      warnings.push(`Removed ${sameIdCopiesRemoved.length} duplicate copy file(s) under ${ticker}: ${sameIdCopiesRemoved.join(', ')}`)
     }
 
     // Cross-folder dedup: if an archived record shares a filename with any
@@ -495,18 +522,27 @@ export async function readWebullExecutionOverviewBlock(
 
   const listedRoot = await fs.list(executionRoot)
   const companies: WebullCompanyOverviewBlock[] = []
+  const positionsByCompany = await readPositionSummariesBlock(fs, listedRoot.folders.map(f => joinPathBlock(executionRoot, f)))
 
-  for (const folder of listedRoot.folders) {
+  // The index files are read from disk, all at once: this folder is kept out of the app's cache
+  // (webullExecutionSettingsOrch excludes it from indexing), so IndexedDB does not have them.
+  const indexes = await Promise.all(listedRoot.folders.map(async (folder) => {
     const ticker = normalizeTickerBlock(folder)
-    if (!ticker) continue
+    if (!ticker) return null
     const companyDir = joinPathBlock(executionRoot, folder)
-    const indexFileName = `${ticker}-index.md`
-    const indexFilePath = joinPathBlock(companyDir, indexFileName)
-    if (!(await fs.exists(indexFilePath))) continue
+    const indexFilePath = joinPathBlock(companyDir, `${ticker}-index.md`)
+    if (!(await fs.exists(indexFilePath))) return null
+    return { ticker, companyDir, indexFilePath, text: await fs.read(indexFilePath) }
+  }))
 
-    const parsed = parseMarkdownFrontmatterBlock(await fs.read(indexFilePath))
-    const frontmatter = parsed.frontmatter
-    const positions = sortPositionSummariesAscendingBlock(asPositionSummaryListBlock(frontmatter.positions))
+  for (const index of indexes) {
+    if (!index) continue
+    const { ticker, companyDir, indexFilePath } = index
+    const { frontmatter } = parseMarkdownFrontmatterBlock(index.text)
+    // An ignored company keeps its folder (old positions and all) but isn't listed
+    if (frontmatter.ignored === true || String(frontmatter.ignored ?? '').toLowerCase() === 'yes') continue
+    // A company's positions are its position files: open in positions/, closed in archived_positions/
+    const positions = positionsByCompany.get(companyDir) ?? []
     const strategyNotes = readStringFieldBlock(frontmatter.strategy_notes)
     const relatedIdeaIds = readStringArrayFieldBlock(frontmatter.related_idea_ids)
     const programGroupIdRaw = readNullableStringFieldBlock(frontmatter.program_group)
@@ -588,11 +624,6 @@ export async function readWebullOverallCacheBlock(
     assetsPositions: parsed.assets_positions ?? null,
     source,
   }
-}
-
-/** Every file in a company's archived_positions folder, read whole: the index keeps no last value or closing day for them. */
-export async function readWebullArchivedPositionsBlock(executionRoot: string, companyTicker: string, fsParam?: VaultFS): Promise<WebullPositionSummaryBlock[]> {
-  return readWebullPositionFolderBlock(executionRoot, companyTicker, ARCHIVED_POSITIONS_DIR_NAME_BLOCK, fsParam)
 }
 
 /** A company's positions as the sync last wrote them: open (positions/) and closed (archived_positions/). */
@@ -966,6 +997,33 @@ export async function saveWebullPositionBodyBlock(
   }
 }
 
+// Every company's positions, by company folder, always read from the position files on disk, all at once (this
+// folder is kept out of the app's cache, so whatever the cache holds of it is partial). The folder decides open
+// (positions/) or closed (archived_positions/).
+async function readPositionSummariesBlock(fs: VaultFS, companyDirs: string[]): Promise<Map<string, WebullPositionSummaryBlock[]>> {
+  const out = new Map<string, WebullPositionSummaryBlock[]>(companyDirs.map(d => [d, []]))
+  const place = (path: string, fm: Record<string, unknown>) => {
+    const m = path.match(/^(.*)\/(positions|archived_positions)\/([^/]+\.md)$/)
+    const list = m ? out.get(m[1]) : undefined
+    if (!m || !list) return
+    const summary = asPositionSummaryListBlock([{ ...fm, file_name: m[3] }])[0]
+    if (!summary) return
+    const closed = m[2] === 'archived_positions'
+    list.push(closed ? { ...summary, status: 'archived' as NodeStatus } : summary.status === 'archived' ? { ...summary, status: 'taken' as NodeStatus } : summary)
+  }
+  await Promise.all(companyDirs.flatMap(dir => (['positions', 'archived_positions'] as const).map(async (sub) => {
+    const folder = joinPathBlock(dir, sub)
+    const files = (await fs.list(folder).catch(() => ({ files: [] as string[] }))).files.filter(f => f.endsWith('.md'))
+    await Promise.all(files.map(async (f) => {
+      const text = await fs.read(joinPathBlock(folder, f)).catch(() => null)
+      if (!text) return
+      try { place(joinPathBlock(folder, f), parseMarkdownFrontmatterBlock(text).frontmatter) } catch { /* unreadable: left out */ }
+    }))
+  })))
+  for (const [dir, list] of out) out.set(dir, sortPositionSummariesAscendingBlock(list))
+  return out
+}
+
 async function upsertCompanyIndexBlock(input: {
   fs: VaultFS
   companyDir: string
@@ -973,8 +1031,7 @@ async function upsertCompanyIndexBlock(input: {
   indexId: string
   summaries: WebullPositionSummaryBlock[]
 }): Promise<void> {
-  const { fs, companyDir, ticker, indexId, summaries } = input
-  const orderedSummaries = sortPositionSummariesAscendingBlock(summaries)
+  const { fs, companyDir, ticker, indexId } = input
   const indexFilePath = joinPathBlock(companyDir, `${ticker}-index.md`)
   let existingFrontmatter: Record<string, unknown> = {}
   let existingBody = ''
@@ -986,8 +1043,12 @@ async function upsertCompanyIndexBlock(input: {
   }
 
   const now = new Date().toISOString()
+  // The positions are their own files; the index keeps only what is about the company
+  const { positions: _oldCopy, position_count: _oldCount, ...companyOnly } = existingFrontmatter
+  void _oldCopy
+  void _oldCount
   const nextFrontmatter: Record<string, unknown> = {
-    ...existingFrontmatter,
+    ...companyOnly,
     id: indexId,
     parent_id: null,
     title: `${ticker} index`,
@@ -1005,36 +1066,32 @@ async function upsertCompanyIndexBlock(input: {
       if (!pdfReportPath) return null
       return normalizeSlashPathBlock(pdfReportPath).replace(/^\/+|\/+$/g, '')
     })(),
-    position_count: orderedSummaries.length,
     updated_at: now,
-    positions: orderedSummaries.map((summary) => ({
-      id: summary.id,
-      file_name: summary.fileName,
-      symbol: summary.symbol,
-      status: summary.status,
-      source: summary.source,
-      account_id: summary.accountId,
-      account_number: summary.accountNumber,
-      cash_currency: summary.cashCurrency,
-      instrument_type: summary.instrumentType,
-      option_type: summary.optionType,
-      option_expire_date: summary.optionExpireDate,
-      option_exercise_price: summary.optionExercisePrice,
-      quantity: summary.quantity,
-      cost: summary.cost,
-      proportion: summary.proportion,
-      last_price: summary.lastPrice,
-      unrealized_profit_loss: summary.unrealizedProfitLoss,
-      day_profit_loss: summary.dayProfitLoss,
-      linked_idea_id: summary.linkedIdeaId,
-      related_nodes: summary.relatedNodes,
-      tags: summary.tags,
-      project_preset_tags: summary.projectPresetTags,
-    })),
   }
 
   const body = existingBody.trim() ? existingBody : DEFAULT_COMPANY_INDEX_BODY_BLOCK
+  // Unchanged apart from the time: leave the file alone
+  const { updated_at: _was, ...before } = existingFrontmatter as Record<string, unknown>
+  const { updated_at: _now, ...after } = nextFrontmatter
+  void _was
+  void _now
+  if (body === existingBody && sameValueBlock(before, after)) return
   await fs.write(indexFilePath, stringifyMarkdownFrontmatterBlock(nextFrontmatter, body))
+}
+
+/** Equal once numbers and strings are compared as text, as they come back from frontmatter. */
+function sameValueBlock(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => sameValueBlock(x, b[i]))
+  }
+  const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null
+  if (isObject(a) || isObject(b)) {
+    if (!isObject(a) || !isObject(b)) return false
+    const keys = new Set([...Object.keys(a), ...Object.keys(b)])
+    return [...keys].every(k => sameValueBlock(a[k], b[k]))
+  }
+  const text = (x: unknown) => (x === null || x === undefined ? '' : String(x))
+  return text(a) === text(b)
 }
 
 async function upsertPositionRecordBlock(input: {
@@ -1079,13 +1136,24 @@ async function upsertPositionRecordBlock(input: {
   }
 
   const now = new Date().toISOString()
+  const body = existingBody.trim() ? existingBody : DEFAULT_POSITION_BODY_BLOCK
+  const hadRecord = Object.keys(existingFrontmatter).length > 0
+  // A sync that brings nothing new writes nothing: same figures, already synced today, same file
+  const unchanged = hadRecord
+    && Object.entries(normalizedRow).every(([key, value]) => sameValueBlock(existingFrontmatter[key], value))
+    && readStringFieldBlock(existingFrontmatter.last_synced_at).slice(0, 10) === now.slice(0, 10)
+    && existing?.filePath === filePath
+  if (unchanged && existing) return existing
   const history = asHistoryEntryListBlock(existingFrontmatter.history)
-  history.push({
-    at: now,
-    type: 'sync',
-    source: 'webull-overall',
-    note: 'Synced from Webull overall positions payload.',
-  })
+  // History records what happened to the position (opened, size or cost changed), not every price tick
+  if (!hadRecord || !sameValueBlock(existingFrontmatter.quantity, normalizedRow.quantity) || !sameValueBlock(existingFrontmatter.cost_price, normalizedRow.cost_price)) {
+    history.push({
+      at: now,
+      type: 'sync',
+      source: 'webull-overall',
+      note: 'Synced from Webull overall positions payload.',
+    })
+  }
 
   const nextFrontmatter: Record<string, unknown> = {
     ...existingFrontmatter,
@@ -1116,7 +1184,6 @@ async function upsertPositionRecordBlock(input: {
     history: history.slice(-80),
   }
 
-  const body = existingBody.trim() ? existingBody : DEFAULT_POSITION_BODY_BLOCK
   await fs.write(filePath, stringifyMarkdownFrontmatterBlock(nextFrontmatter, body))
   const summary = buildPositionSummaryFromFrontmatterBlock(nextFrontmatter, fileName, companyTicker)
   return {
@@ -1580,6 +1647,15 @@ function isCashRowBlock(row: Record<string, unknown>): boolean {
   const instrumentType = readStringFieldBlock(row.instrument_type)?.toUpperCase() ?? ''
   if (instrumentType.includes('CASH')) return true
   return resolveCashCurrencyBlock(row).length > 0 && readStringFieldBlock(row.symbol).toUpperCase() === 'CASH'
+}
+
+/** The text of `copyBody` the current body doesn't already hold, ignoring the default headings and whitespace; '' when nothing would be lost. */
+export function positionBodyNotInBlock(copyBody: string, currentBody: string): string {
+  const strip = (b: string) => b.replace(/^##\s+(Notes|Comments)\s*$/gm, '').trim()
+  const norm = (b: string) => strip(b).replace(/\s+/g, ' ')
+  const extra = strip(copyBody)
+  if (!extra) return ''
+  return norm(currentBody).includes(norm(copyBody)) ? '' : extra
 }
 
 function resolvePositionIdBlock(row: Record<string, unknown>, ticker: string): string {

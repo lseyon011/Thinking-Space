@@ -16,6 +16,12 @@ import { useEffect } from 'react'
  *  - Does nothing while the container isn't actually overflowing on that axis, so
  *    a strip that fits never traps the wheel.
  *
+ * `'both'` is for a container that overflows both ways (a wide, tall table on a
+ * board): each axis's delta scrolls that axis, no cross-axis fallback, and the
+ * container keeps the wheel even at its ends, so reaching the end of the table
+ * never starts moving the board; to move the board, move the pointer off it. A
+ * container that doesn't overflow at all, and a pinch, still go to the canvas.
+ *
  * The listener is attached natively (non-passive) so preventDefault can stop the
  * canvas from also handling the wheel. Re-attaches when `ready` changes so it
  * still binds if the scroll container mounts after the first render (e.g. behind
@@ -23,13 +29,24 @@ import { useEffect } from 'react'
  */
 export function useWheelScrollCaptureBlock(
   ref: React.RefObject<HTMLElement | null>,
-  axis: 'x' | 'y',
+  axis: 'x' | 'y' | 'both',
   ready = true,
 ): void {
   useEffect(() => {
     const el = ref.current
     if (!el || !ready) return
     const onWheel = (e: WheelEvent) => {
+      if (axis === 'both') {
+        if (e.ctrlKey || e.metaKey) return // a pinch zooms the canvas
+        const overflowX = el.scrollWidth - el.clientWidth > 1
+        const overflowY = el.scrollHeight - el.clientHeight > 1
+        if (!overflowX && !overflowY) return
+        e.preventDefault()
+        e.stopPropagation()
+        if (overflowX) el.scrollLeft += e.deltaX
+        if (overflowY) el.scrollTop += e.deltaY
+        return
+      }
       const overflowing =
         axis === 'x'
           ? el.scrollWidth - el.clientWidth > 1

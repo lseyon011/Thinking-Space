@@ -1,9 +1,9 @@
 # Codebase Guide
 
 Where code lives, what the naming rules mean, and how to find things fast. Companion to
-[ARCHITECTURE.md](ARCHITECTURE.md) (system map) and [PLAYBOOKS.md](PLAYBOOKS.md) (change recipes).
+[ARCHITECTURE.md](ARCHITECTURE.md) (system map) and [workflows/](workflows/README.md) (one guide per kind of change).
 
-_Last verified: 2026-07-16. The architecture contracts summarized here are enforced in
+_The architecture contracts summarized here are enforced in
 `CLAUDE.md` (+ `docs/contracts/`) — those win on conflict._
 
 ## Repo layout
@@ -54,7 +54,17 @@ Naming is **mandatory** and is how you find things:
   transformations belong in blocks.
 
 `frontend/src/personal_extension/` mirrors the same structure for personal-only, first-party
-features (Webull, personal tools). Public/launch builds should not grow dependencies on it.
+features (F9/Webull). Public/launch builds should not grow dependencies on it. It also holds
+the two folders of **personal tabs**: `starter-tabs/` (sample tabs: shown by the dev server, and in the installed app when
+Settings → Developer → "Show sample tabs" is on)
+and `my-tabs/` (a person's own repository, ignored by this one). Its
+`frontend/src/personal_extension/README.md` says which folder is what.
+
+**The kit** (`frontend/src/components/kit/index.ts`) is the one import a personal tab uses.
+It re-exports the general workspace pieces (frame, sidebar, panels, table, fields, data hooks)
+from where the rules above put them. Before writing a UI piece, look in
+[personal-tabs/KIT.md](personal-tabs/KIT.md): F9 and personal tabs share those pieces, and a
+piece that exists under a feature's own name should be made general, not written twice.
 
 ## Renderer tour (`frontend/src/`)
 
@@ -67,13 +77,14 @@ features (Webull, personal tools). Public/launch builds should not grow dependen
   markdown view/edit provider — never add page-local editors), etc.
 - **`services/orchestrators/`** — workflow modules the UI calls: `vaultSyncOrch` (vault→Dexie),
   `fileSystemOrch`, `chatOrch`, `intelligenceOrch`, `capabilityRouterOrch`,
-  `extensionLoaderOrch`, `vaultGraphOrch`, `aiActivity*Orch`, ... UI consumes these, not
-  low-level service blocks.
+  `extensionLoaderOrch`, `vaultGraphOrch`, `aiActivity*Orch`, ... Each one is a real
+  workflow (several blocks, state, ordered reads and writes, error handling). When one call to
+  one service block is enough, UI imports the block directly; there are no pass-through `*Orch`s.
 - **`services/lego_blocks/integrations/`** — the workhorses:
   - `fsBlock.ts` — the VaultFS abstraction (Electron IPC / Capacitor / browser FS Access /
     legacy web backend) + the `window.electronAPI` TypeScript surface. Any new preload API
     gets typed here.
-  - `dbBlock.ts` — Dexie schema + queries (see PLAYBOOKS for schema changes).
+  - `dbBlock.ts` — Dexie schema + queries (schema changes: `docs/workflows/change-dexie-schema.md`).
   - `aiChatBlock.ts`, `aiProviderBlock.ts` — user chat; `intelligence/` — internal AI tasks.
   - `capabilityRegistryBlock.ts` — typed capability contracts.
   - `extension*Block.ts`, `excalidraw*Block.ts`, `telegram*Block.ts`, `vaultGraphBlock.ts`, ...
@@ -81,6 +92,23 @@ features (Webull, personal tools). Public/launch builds should not grow dependen
   parse/stringify/validate), `storageKeyBlock.ts` (localStorage keys + electron write-through
   for the vault root), `vaultConstantsBlock.ts`, intelligence units
   (`schemaBlock`, `promptContractBlock`, provider profiles), etc.
+
+### Before you write a small helper
+
+These are the one home for their job. Each was several copies that had drifted apart, so add to
+the file instead of writing another.
+
+| You need | Use |
+|---|---|
+| the local calendar day, the Monday of a week, a clock time, "2h 5m" | `services/lego_blocks/units/localDateBlock.ts`. Never `toISOString().slice(0, 10)` for a day: that is the day in UTC |
+| to clean up a vault path, or to know what it is called after a folder above it moved | `services/lego_blocks/units/vaultRelPathBlock.ts`. Text only: it does not say a path is safe to open |
+| to notice that a file changed | `services/lego_blocks/units/contentHashBlock.ts` |
+| frontmatter in a note | `services/lego_blocks/units/yamlNoteBlock.ts` |
+| frontmatter in an F9 record, where a broken file is skipped, not an error | `personal_extension/services/lego_blocks/units/recordFrontmatterBlock.ts`. Reads only |
+| to read or write one line of CSV in F9's data files | `personal_extension/services/lego_blocks/units/csvLineBlock.ts` |
+| a folder for a child process of the main process | `electron/src/lego_blocks/childProcessCwdBlock.ts`. Pass it to every spawn ([SECURITY.md](contracts/SECURITY.md)) |
+
+A personal tab takes its helpers from the kit, not from these paths.
 
 ## Electron main tour (`frontend/electron/src/`)
 
@@ -90,12 +118,12 @@ features (Webull, personal tools). Public/launch builds should not grow dependen
 - **`preload.ts`** — the contextBridge. Sandboxed: single file, only `require('electron')`.
 - **`setup.ts`** — BrowserWindow creation (multi-window), security flags.
 - **`lego_blocks/`** — one block per concern; the names say it all: `vaultPathGuardBlock`,
-  `vaultWatcherBlock`, `ptyManagerBlock`, `hierarchyRepoBlock` (+ Db/Path/Schema siblings),
-  `scheduleRunnerBlock`/`launchdPlistBlock`/`schedulerProvisionBlock`, `aiCredentialBlock`,
+  `vaultWatcherBlock`, `scheduleRunnerBlock`/`launchdPlistBlock`/`schedulerProvisionBlock`, `aiCredentialBlock`,
   `nativeAiSessionsBlock`, `claudeCliBlock`, `intelligenceCacheStoreBlock`,
   `sourceConfigBlock`/`viteServerBlock`/`viteRebuildBlock` (Live Source Mode),
   `appleScreenTimeBlock`/`goodnotesReadingBlock` (opt-in personal harvesters).
-- **`cli/`** — the thinkspc capability CLI entry (bundled by `frontend/scripts/bundle-cli.mjs`).
+- **`cliProvisionBlock`** (in `lego_blocks/`) — installs the `thinkspc` command on launch. The CLI's own code is
+  `frontend/scripts/agent/capabilityRunner.ts`, bundled by `frontend/scripts/bundle-cli.mjs`.
 
 ## How to find things
 
@@ -126,15 +154,5 @@ Search the organizer for prior work and decisions before starting anything non-t
 
 ## Docs index
 
-| Doc | Read when |
-|---|---|
-| [ARCHITECTURE.md](ARCHITECTURE.md) | first onboarding; any cross-cutting change |
-| this file | finding/placing code |
-| [PLAYBOOKS.md](PLAYBOOKS.md) | making a specific kind of change |
-| [ADR-004-YAML-Architecture.md](ADR-004-YAML-Architecture.md) | touching frontmatter schema/hierarchy |
-| [ADR-005-Agent-Capabilities.md](ADR-005-Agent-Capabilities.md) | touching the capability system |
-| [ADR-006-Agent-Workspace-Schema.md](ADR-006-Agent-Workspace-Schema.md) | touching workspace/operation fields |
-| [EPIC-3-LOCAL-EXTENSION-PLATFORM.md](EPIC-3-LOCAL-EXTENSION-PLATFORM.md) | extension platform work |
-| [BUILD-macOS-LOCAL.md](BUILD-macOS-LOCAL.md) / [BUILD-iOS.md](BUILD-iOS.md) | packaging |
-| `agents/README.md` + `agents/TEMPLATES/*` | multi-agent protocol, handoffs, commit format |
-| `CLAUDE.md` + `docs/contracts/` | always — enforced contracts |
+[README.md](README.md) in this folder lists every doc and when to read it. It is the only
+full list; a test (`frontend/tests/docsIntegrity.test.ts`) fails when a doc is missing from it.

@@ -35,6 +35,7 @@ import {
   generationSourceForProviderBlock,
   generationTierRankBlock,
 } from '@/services/lego_blocks/units/intelligence/modelProfileBlock'
+import { isoDayLocalBlock } from '@/services/lego_blocks/units/localDateBlock'
 
 // Public surface for per-session digests — the base of the AI-activity strata.
 //
@@ -44,17 +45,6 @@ import {
 // surviving an address that moved when the grouping rule changed. A session id
 // is stratum-1, so this file is just: hash the inputs, reuse or regenerate,
 // project the mechanical fields, store.
-
-/** Read-only variant — never runs the model. For callers that just want to
- *  know whether a digest exists (chain composition, timeline scrubbing). */
-export async function loadSessionDigestOrch(
-  session: ParsedSession,
-): Promise<ProjectSessionDigest | null> {
-  const parts = sessionStorageParts(session)
-  if (!parts) return null
-  const stored = await getProjectSessionDigestBlock(parts.projectId, parts.sessionId)
-  return stored ? projectSessionFieldsBlock(stored, session) : null
-}
 
 export interface SessionDigestResult {
   digest: ProjectSessionDigest
@@ -78,6 +68,14 @@ export interface SessionDigestResult {
  * The fallback is NOT persisted, so a later boot with a provider configured
  * generates the real thing.
  */
+/** Runs digest work one after another, in the order asked: a failure doesn't stop the ones behind it. */
+let digestQueue: Promise<unknown> = Promise.resolve()
+function oneDigestAtATime<T>(work: () => Promise<T>): Promise<T> {
+  const run = digestQueue.then(work, work)
+  digestQueue = run.catch(() => undefined)
+  return run
+}
+
 export async function ensureSessionDigestOrch(
   session: ParsedSession,
   options: { refresh?: boolean } = {},
@@ -218,20 +216,26 @@ export async function ensureSessionDigestOrch(
   // on. A sitting that never settled has nothing to send and keeps the
   // mechanical sentence instead of buying a confabulated theme.
   const reading = isReadingSource(session.source)
-  if (reading) {
-    const prepared = await prepareReadingDigestInputOrch(session)
-    if (!prepared) {
-      return { digest: buildFallbackDigest(session, parts, nextHash), isAi: false }
+  // One digest at a time: each reads its sitting and runs a model, and a table of rows asking at once on
+  // startup queued them all together and ran the app out of memory (2026-12-04).
+  const ran = await oneDigestAtATime(async () => {
+    if (reading) {
+      const prepared = await prepareReadingDigestInputOrch(session)
+      if (!prepared) return null
+    } else {
+      await prepareSessionDigestInputBlock(session)
     }
-  } else {
-    await prepareSessionDigestInputBlock(session)
+    const contract = reading ? readingDigestContract : sessionDigestContract
+    return runContract<ParsedSession, typeof sessionDigestContract.outputSchema>(
+      contract as typeof sessionDigestContract,
+      session,
+      { scope: 'ai_activity' },
+    )
+  })
+  if (ran === null) {
+    return { digest: buildFallbackDigest(session, parts, nextHash), isAi: false }
   }
-  const contract = reading ? readingDigestContract : sessionDigestContract
-  const result = await runContract<ParsedSession, typeof sessionDigestContract.outputSchema>(
-    contract as typeof sessionDigestContract,
-    session,
-    { scope: 'ai_activity' },
-  )
+  const result = ran
   if (!result.ok || !result.value) {
     return existing
       ? { digest: existing, isAi: true }
@@ -283,7 +287,7 @@ interface SessionStorageParts {
 }
 
 function sessionStorageParts(session: ParsedSession): SessionStorageParts | null {
-  const date = isoDayLocalBlock(session.startedIso)
+  const date = sessionDay(session.startedIso)
   if (!date || !isValidSessionDigestDateBlock(date)) return null
   const sessionId = sessionIdOf(session)
   if (!session.project || !sessionId) return null
@@ -368,13 +372,17 @@ export function projectSessionFieldsBlock(
   if (session.startedIso) next.startedIso = session.startedIso
   if (session.endedIso ?? session.startedIso) next.endedIso = session.endedIso ?? session.startedIso
   next.hadClear = session.hadClear === true
+  // Recomputed like the other grouping fields: the parser's verdict is the
+  // truth, and the stored copy is only transport.
+  if (session.actor === 'agent') next.actor = 'agent'
+  else delete next.actor
   if (typeof session.userMsgCount === 'number' && Number.isFinite(session.userMsgCount)) {
     next.msgCount = session.userMsgCount
   }
   const duration = sessionDurationMs(session)
   if (duration > 0) next.durationMs = duration
   if (session.path) next.path = session.path
-  const date = isoDayLocalBlock(session.startedIso)
+  const date = sessionDay(session.startedIso)
   if (date && isValidSessionDigestDateBlock(date)) next.date = date
 
   return next
@@ -397,7 +405,8 @@ export function sessionFieldsDifferBlock(
     a.endedIso !== b.endedIso ||
     a.hadClear !== b.hadClear ||
     a.msgCount !== b.msgCount ||
-    a.durationMs !== b.durationMs
+    a.durationMs !== b.durationMs ||
+    a.actor !== b.actor
   )
 }
 
@@ -426,13 +435,8 @@ function sessionDurationMs(session: ParsedSession): number {
   return end - start
 }
 
-function isoDayLocalBlock(iso: string): string | null {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return null
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  return `${y}-${m}-${day}`
+function sessionDay(iso: string): string | null {
+  return Number.isNaN(Date.parse(iso)) ? null : isoDayLocalBlock(iso)
 }
 
 function buildFallbackDigest(

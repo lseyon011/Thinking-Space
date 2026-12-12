@@ -176,24 +176,6 @@ function chainKeysForBlock(digests: ProjectSessionDigest[]): Map<string, string>
 }
 
 /**
- * Chains still owing a disposition, for one project or every project.
- *
- * Reads `listChainsBlock` rather than `listProjectChainsOrch`: the only field
- * this pass judges on is `undertaking`, which is the one field on a digest that
- * is *not* mechanically derivable — it is stored judgment. Going through the
- * reconciling read would pay for chain derivation on every project to decide a
- * question the stored record already answers correctly.
- */
-export async function listUndisposedChainsOrch(projectId?: string): Promise<ProjectSessionDigest[]> {
-  const projects = projectId ? [projectId] : await listSessionProjectsBlock()
-  const out: ProjectSessionDigest[] = []
-  for (const project of projects) {
-    out.push(...undisposedChainsBlock(await listProjectSessionDigestsBlock(project)))
-  }
-  return out
-}
-
-/**
  * The transcript source behind a queue row, so a proposal can be checked
  * against what actually happened instead of a title someone else wrote.
  *
@@ -225,6 +207,33 @@ export async function getQueueSessionTranscriptSourceOrch(
     if (match) return oneSessionChainBlock(chain.project, match)
   }
   return null
+}
+
+/**
+ * A session's transcript by its id alone, in any project: the full id, or at
+ * least its first 8 characters. Null when no transcript with that id has been
+ * read (not on this machine, or not copied here yet).
+ */
+export async function getSessionTranscriptSourceByIdOrch(sessionId: string): Promise<ActivityChain | null> {
+  const want = sessionId.trim().toLowerCase()
+  if (want.length < 8) return null
+  let chains: ActivityChain[]
+  try {
+    chains = await deriveCanonicalChainsOrch()
+  } catch {
+    return null
+  }
+  // The transcript itself (.jsonl) before any rendered backup of it.
+  let backup: ActivityChain | null = null
+  for (const chain of chains) {
+    for (const session of chain.sessions) {
+      const id = sessionIdOf(session).toLowerCase()
+      if (!(id.startsWith(want) || (id.length === 8 && want.startsWith(id)))) continue
+      if (session.path.endsWith('.jsonl')) return oneSessionChainBlock(chain.project, session)
+      backup = backup ?? oneSessionChainBlock(chain.project, session)
+    }
+  }
+  return backup
 }
 
 /** Wrap a single session as a chain of one, for readers that render chains. */

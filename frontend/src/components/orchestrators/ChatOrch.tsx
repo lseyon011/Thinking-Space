@@ -14,6 +14,7 @@ import { Card, CardContent } from '@/components/lego_blocks/units/ui/card'
 import { Switch } from '@/components/lego_blocks/units/ui/switch'
 import UrlDocumentBlock from '@/components/lego_blocks/integrations/UrlDocumentBlock'
 import { cn } from '@/lib/utils'
+import { InlineEditorBlock, preloadInlineEditorBlock, type InlineEditorBlockHandle } from '@/components/lego_blocks/units/ui/InlineEditorBlock'
 import { useUILayoutBlock } from '@/components/lego_blocks/hooks/shared/useUILayoutBlock'
 import { useIosSidebarSwipeBlock } from '@/components/lego_blocks/hooks/shared/useIosSidebarSwipeBlock'
 import { useNativeBackHandlerBlock } from '@/components/lego_blocks/hooks/shared/useNativeBackHandlerBlock'
@@ -27,16 +28,15 @@ import {
   type AiProviderStatus,
   type ChatMessage,
   type ChatResponse,
-  listProvidersOrch,
   sendChatWithTelemetryOrch,
 } from '@/services/orchestrators/chatOrch'
+import { listProvidersBlock } from '@/services/lego_blocks/integrations/aiProviderBlock'
+import { resolveAiSelectionFromProvidersOrch, resolveAiSelectionOrch } from '@/services/orchestrators/aiSettingsOrch'
 import {
-  resolveAiThinkingForScopeProviderOrch,
-  resolveAiSelectionFromProvidersOrch,
-  resolveAiSelectionOrch,
-  setAiScopeProviderThinkingOrch,
-  setAiSelectedProviderOrch,
-} from '@/services/orchestrators/aiSettingsOrch'
+  resolveAiThinkingForScopeProviderBlock,
+  setSelectedAiThinkingForScopeBlock,
+  setSelectedAiProviderBlock,
+} from '@/services/lego_blocks/integrations/aiSettingsBlock'
 import { readAiWebsitesOrch } from '@/services/orchestrators/aiWebsiteOrch'
 import type { AiWebsiteBlock } from '@/services/lego_blocks/units/aiWebsiteBlock'
 import {
@@ -128,7 +128,8 @@ export default function ChatOrch({ active = true }: ChatOrchProps) {
     ['tools', 'api', 'web'],
   )
   const messagesEndRef = useRef<HTMLDivElement>(null)
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const textareaRef = useRef<InlineEditorBlockHandle | null>(null)
+  useEffect(() => { preloadInlineEditorBlock() }, [])
 
   const latestCodexCliThreadId = (): string | undefined => {
     for (let i = messages.length - 1; i >= 0; i -= 1) {
@@ -142,7 +143,7 @@ export default function ChatOrch({ active = true }: ChatOrchProps) {
 
   useEffect(() => {
     void readAiWebsitesOrch().then(setAiWebsites)
-    listProvidersOrch()
+    listProvidersBlock()
       .then((p) => {
         setProviders(p)
         const selection = resolveAiSelectionFromProvidersOrch(p, { scope: 'chat' })
@@ -150,7 +151,7 @@ export default function ChatOrch({ active = true }: ChatOrchProps) {
         setSelectedModel(selection?.model ?? null)
         setThinkEnabled(
           selection?.provider === 'opensource-ai'
-            ? resolveAiThinkingForScopeProviderOrch('chat', 'opensource-ai')
+            ? resolveAiThinkingForScopeProviderBlock('chat', 'opensource-ai')
             : true,
         )
       })
@@ -168,7 +169,7 @@ export default function ChatOrch({ active = true }: ChatOrchProps) {
     setSelectedModel(selection?.model ?? null)
     setThinkEnabled(
       selection?.provider === 'opensource-ai'
-        ? resolveAiThinkingForScopeProviderOrch('chat', 'opensource-ai')
+        ? resolveAiThinkingForScopeProviderBlock('chat', 'opensource-ai')
         : true,
     )
   }, [providers, selectedProvider])
@@ -247,7 +248,7 @@ export default function ChatOrch({ active = true }: ChatOrchProps) {
       }
       setSelectedModel(selection.model)
       const resolvedThinkEnabled = selection.provider === 'opensource-ai'
-        ? resolveAiThinkingForScopeProviderOrch('chat', 'opensource-ai')
+        ? resolveAiThinkingForScopeProviderBlock('chat', 'opensource-ai')
         : true
       setThinkEnabled(resolvedThinkEnabled)
       const { response } = await sendChatWithTelemetryOrch(
@@ -292,13 +293,6 @@ export default function ChatOrch({ active = true }: ChatOrchProps) {
     }
   }
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault()
-      handleSend()
-    }
-  }
-
   return (
     <div className="flex h-full min-h-0 overflow-hidden">
       {/* ── Vertical sidebar ── */}
@@ -316,7 +310,7 @@ export default function ChatOrch({ active = true }: ChatOrchProps) {
         )}
         aria-hidden={sidebarCollapsed && !phoneListMode}
       >
-        <ToolsBreadcrumbHeaderBlock currentId="ai" />
+        <ToolsBreadcrumbHeaderBlock label="AI" />
         <div className="flex shrink-0 items-center justify-between gap-1 px-2 pb-2">
           <SubNavTabsBlock
             ariaLabel="AI section"
@@ -381,9 +375,9 @@ export default function ChatOrch({ active = true }: ChatOrchProps) {
                       onClick={() => pushDetailIfPhone(() => {
                         setSelectedWebsiteId(null)
                         setSelectedProvider(p.provider)
-                        setAiSelectedProviderOrch(p.provider)
+                        setSelectedAiProviderBlock(p.provider)
                         if (p.provider === 'opensource-ai') {
-                          setThinkEnabled(resolveAiThinkingForScopeProviderOrch('chat', 'opensource-ai'))
+                          setThinkEnabled(resolveAiThinkingForScopeProviderBlock('chat', 'opensource-ai'))
                         }
                       })}
                       className={cn(
@@ -484,7 +478,7 @@ export default function ChatOrch({ active = true }: ChatOrchProps) {
                       checked={thinkEnabled}
                       onCheckedChange={(checked) => {
                         setThinkEnabled(checked)
-                        setAiScopeProviderThinkingOrch('chat', 'opensource-ai', checked)
+                        setSelectedAiThinkingForScopeBlock('chat', 'opensource-ai', checked)
                       }}
                     />
                   </label>
@@ -558,17 +552,27 @@ export default function ChatOrch({ active = true }: ChatOrchProps) {
 
             {/* Input */}
             <div className="flex items-end gap-2 border-t border-border/60 pt-3">
-              <textarea
-                ref={textareaRef}
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                onKeyDown={handleKeyDown}
-                placeholder={selectedProvider ? 'Type a message...' : 'Select a provider first'}
-                disabled={!selectedProvider || loading}
-                rows={1}
-                className="min-h-[44px] max-h-[200px] flex-1 resize-none rounded-lg border border-input bg-background px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:opacity-50"
-                style={{ fieldSizing: 'content' } as React.CSSProperties}
-              />
+              <div
+                onMouseDown={(e) => { if (e.target === e.currentTarget) { e.preventDefault(); textareaRef.current?.focus() } }}
+                className={cn(
+                  'min-h-[44px] max-h-[200px] flex-1 overflow-y-auto rounded-lg border border-input bg-background px-3 py-2.5 text-sm focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2',
+                  (!selectedProvider || loading) && 'opacity-50',
+                )}
+              >
+                {/* Enter sends, Shift-Enter is a new line. */}
+                <InlineEditorBlock
+                  ref={textareaRef}
+                  value={input}
+                  onChange={setInput}
+                  onCommit={() => { void handleSend() }}
+                  multiline
+                  submitOn="enter"
+                  placeholder={selectedProvider ? 'Type a message...' : 'Select a provider first'}
+                  disabled={!selectedProvider || loading}
+                  ariaLabel="Message"
+                  className="opacity-100"
+                />
+              </div>
               <Button
                 onClick={handleSend}
                 disabled={!input.trim() || !selectedProvider || loading}

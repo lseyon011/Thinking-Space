@@ -1,22 +1,23 @@
-// The app's tsconfig covers `src` only, which is right for the build — tests are
-// never bundled. But it also meant `npm run typecheck` was silently blind to
-// `tests/`, so a rename that broke a test file came back clean and only failed
-// later under vitest. This config exists purely so the fast check sees them too.
+// What `npm run typecheck` (and so `npm run check`) checks: `src`, the private and
+// personal folders inside it, and `tests`, in one pass. `tsconfig.json` covers
+// `src` alone, which is right for the build (tests are never bundled) but blind
+// to a rename that breaks a test.
 //
-// It has to be looser than the app's in three ways, because the test surface
-// reaches code the app's config never compiles:
-//   - `lib` gains ES2021: `scripts/agent/` runs under node, not the browser.
-//   - `types` gains node + vitest globals, for the same reason.
-//   - `electron` is pinned to the package, because `baseUrl: "."` otherwise
-//     resolves the bare specifier to this repo's own `electron/` directory.
+// It changes none of the app's compiler options, on purpose: `src` is then held
+// to exactly the app's settings here, and does not need a second pass under
+// `tsconfig.json`. Loosen anything in this file and that stops being true.
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "lib": ["ES2021", "DOM", "DOM.Iterable"],
-    "types": ["node", "vitest/globals"],
+    "tsBuildInfoFile": "./.cache/tsc/tests.tsbuildinfo",
+    // Tests import a few main-process blocks from `electron/src`, and those import
+    // 'electron'. With `baseUrl: "."` that name also matches the folder `electron/`
+    // beside this file, and once the app has been built that folder has a
+    // `build/` entry point, so the import resolved to our own compiled output and
+    // lost its types. Name the real package so a built checkout and a fresh one agree.
     "paths": {
       "@/*": ["./src/*"],
-      "electron": ["./node_modules/electron"]
+      "electron": ["./electron/node_modules/electron/electron.d.ts"]
     }
   },
   "include": ["src", "tests"]

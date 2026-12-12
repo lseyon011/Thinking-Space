@@ -360,6 +360,9 @@ class View {
         }
     }
     expand() {
+        // Thinking Space patch: a late fonts.ready or resize callback can
+        // arrive after this section's iframe was removed (see README).
+        if (!this.document) return
         const { documentElement } = this.document
         if (this.#column) {
             const side = this.#vertical ? 'height' : 'width'
@@ -476,11 +479,11 @@ export class Paginator extends HTMLElement {
             --_max-height: var(--_max-block-size);
             display: grid;
             grid-template-columns:
-                minmax(var(--_half-gap), 1fr)
+                minmax(var(--ts-outer-gap, var(--_half-gap)), 1fr)
                 var(--_half-gap)
                 minmax(0, calc(var(--_max-width) - var(--_gap)))
                 var(--_half-gap)
-                minmax(var(--_half-gap), 1fr);
+                minmax(var(--ts-outer-gap, var(--_half-gap)), 1fr);
             grid-template-rows:
                 minmax(var(--_margin), 1fr)
                 minmax(0, var(--_max-height))

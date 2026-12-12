@@ -87,7 +87,7 @@ has_local_cert() {
 }
 
 # Auto-generate the stable self-signed signing cert (recipe from
-# docs/BUILD-macOS-LOCAL.md §B). Stable identity = safeStorage/Keychain data
+# docs/workflows/build-macos-local.md §B). Stable identity = safeStorage/Keychain data
 # survives rebuilds — Apple Development certs expire yearly and ad-hoc changes
 # every build. Uses stock /usr/bin/openssl (LibreSSL: no -legacy flag needed).
 ensure_local_cert() {
@@ -156,7 +156,7 @@ if pgrep -f "Thinking Space.app/Contents/MacOS" >/dev/null 2>&1; then
   done
 fi
 
-# ─── Security-contract checks (source-level; see docs/PLAYBOOKS.md) ─────────
+# ─── Security-contract checks (source-level; see docs/contracts/SECURITY.md) ─────────
 # A build that weakens these must not reach the user's machine, no matter what
 # the agent that produced it read or skipped.
 SETUP_TS="$FRONTEND_DIR/electron/src/setup.ts"
@@ -180,7 +180,7 @@ fi
 # ─── Build ────────────────────────────────────────────────────────────────────
 # Quit the running app before building when we're NOT inside it: building and
 # running concurrently causes memory contention (12s Vite builds ballooning to
-# minutes — see docs/BUILD-macOS-LOCAL.md).
+# minutes — see docs/workflows/build-macos-local.md).
 if [ $INSIDE_APP = 0 ] && pgrep -f "Thinking Space.app/Contents/MacOS" >/dev/null 2>&1; then
   say "quitting running app..."
   pkill -9 -f "Thinking Space.app/Contents/MacOS" || true
@@ -211,6 +211,17 @@ fi
 BAD_PRELOADS=$(grep -o 'modulepreload[^>]*href="[^"]*"' "$FRONTEND_DIR/dist/index.html" \
   | grep -v "vendor-react\|vendor-dexie" || true)
 [ -z "$BAD_PRELOADS" ] || fail "startup contract violated — unexpected modulepreloads: $BAD_PRELOADS"
+
+# Startup-perf contract: the JS the first screen waits for (entry + modulepreloads)
+# stays within budget. It drifted to 3.1 MB once because nothing checked it.
+STARTUP_JS_BUDGET=2400000 # bytes; the number in docs/contracts/STARTUP-PERFORMANCE.md
+STARTUP_JS_BYTES=0
+for f in $(grep -E '<script|modulepreload' "$FRONTEND_DIR/dist/index.html" | grep -Eo 'assets/[^"]+\.js'); do
+  STARTUP_JS_BYTES=$((STARTUP_JS_BYTES + $(wc -c < "$FRONTEND_DIR/dist/$f")))
+done
+[ "$STARTUP_JS_BYTES" -gt 0 ] || fail "startup contract: found no startup JS in dist/index.html, so its size could not be checked"
+[ "$STARTUP_JS_BYTES" -le "$STARTUP_JS_BUDGET" ] \
+  || fail "startup contract violated — startup JS is $STARTUP_JS_BYTES bytes, over the $STARTUP_JS_BUDGET budget: a page or heavy library is imported statically again (see docs/contracts/STARTUP-PERFORMANCE.md)"
 
 # Security contract (built output): no inline <script> bodies in the entry HTML.
 INLINE_SCRIPTS=$(grep -Eo '<script[^>]*>' "$FRONTEND_DIR/dist/index.html" | grep -v 'src=' || true)
@@ -270,7 +281,7 @@ install_at() {
 }
 # macOS App Management can block scripted writes into /Applications on some
 # machines ("Operation not permitted") — fall back to ~/Applications, which
-# runs identically (docs/BUILD-macOS-LOCAL.md §4).
+# runs identically (docs/workflows/build-macos-local.md §4).
 TARGET="$APP_DST"
 if ! install_at "$APP_DST"; then
   echo "install to $APP_DST blocked (App Management TCC) — falling back to ~/Applications"
@@ -298,7 +309,7 @@ if [ $INSIDE_APP = 1 ]; then
 else
   "$SWAP"
   # Report where it really landed, and flag a second installed copy: two
-  # copies fight over the thinkspc CLI and prompt for an admin password.
+  # copies fight over the thinkspc CLI (each launch points it at itself).
   ACTUAL_DST="$(cat "$TMP_DIR/checkpoint-target-$STAMP" 2>/dev/null || echo "$APP_DST")"
   rm -f "$TMP_DIR/checkpoint-target-$STAMP"
   say "✓ shipped v$NEW_VERSION ($BRANCH@$HEAD_SHA) → $ACTUAL_DST (relaunched)"

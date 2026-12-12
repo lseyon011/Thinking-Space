@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { IGNORED_COMPANIES_CHANGED_EVENT_BLOCK } from '@/personal_extension/components/lego_blocks/units/privatePersonalBlock'
 import { useSearchParams } from 'react-router-dom'
+import { loadF9SyncEngineBlock } from '../lego_blocks/hooks/useF9AppSyncBlock'
+import { subscribeWebullPullOrch } from '@/personal_extension/services/orchestrators/webullAccountSyncOrch'
 import WebullWorkspaceBlock from '../lego_blocks/integrations/WebullWorkspaceBlock'
 import {
   fetchWebullOverallSnapshotOrch,
@@ -53,7 +56,7 @@ const Webull_SIM_SUBTAB: { id: WebullSubtabId; label: string } = { id: 'sim', la
 /** Where F9 opens: Study when it is there, else the Feed. */
 const DEFAULT_SUBTAB_BLOCK: WebullSubtabId = STUDY_TAB_AVAILABLE ? 'study' : 'feed'
 
-const WEBULL_AUTO_REFRESH_STALENESS_MS = 60_000
+const WEBULL_AUTO_REFRESH_STALENESS_MS = 30 * 60_000
 
 function parseSelectedAccountBlock(value: unknown): WebullSelectedAccountOrch | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
@@ -159,7 +162,6 @@ function toSnapshotFromCacheBlock(
       accountPositionsLegacy: null,
       assetsAccount: null,
       assetsPositions: null,
-      marketQuotes: null,
     },
     selectedAccount,
     accounts,
@@ -168,7 +170,6 @@ function toSnapshotFromCacheBlock(
     accountPositionsLegacy: cache.accountPositionsLegacy,
     assetsAccount: null,
     assetsPositions: cache.assetsPositions,
-    marketQuotes: null,
     attempts: [
       `Loaded cache file: ${cache.overallPath}`,
       `Cache source: ${cache.source}`,
@@ -268,6 +269,12 @@ export default function WebullOrch({ pageTitle }: WebullOrchProps = {}) {
       setExecutionOverviewLoading(false)
     }
   }, [])
+
+  useEffect(() => {
+    const reload = () => { void loadExecutionOverview() }
+    window.addEventListener(IGNORED_COMPANIES_CHANGED_EVENT_BLOCK, reload)
+    return () => window.removeEventListener(IGNORED_COMPANIES_CHANGED_EVENT_BLOCK, reload)
+  }, [loadExecutionOverview])
 
   const loadSavedOverallSnapshot = useCallback(async (): Promise<WebullOverallSnapshotOrch | null> => {
     try {
@@ -569,6 +576,16 @@ export default function WebullOrch({ pageTitle }: WebullOrchProps = {}) {
     }
   }, [activeCompanyTicker, activePositionFileName])
 
+  // Any pull of the Webull account (F9 sync's, in the background or asked for) redraws the page
+  useEffect(() => subscribeWebullPullOrch((pull) => {
+    setSnapshot(pull.snapshot)
+    if (pull.execution) setExecutionSync(pull.execution)
+    setExecutionSyncError(pull.executionError)
+    void loadExecutionOverview()
+  }), [loadExecutionOverview])
+
+  // Overall Positions opening asks F9 sync for a pull when the last one is over half an hour old.
+  // It never signs in again on its own (a 2FA prompt): an expired sign-in waits for you in the sync sheet.
   useEffect(() => {
     if (activeSubtabId !== 'overall') return
     if (runtime !== 'electron') {
@@ -579,13 +596,9 @@ export default function WebullOrch({ pageTitle }: WebullOrchProps = {}) {
       void loadSavedOverallSnapshot()
       return
     }
-    // Skip the auto-fetch (which rewrites every position/company .md file)
-    // when we already have a recent snapshot. Tab switches shouldn't churn
-    // the vault — the manual refresh button stays available for an immediate update.
     const fetchedAtMs = snapshot?.fetchedAt ? Date.parse(snapshot.fetchedAt) : NaN
-    const isFresh = Number.isFinite(fetchedAtMs) && (Date.now() - fetchedAtMs) < WEBULL_AUTO_REFRESH_STALENESS_MS
-    if (isFresh) return
-    void refreshOverall()
+    if (Number.isFinite(fetchedAtMs) && Date.now() - fetchedAtMs < WEBULL_AUTO_REFRESH_STALENESS_MS) return
+    void loadF9SyncEngineBlock().then(engine => engine.syncAuto({ scope: 'everyone', mode: 'force', datasets: ['webull-account'] }))
   }, [activeSubtabId, hasConfig, loadSavedOverallSnapshot, refreshOverall, runtime, snapshot?.fetchedAt])
 
   return (
@@ -606,7 +619,6 @@ export default function WebullOrch({ pageTitle }: WebullOrchProps = {}) {
         accountPositionsLegacy: null,
         assetsAccount: null,
         assetsPositions: null,
-        marketQuotes: null,
       }}
       selectedAccount={snapshot?.selectedAccount ?? null}
       accounts={snapshot?.accounts ?? []}
@@ -615,7 +627,6 @@ export default function WebullOrch({ pageTitle }: WebullOrchProps = {}) {
       accountPositionsLegacy={snapshot?.accountPositionsLegacy ?? null}
       assetsAccount={snapshot?.assetsAccount ?? null}
       assetsPositions={snapshot?.assetsPositions ?? null}
-      marketQuotes={snapshot?.marketQuotes ?? null}
       warnings={snapshot?.warnings ?? []}
       attempts={snapshot?.attempts ?? []}
       executionRoot={executionRoot}

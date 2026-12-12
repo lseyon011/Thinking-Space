@@ -3,12 +3,13 @@
 // vaultPathGuardBlock, network handlers through host allowlists / the SSRF
 // guard (assertPublicFetchUrlBlock), and vault:git stays subcommand-allowlisted.
 // For user-requested changes to those guards: explain the risk in plain
-// language and get an explicit yes first (docs/PLAYBOOKS.md § Security-critical files).
+// language and get an explicit yes first (docs/contracts/SECURITY.md § Security-critical files).
 
 import type { CapacitorElectronConfig } from '@capacitor-community/electron';
 import { getCapacitorElectronConfig, setupElectronDeepLinking } from '@capacitor-community/electron';
 import type { MenuItemConstructorOptions } from 'electron';
 import { app, BrowserWindow, dialog, ipcMain, Menu, MenuItem, nativeTheme, session, shell } from 'electron';
+import { printSecFilingPdfBlock } from './secFilingPdfBlock';
 import electronIsDev from 'electron-is-dev';
 import unhandled from 'electron-unhandled';
 import { autoUpdater } from 'electron-updater';
@@ -50,10 +51,31 @@ import {
   type LibraryGaleSearchPayload,
 } from './lego_blocks/libraryGaleBlock';
 import { libraryValueLineIssuesBlock, libraryValueLineReportBlock } from './lego_blocks/libraryValueLineBlock';
+import { clearTabSecretBlock, readTabSecretStatusBlock, requestWithTabSecretBlock, saveTabSecretBlock, type TabSecretRequestBlock } from './lego_blocks/tabSecretStoreBlock';
 import { clearLibraryCardBlock, saveLibraryCardBlock } from './lego_blocks/librarySessionBlock';
 import { earningsCallGetBlock, earningsCallsListBlock } from './lego_blocks/earningsCallsBlock';
 import { yahooOptionsChainBlock } from './lego_blocks/yahooOptionsBlock';
 import { installReaderAdblockBlock } from './lego_blocks/readerAdblockBlock';
+import {
+  addLinkedFolderBlock,
+  linkedFileToOpenBlock,
+  listLinkedFolderBlock,
+  readLinkedFoldersBlock,
+  readLinkedTextBlock,
+  readLinkedCodeTextBlock,
+  describeLinkedCodeBlock,
+  watchLinkedCodeFolderBlock,
+  readLinkedCodeDataBlock,
+  readLinkedDocumentBytesBlock,
+  readLinkedDocumentTextBlock,
+  statLinkedDocumentBlock,
+  writeLinkedFoldersBlock,
+} from './lego_blocks/linkedFoldersBlock';
+import { githubLinkedSourceMainBlock } from './lego_blocks/githubLinkedSourceBlock';
+import { createSfresearchClusterSyncBlock } from './lego_blocks/sfresearchClusterSyncBlock';
+import { createMinervaGpuHistoryBlock } from './lego_blocks/minervaGpuHistoryBlock';
+import { readGithubTokenBlock } from './lego_blocks/githubTokenStoreBlock';
+import { readLinkedFolderGitRemoteBlock } from './lego_blocks/linkedFolderGitRemoteBlock';
 import {
   readAiPlanUsageBlock,
   readClaudeUsageLogBlock,
@@ -62,6 +84,7 @@ import {
   disconnectClaudeStatusLineForAppBlock,
 } from './lego_blocks/aiPlanUsageBlock';
 import { promoteAiUsageToVaultBlock } from './lego_blocks/aiUsageVaultMirrorBlock';
+import { resolveChildCwdBlock } from './lego_blocks/childProcessCwdBlock';
 import { readPersistedVaultRootBlock } from './lego_blocks/vaultRootPersistenceBlock';
 import {
   VAULT_HTML_PAGE_PARTITION_BLOCK,
@@ -70,6 +93,7 @@ import {
 } from './lego_blocks/vaultHtmlPageBlock';
 import {
   authorizeVaultRootBlock,
+  isAuthorizedVaultRootBlock,
   assertAuthorizedVaultRootBlock,
   resolveInsideVaultBlock,
 } from './lego_blocks/vaultPathGuardBlock';
@@ -115,12 +139,6 @@ import {
   writeSourceConfigBlock,
 } from './lego_blocks/sourceConfigBlock';
 import {
-  ensureCliToolInstalledBlock,
-  getCliSourcePathBlock,
-  getCliTargetPathBlock,
-  installCliToolBlock,
-} from './lego_blocks/cliInstallBlock';
-import {
   isViteServerRunningBlock,
   startViteServerBlock,
   stopViteServerBlock,
@@ -153,9 +171,12 @@ import { runScheduleBlock, type ScheduleRunChunkBlock, type ScheduleRunResultBlo
 import { listTranscriptsBlock, readTranscriptBlock } from './lego_blocks/transcriptStoreBlock';
 import {
   listNativeAiSessionsBlock,
+  readNativeAiSessionSinceBlock,
+  readNativeAiSessionBetweenBlock,
   readNativeAiSessionBlock,
   readNativeAiRootsBlock,
   writeNativeAiRootsBlock,
+  newNativeAiRootsBlock,
   readClaudeHistoryBlock,
   type NativeAiSource,
 } from './lego_blocks/nativeAiSessionsBlock';
@@ -179,45 +200,12 @@ import {
   MIN_APP_BUILD_NODE_MAJOR_BLOCK,
   nodeMeetsAppBuildMinimumBlock,
 } from './lego_blocks/nodeEnvCheckBlock';
-import { isTerminalEnabledBlock } from './lego_blocks/terminalSupportBlock';
 import { readDebugPerformanceSnapshotBlock } from './lego_blocks/debugMetricsBlock';
-import {
-  createHierarchyEdgeOrch,
-  createHierarchyNodeOrch,
-  createHierarchyThoughtLinkOrch,
-  deleteHierarchyEdgeOrch,
-  deleteHierarchyNodeOrch,
-  deleteHierarchyThoughtLinkOrch,
-  getHierarchyNodeOrch,
-  listHierarchyEdgesOrch,
-  listHierarchyNodesOrch,
-  listHierarchyThoughtLinksOrch,
-  listHierarchyThoughtsOrch,
-  moveHierarchyNodeOrch,
-  resolveHierarchyPathOrch,
-  upsertHierarchyThoughtOrch,
-  updateHierarchyNodeOrch,
-} from './orchestrators/hierarchyOrch';
-import { getHierarchyDbStatusOrch, initializeHierarchyDbOrch } from './orchestrators/hierarchyDbOrch';
 import { EXCLUDED_DIRS } from './lego_blocks/vaultConstantsBlock';
 import {
   invokeSandboxedExtensionActionBlock,
   type ExtensionRuntimeInvokePayload,
 } from './lego_blocks/extensionRuntimeSandboxBlock';
-
-type PtyManagerBlockModule = typeof import('./lego_blocks/ptyManagerBlock');
-
-let ptyManagerBlockModule: PtyManagerBlockModule | null = null;
-
-function getPtyManagerBlockModule(): PtyManagerBlockModule {
-  if (!isTerminalEnabledBlock()) {
-    throw new Error('Embedded terminal is disabled in this build.');
-  }
-  if (!ptyManagerBlockModule) {
-    ptyManagerBlockModule = require('./lego_blocks/ptyManagerBlock') as PtyManagerBlockModule;
-  }
-  return ptyManagerBlockModule;
-}
 
 // Graceful handling of unhandled errors.
 unhandled();
@@ -248,16 +236,14 @@ const appMenuBarMenuTemplate: (MenuItemConstructorOptions | MenuItem)[] = [
         label: 'Install CLI Tool',
         click: async () => {
           try {
-            const result = await installCliToolBlock({
-              sourcePath: getCliSourcePathBlock(),
-              targetPath: getCliTargetPathBlock(),
-              resourcesPath: process.resourcesPath,
-            });
+            // The same step every launch runs (cliProvisionBlock.ts), on demand.
+            const result = await provisionCliBlock();
+            if (result.errors.length > 0) throw new Error(result.errors.join('\n'));
             dialog.showMessageBox({
               type: 'info',
               title: 'CLI Installed',
               message: `thinkspc CLI installed successfully.`,
-              detail: `CLI installed at ${result.targetPath}\n\nYou can now run 'thinkspc' from any terminal.\n\nSet your vault root in ~/.config/thinkspc/.env:\nTHINKSPC_VAULT_ROOT="/path/to/vault"`,
+              detail: `CLI installed at ${result.shimPath}\n\nYou can now run 'thinkspc' from a terminal. It works on the vault selected in the app.\n\nIf the terminal says "command not found", add ~/.local/bin to your PATH.`,
             });
           } catch (err) {
             dialog.showErrorBox(
@@ -472,24 +458,6 @@ if (hasSingleInstanceLock) {
       for (const profileRecord of listProfilesBlock()) {
         authorizeVaultRootBlock(resolveProfileVaultRootBlock(profileRecord));
       }
-      if (!electronIsDev) {
-        const cliInstallResult = await ensureCliToolInstalledBlock();
-        if (cliInstallResult.status === 'failed') {
-          console.warn(
-            '[cli] Failed to auto-install thinkspc:',
-            cliInstallResult.errorMessage,
-            'target=',
-            cliInstallResult.targetPath,
-          );
-        } else if (cliInstallResult.status === 'skipped' && cliInstallResult.reason !== 'dev_mode') {
-          console.info(
-            '[cli] Auto-install skipped:',
-            cliInstallResult.reason,
-            'target=',
-            cliInstallResult.targetPath,
-          );
-        }
-      }
       // Apply live-source mode if configured.
       const sourceConfig = readSourceConfigBlock();
       if (sourceConfig.mode === 'live-source' && sourceConfig.sourcePath) {
@@ -590,14 +558,6 @@ app.on('will-quit', () => { disposeAiPlanUsageBlock(); });
 app.on('will-quit', () => {
   stopViteServerBlock();
   stopHeartbeatBlock();
-});
-
-// Clean up PTYs when a window is closed.
-app.on('web-contents-created', (_event, wc) => {
-  wc.on('destroyed', () => {
-    if (!isTerminalEnabledBlock()) return;
-    getPtyManagerBlockModule().killPtysForWebContentsBlock(wc.id);
-  });
 });
 
 // Handle when all of our windows are close (platforms have their own expectations).
@@ -770,17 +730,6 @@ ipcMain.handle('profiles:open-window', async (_event, profileId: string) => {
 
 ipcMain.on('window:context:getSync', (event) => {
   event.returnValue = myCapacitorApp.getWindowContextForWebContents(event.sender);
-});
-
-// Terminal-enabled flag, resolved in the main process. The preload used to
-// compute this itself, but a sandboxed renderer's preload can't read
-// package.json / process.env, so it asks main synchronously at preload time.
-ipcMain.on('terminal:enabled:getSync', (event) => {
-  event.returnValue = isTerminalEnabledBlock();
-});
-
-ipcMain.handle('window:context:get', (event) => {
-  return myCapacitorApp.getWindowContextForWebContents(event.sender);
 });
 
 // The macOS window vibrancy material follows nativeTheme, not the renderer's
@@ -994,46 +943,6 @@ ipcMain.handle('schedules:telegram-conv-status', async (_event, scheduleKey: str
   return getLatestConvForScheduleKeyBlock(scheduleKey);
 });
 
-// =====================================================================
-// IPC Handlers — Embedded Terminal (node-pty)
-// =====================================================================
-
-if (isTerminalEnabledBlock()) {
-  ipcMain.handle('terminal:create', (event, opts: { cwd?: string; cols: number; rows: number; env?: Record<string, string> }) => {
-    const id = getPtyManagerBlockModule().createPtyBlock({
-      // Default new terminals to the vault, not $HOME — shells starting in the
-      // home dir rack up Desktop/Documents/Downloads TCC prompts under the
-      // app's identity.
-      cwd: opts.cwd ?? readPersistedVaultRootBlock() ?? undefined,
-      cols: opts.cols,
-      rows: opts.rows,
-      webContentsId: event.sender.id,
-      env: opts.env,
-    });
-    return { id };
-  });
-
-  ipcMain.handle('terminal:input', (_event, { id, data }: { id: string; data: string }) => {
-    getPtyManagerBlockModule().writePtyBlock(id, data);
-  });
-
-  ipcMain.handle('terminal:resize', (_event, { id, cols, rows }: { id: string; cols: number; rows: number }) => {
-    getPtyManagerBlockModule().resizePtyBlock(id, cols, rows);
-  });
-
-  ipcMain.handle('terminal:kill', (_event, { id }: { id: string }) => {
-    getPtyManagerBlockModule().killPtyBlock(id);
-  });
-
-  ipcMain.handle('terminal:detach', (_event, { id }: { id: string }) => {
-    getPtyManagerBlockModule().detachPtyBlock(id);
-  });
-
-  ipcMain.handle('terminal:reattach', (event, { id }: { id: string }) => {
-    return getPtyManagerBlockModule().reattachPtyBlock(id, event.sender.id);
-  });
-}
-
 ipcMain.handle('codex:profiles:list', (_event, siteIds: string[]) => {
   return listCodexProfilesBlock(Array.isArray(siteIds) ? siteIds : []);
 });
@@ -1053,6 +962,9 @@ ipcMain.handle('source:config:get', () => {
 // =====================================================================
 // IPC Handlers — App Rebuild
 // =====================================================================
+
+/** The app bundle the last rebuild produced. `source:rebuild:apply` installs this and nothing else. */
+let lastBuiltAppPath: string | null = null;
 
 ipcMain.handle('source:rebuild:start', async (event) => {
   const config = readSourceConfigBlock();
@@ -1076,6 +988,7 @@ ipcMain.handle('source:rebuild:start', async (event) => {
       event.sender.send('source:rebuild:progress', progress);
     }
   }).then(({ newAppPath }) => {
+    lastBuiltAppPath = newAppPath;
     if (!event.sender.isDestroyed()) {
       event.sender.send('source:rebuild:done', { ok: true, newAppPath });
     }
@@ -1091,7 +1004,12 @@ ipcMain.handle('source:rebuild:start', async (event) => {
 
 ipcMain.handle('source:rebuild:apply', async (_event, newAppPath: string) => {
   try {
-    applyRebuildBlock(newAppPath);
+    // Applying replaces the running app. Only the app main just built itself may
+    // go in: the renderer's argument is checked against it, never trusted.
+    if (!lastBuiltAppPath || typeof newAppPath !== 'string' || path.resolve(newAppPath) !== path.resolve(lastBuiltAppPath)) {
+      return { ok: false, error: 'Build the app first, then apply that build.' };
+    }
+    applyRebuildBlock(lastBuiltAppPath);
     setTimeout(() => app.quit(), 500);
     return { ok: true };
   } catch (err) {
@@ -1100,6 +1018,17 @@ ipcMain.handle('source:rebuild:apply', async (_event, newAppPath: string) => {
 });
 
 ipcMain.handle('source:config:set', async (_event, config: { mode?: string; sourcePath?: string | null; vitePort?: number }) => {
+  // `npm install` and the build run in this folder, so it is code that will
+  // execute. A new folder must have come through the native picker in this
+  // session (`vault:selectFolder`); the renderer cannot name one. Clearing it,
+  // or re-sending the folder already stored, needs nothing.
+  if (typeof config?.sourcePath === 'string' && config.sourcePath.trim()) {
+    const stored = readSourceConfigBlock().sourcePath;
+    const same = typeof stored === 'string' && path.resolve(stored) === path.resolve(config.sourcePath.trim());
+    if (!same && !isAuthorizedVaultRootBlock(config.sourcePath)) {
+      throw new Error('Choose the source folder with the folder picker.');
+    }
+  }
   const next = writeSourceConfigBlock({
     ...(config.mode === 'live-source' || config.mode === 'locked' ? { mode: config.mode } : {}),
     ...(config.sourcePath !== undefined ? { sourcePath: config.sourcePath } : {}),
@@ -1141,50 +1070,9 @@ ipcMain.handle('source:install:deps', async (event) => {
   }
 });
 
-// -- CLI install IPC --
-ipcMain.handle('cli:install', async () => {
-  return installCliToolBlock({
-    sourcePath: getCliSourcePathBlock(),
-    targetPath: getCliTargetPathBlock(),
-    resourcesPath: process.resourcesPath,
-  });
-});
-
 // =====================================================================
 // IPC Handlers — Filesystem, Dialog, Git
 // =====================================================================
-
-const EXCALIDRAW_PLUGIN_ID = 'obsidian-excalidraw-plugin';
-const EXCALIDRAW_RELEASE_API = 'https://api.github.com/repos/zsviczian/obsidian-excalidraw-plugin/releases/latest';
-const EXCALIDRAW_SOURCE_REPO = 'zsviczian/obsidian-excalidraw-plugin';
-const EXCALIDRAW_REQUIRED_ASSETS = ['manifest.json', 'main.js'];
-const EXCALIDRAW_OPTIONAL_ASSETS = ['styles.css'];
-
-interface GitHubReleaseAsset {
-  name: string;
-  browser_download_url: string;
-}
-
-interface GitHubRelease {
-  tag_name: string;
-  html_url: string;
-  published_at: string;
-  assets: GitHubReleaseAsset[];
-}
-
-interface ExcalidrawPluginStatus {
-  plugin_id: string;
-  source_repo: string;
-  plugin_dir: string;
-  installed: boolean;
-  enabled: boolean;
-  installed_version: string | null;
-  latest_version: string | null;
-  release_url: string | null;
-  release_published_at: string | null;
-  update_available: boolean;
-  status_error: string | null;
-}
 
 type CapabilityActorKind = 'human' | 'agent' | 'system';
 
@@ -1202,13 +1090,6 @@ interface ElectronCapabilityInvokePayload {
     };
   };
   apiBaseUrl?: string;
-}
-
-interface WebullGetPayload {
-  url: string;
-  headers: Record<string, string>;
-  method?: 'GET' | 'POST';
-  body?: string;
 }
 
 interface WebullGetResponse {
@@ -1315,83 +1196,6 @@ async function runCapabilityRunnerViaViteNode(
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`Capability runner returned invalid JSON: ${message}`);
   }
-}
-
-function resolvePluginDir(vaultRoot: string): string {
-  return assertInsideVault(vaultRoot, path.join('.obsidian', 'plugins', EXCALIDRAW_PLUGIN_ID));
-}
-
-function resolveCommunityPluginsPath(vaultRoot: string): string {
-  return assertInsideVault(vaultRoot, path.join('.obsidian', 'community-plugins.json'));
-}
-
-function normalizeSemver(version: string): number[] {
-  return version
-    .replace(/^v/i, '')
-    .split('.')
-    .map(part => {
-      const match = part.match(/^(\d+)/);
-      return match ? parseInt(match[1], 10) : 0;
-    });
-}
-
-function compareSemver(a: string, b: string): number {
-  const aa = normalizeSemver(a);
-  const bb = normalizeSemver(b);
-  const len = Math.max(aa.length, bb.length);
-  for (let i = 0; i < len; i += 1) {
-    const av = aa[i] ?? 0;
-    const bv = bb[i] ?? 0;
-    if (av > bv) return 1;
-    if (av < bv) return -1;
-  }
-  return 0;
-}
-
-function fetchBuffer(url: string, headers: Record<string, string> = {}, redirects = 0): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const request = https.get(
-      url,
-      {
-        headers: {
-          'User-Agent': 'think-space-electron',
-          ...headers,
-        },
-      },
-      (res) => {
-        const status = res.statusCode ?? 0;
-        const location = res.headers.location;
-
-        if ([301, 302, 303, 307, 308].includes(status) && location) {
-          if (redirects >= 5) {
-            res.resume();
-            reject(new Error('Too many redirects while downloading plugin asset'));
-            return;
-          }
-          const redirected = new URL(location, url).toString();
-          res.resume();
-          fetchBuffer(redirected, headers, redirects + 1).then(resolve).catch(reject);
-          return;
-        }
-
-        if (status < 200 || status >= 300) {
-          const chunks: Buffer[] = [];
-          res.on('data', (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
-          res.on('end', () => {
-            const body = Buffer.concat(chunks).toString('utf-8').slice(0, 300);
-            reject(new Error(`HTTP ${status} while fetching ${url}: ${body}`));
-          });
-          return;
-        }
-
-        const chunks: Buffer[] = [];
-        res.on('data', (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
-        res.on('end', () => resolve(Buffer.concat(chunks)));
-      },
-    );
-
-    request.on('error', reject);
-  });
 }
 
 function assertAllowedWebullUrl(url: string): URL {
@@ -1639,142 +1443,6 @@ function requestGoogleTextOverHttpsBlock(
   });
 }
 
-async function fetchJson<T>(url: string): Promise<T> {
-  const data = await fetchBuffer(url, { Accept: 'application/vnd.github+json' });
-  return JSON.parse(data.toString('utf-8')) as T;
-}
-
-async function fetchLatestExcalidrawRelease(): Promise<GitHubRelease> {
-  return fetchJson<GitHubRelease>(EXCALIDRAW_RELEASE_API);
-}
-
-async function readInstalledExcalidrawState(vaultRoot: string): Promise<{
-  pluginDir: string;
-  installed: boolean;
-  installedVersion: string | null;
-  enabled: boolean;
-}> {
-  const pluginDir = resolvePluginDir(vaultRoot);
-  const manifestPath = path.join(pluginDir, 'manifest.json');
-  const mainPath = path.join(pluginDir, 'main.js');
-
-  let installed = false;
-  let installedVersion: string | null = null;
-
-  try {
-    await fsPromises.access(manifestPath);
-    await fsPromises.access(mainPath);
-    installed = true;
-    const manifestRaw = await fsPromises.readFile(manifestPath, 'utf-8');
-    const manifest = JSON.parse(manifestRaw) as { version?: string };
-    installedVersion = manifest.version ?? null;
-  } catch {
-    installed = false;
-    installedVersion = null;
-  }
-
-  const communityPluginsPath = resolveCommunityPluginsPath(vaultRoot);
-  let enabled = false;
-  try {
-    const raw = await fsPromises.readFile(communityPluginsPath, 'utf-8');
-    const arr = JSON.parse(raw);
-    enabled = Array.isArray(arr) && arr.includes(EXCALIDRAW_PLUGIN_ID);
-  } catch {
-    enabled = false;
-  }
-
-  return { pluginDir, installed, installedVersion, enabled };
-}
-
-async function enableCommunityPlugin(vaultRoot: string, pluginId: string): Promise<void> {
-  const obsidianDir = assertInsideVault(vaultRoot, '.obsidian');
-  await fsPromises.mkdir(obsidianDir, { recursive: true });
-
-  const communityPluginsPath = resolveCommunityPluginsPath(vaultRoot);
-  let plugins: string[] = [];
-  try {
-    const raw = await fsPromises.readFile(communityPluginsPath, 'utf-8');
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) {
-      plugins = parsed.filter(item => typeof item === 'string');
-    }
-  } catch {
-    plugins = [];
-  }
-
-  if (!plugins.includes(pluginId)) {
-    plugins.push(pluginId);
-    await atomicWriteFileBlock(communityPluginsPath, JSON.stringify(plugins, null, 2));
-  }
-}
-
-async function getExcalidrawPluginStatus(vaultRoot: string): Promise<ExcalidrawPluginStatus> {
-  const local = await readInstalledExcalidrawState(vaultRoot);
-
-  let latestVersion: string | null = null;
-  let releaseUrl: string | null = null;
-  let releasePublishedAt: string | null = null;
-  let statusError: string | null = null;
-
-  try {
-    const release = await fetchLatestExcalidrawRelease();
-    latestVersion = release.tag_name ?? null;
-    releaseUrl = release.html_url ?? null;
-    releasePublishedAt = release.published_at ?? null;
-  } catch (err) {
-    statusError = err instanceof Error ? err.message : 'Failed to fetch latest release metadata';
-  }
-
-  const updateAvailable = Boolean(
-    local.installed &&
-    local.installedVersion &&
-    latestVersion &&
-    compareSemver(local.installedVersion, latestVersion) < 0,
-  );
-
-  return {
-    plugin_id: EXCALIDRAW_PLUGIN_ID,
-    source_repo: EXCALIDRAW_SOURCE_REPO,
-    plugin_dir: local.pluginDir,
-    installed: local.installed,
-    enabled: local.enabled,
-    installed_version: local.installedVersion,
-    latest_version: latestVersion,
-    release_url: releaseUrl,
-    release_published_at: releasePublishedAt,
-    update_available: updateAvailable,
-    status_error: statusError,
-  };
-}
-
-async function installOrUpdateExcalidrawPlugin(vaultRoot: string): Promise<ExcalidrawPluginStatus> {
-  const release = await fetchLatestExcalidrawRelease();
-  const assetsByName = new Map(release.assets.map(asset => [asset.name, asset]));
-
-  for (const fileName of EXCALIDRAW_REQUIRED_ASSETS) {
-    if (!assetsByName.has(fileName)) {
-      throw new Error(`Latest release is missing required plugin asset: ${fileName}`);
-    }
-  }
-
-  const pluginDir = resolvePluginDir(vaultRoot);
-  await fsPromises.mkdir(pluginDir, { recursive: true });
-
-  const installFiles = [...EXCALIDRAW_REQUIRED_ASSETS, ...EXCALIDRAW_OPTIONAL_ASSETS];
-  for (const fileName of installFiles) {
-    const asset = assetsByName.get(fileName);
-    if (!asset) continue;
-    const targetPath = path.join(pluginDir, fileName);
-    const tmpPath = `${targetPath}.tmp`;
-    const data = await fetchBuffer(asset.browser_download_url);
-    await fsPromises.writeFile(tmpPath, data);
-    await fsPromises.rename(tmpPath, targetPath);
-  }
-
-  await enableCommunityPlugin(vaultRoot, EXCALIDRAW_PLUGIN_ID);
-  return getExcalidrawPluginStatus(vaultRoot);
-}
-
 function assertInsideVault(vaultRoot: string, targetPath: string): string {
   return resolveInsideVaultBlock(vaultRoot, targetPath);
 }
@@ -1795,6 +1463,8 @@ ipcMain.handle('capabilities:invoke', async (_event, payload: ElectronCapability
   if (!payload.request || typeof payload.request !== 'object') {
     throw new Error('Capability invoke payload requires a "request" object.');
   }
+  // The capability runner reads and writes under this root: it must be a vault the user chose.
+  assertAuthorizedVaultRootBlock(payload.vaultRoot);
   return runCapabilityRunnerViaViteNode('invoke', payload);
 });
 
@@ -1806,6 +1476,8 @@ ipcMain.handle('extension-runtime:invoke', async (_event, payload: ExtensionRunt
   if (!payload.vaultRoot || typeof payload.vaultRoot !== 'string') {
     throw new Error('Extension runtime payload requires a string "vaultRoot".');
   }
+  // Extension code is loaded from `<vaultRoot>/.extensions`: never from a root the renderer merely named.
+  assertAuthorizedVaultRootBlock(payload.vaultRoot);
   return invokeSandboxedExtensionActionBlock(payload, {
     runCapability: (invokePayload) => runCapabilityRunnerViaViteNode('invoke', invokePayload as ElectronCapabilityInvokePayload),
   });
@@ -1832,29 +1504,6 @@ ipcMain.handle('earningsCalls:get', async (_event, payload: { ticker: string; sl
 // only, in its own in-memory session (yahooOptionsBlock.ts).
 ipcMain.handle('market:optionChain', async (_event, payload: { ticker: string; expiry?: number }) => yahooOptionsChainBlock(payload));
 ipcMain.handle('library:valueLineReport', async (_event, payload: { ticker: string; issueDate: string; interactive?: boolean }) => libraryValueLineReportBlock({ ticker: payload?.ticker, issueDate: payload?.issueDate, interactive: payload?.interactive === true }));
-
-// -- Webull Webull GET bridge (main-process network bridge) --
-ipcMain.handle('webull:get', async (_event, payload: WebullGetPayload) => {
-  if (!payload || typeof payload !== 'object') {
-    throw new Error('Webull Webull payload must be an object.');
-  }
-  if (typeof payload.url !== 'string' || payload.url.trim().length === 0) {
-    throw new Error('Webull Webull payload requires a non-empty "url".');
-  }
-  if (!payload.headers || typeof payload.headers !== 'object') {
-    throw new Error('Webull Webull payload requires a "headers" object.');
-  }
-  const method = payload.method === 'POST' ? 'POST' : 'GET';
-  const body = typeof payload.body === 'string' ? payload.body : '';
-  return requestTextOverHttps(method, payload.url, payload.headers, body);
-});
-
-// Backward-compatible alias for the initial Webull account-list bridge.
-ipcMain.handle('webull:accountList', async (_event, payload: WebullGetPayload) => {
-  const method = payload.method === 'POST' ? 'POST' : 'GET';
-  const body = typeof payload.body === 'string' ? payload.body : '';
-  return requestTextOverHttps(method, payload.url, payload.headers, body);
-});
 
 ipcMain.handle('webull:credentials:status', async () => {
   return readWebullCredentialStatusBlock();
@@ -1930,6 +1579,124 @@ ipcMain.handle('webull:signedRequest', async (_event, payload: WebullSignedReque
   return requestTextOverHttps(payload.method, payload.url, headers, body);
 });
 
+// -- Linked folders --
+// Folders outside the vault that the user picked. Only the native picker adds
+// one; the renderer names a folder by id and never supplies a root. Code folders
+// can be listed and read as text, and have no route to shell.openPath.
+const linkedFoldersFile = () => path.join(app.getPath('userData'), 'linked-folders.json');
+const linkedFolderOfKind = async (id: unknown, kind: 'papers' | 'code') => {
+  const folder = (await readLinkedFoldersBlock(linkedFoldersFile())).find(item => item.id === id);
+  if (!folder) throw new Error('That linked folder is no longer set up.');
+  if (folder.kind !== kind) throw new Error('That linked folder cannot be used this way.');
+  return folder;
+};
+const linkedPapersFolder = (id: unknown) => linkedFolderOfKind(id, 'papers');
+const linkedFoldersWithStatus = async () => Promise.all((await readLinkedFoldersBlock(linkedFoldersFile())).map(async folder => ({
+  ...folder,
+  available: await fsPromises.stat(folder.path).then(stat => stat.isDirectory()).catch(() => false),
+})));
+
+ipcMain.handle('linkedFolders:list', async () => linkedFoldersWithStatus());
+ipcMain.handle('linkedFolders:add', async (_event, kind: unknown) => {
+  const result = await dialog.showOpenDialog(myCapacitorApp.getMainWindow(), {
+    properties: ['openDirectory'],
+    title: kind === 'code' ? 'Choose a code folder to link' : 'Choose your papers folder',
+  });
+  if (result.canceled || result.filePaths.length === 0) return linkedFoldersWithStatus();
+  const file = linkedFoldersFile();
+  await writeLinkedFoldersBlock(file, await addLinkedFolderBlock(await readLinkedFoldersBlock(file), result.filePaths[0], kind));
+  return linkedFoldersWithStatus();
+});
+ipcMain.handle('linkedFolders:remove', async (_event, id: unknown) => {
+  const file = linkedFoldersFile();
+  await writeLinkedFoldersBlock(file, (await readLinkedFoldersBlock(file)).filter(folder => folder.id !== id));
+  return linkedFoldersWithStatus();
+});
+ipcMain.handle('linkedFolders:listDir', async (_event, id: unknown, relPath: unknown) => listLinkedFolderBlock((await linkedPapersFolder(id)).path, relPath));
+ipcMain.handle('linkedFolders:readText', async (_event, id: unknown, relPath: unknown) => readLinkedTextBlock((await linkedPapersFolder(id)).path, relPath));
+ipcMain.handle('linkedFolders:codeDescribe', async (_event, id: unknown, relPath: unknown) => describeLinkedCodeBlock((await linkedFolderOfKind(id, 'code')).path, relPath));
+ipcMain.handle('linkedFolders:codeRead', async (_event, id: unknown, relPath: unknown) => readLinkedCodeTextBlock((await linkedFolderOfKind(id, 'code')).path, relPath));
+ipcMain.handle('linkedFolders:codeReadData', async (_event, id: unknown, relPath: unknown) => readLinkedCodeDataBlock((await linkedFolderOfKind(id, 'code')).path, relPath));
+ipcMain.handle('linkedFolders:codeReadBytes', async (_event, id: unknown, relPath: unknown) => readLinkedDocumentBytesBlock((await linkedFolderOfKind(id, 'code')).path, relPath));
+ipcMain.handle('linkedFolders:codeStat', async (_event, id: unknown, relPath: unknown) => statLinkedDocumentBlock((await linkedFolderOfKind(id, 'code')).path, relPath));
+// A page that shows records from a code folder refreshes when the files change.
+// The event carries only the watch id; at most 16 watches at once, closed with
+// their window.
+const linkedCodeWatches = new Map<string, () => void>();
+ipcMain.handle('linkedFolders:codeWatch', async (event, id: unknown, relPath: unknown) => {
+  if (linkedCodeWatches.size >= 16) throw new Error('Too many folders are being watched.');
+  const watchId = randomUUID();
+  const sender = event.sender;
+  const stop = await watchLinkedCodeFolderBlock((await linkedFolderOfKind(id, 'code')).path, relPath, () => {
+    if (!sender.isDestroyed()) sender.send('linkedFolders:codeChanged', watchId);
+  });
+  const close = () => { stop(); linkedCodeWatches.delete(watchId); };
+  linkedCodeWatches.set(watchId, close);
+  sender.once('destroyed', close);
+  return watchId;
+});
+ipcMain.handle('linkedFolders:codeUnwatch', async (_event, watchId: unknown) => {
+  if (typeof watchId === 'string') linkedCodeWatches.get(watchId)?.();
+});
+// The GitHub repo each linked code folder was cloned from, so it can be read from GitHub where the folder
+// cannot be reached. Takes no arguments: main reads its own list, and returns only owner, name and branch.
+ipcMain.handle('linkedFolders:codeRemotes', async () => {
+  const folders = (await readLinkedFoldersBlock(linkedFoldersFile())).filter(folder => folder.kind === 'code');
+  const remotes = await Promise.all(folders.map(folder => readLinkedFolderGitRemoteBlock(folder.path)));
+  return remotes.filter((remote): remote is NonNullable<typeof remote> => remote !== null);
+});
+// The sfresearch sync (2026-12-10): fixed programs only, folders by id. See sfresearchClusterSyncBlock.ts.
+const sfresearchSync = createSfresearchClusterSyncBlock({
+  codeFolders: async () => {
+    const folders = (await readLinkedFoldersBlock(linkedFoldersFile())).filter(folder => folder.kind === 'code');
+    const rows = await Promise.all(folders.map(async folder => ({ id: folder.id, path: folder.path, repo: (await readLinkedFolderGitRemoteBlock(folder.path))?.repo ?? '' })));
+    return rows.filter(row => row.repo);
+  },
+  token: readGithubTokenBlock,
+  childCwd: resolveChildCwdBlock,
+});
+ipcMain.handle('sfresearchSync:folders', async () => sfresearchSync.folders());
+ipcMain.handle('sfresearchSync:run', async (_event, request: unknown) => sfresearchSync.run(request));
+ipcMain.handle('sfresearchSync:transcripts', async () => sfresearchSync.transcripts());
+// Minerva's GPU line (2026-12-11): one fixed public dashboard, one user's numbers kept, at most every
+// 15 minutes, only when the research sync asks. See minervaGpuHistoryBlock.ts.
+const minervaGpu = createMinervaGpuHistoryBlock({
+  dir: () => path.join(app.getPath('home'), '.thinking-space', 'minerva'),
+  fetch: (input, init) => fetch(input, init),
+  now: () => Date.now(),
+});
+ipcMain.handle('minervaGpu:sync', async (_event, user: unknown) => minervaGpu.sync(user));
+ipcMain.handle('minervaGpu:read', async (_event, user: unknown, days: unknown) => minervaGpu.read(user, days));
+// -- Linked GitHub repos: main holds the token, makes every request and applies the code-folder rules --
+ipcMain.handle('githubSource:tokenStatus', async () => githubLinkedSourceMainBlock.tokenStatus());
+ipcMain.handle('githubSource:tokenSave', async (_event, token: unknown) => githubLinkedSourceMainBlock.tokenSave(token));
+ipcMain.handle('githubSource:tokenClear', async () => githubLinkedSourceMainBlock.tokenClear());
+
+// Secrets a personal tab saves (docs/contracts/SECURITY.md): each is bound to one host,
+// main alone uses it, and the renderer never reads a value back.
+ipcMain.handle('tabSecrets:status', async (_event, tab: unknown, name: unknown) => readTabSecretStatusBlock(tab, name));
+ipcMain.handle('tabSecrets:save', async (_event, tab: unknown, name: unknown, value: unknown, host: unknown) => saveTabSecretBlock(tab, name, value, host));
+ipcMain.handle('tabSecrets:clear', async (_event, tab: unknown, name: unknown) => clearTabSecretBlock(tab, name));
+ipcMain.handle('tabSecrets:request', async (_event, input: TabSecretRequestBlock) => {
+  if (!input || typeof input !== 'object') throw new Error('tabSecrets:request needs a request.');
+  return requestWithTabSecretBlock(input, assertPublicFetchUrlBlock);
+});
+ipcMain.handle('githubSource:resolve', async (_event, name: unknown, branch: unknown) => githubLinkedSourceMainBlock.resolve(name, branch));
+ipcMain.handle('githubSource:keepOnly', async (_event, repos: unknown) => githubLinkedSourceMainBlock.keepOnly(repos));
+ipcMain.handle('githubSource:describe', async (_event, repo: unknown, relPath: unknown) => githubLinkedSourceMainBlock.describe(repo, relPath));
+ipcMain.handle('githubSource:readText', async (_event, repo: unknown, relPath: unknown, kind: unknown) => githubLinkedSourceMainBlock.readText(repo, relPath, kind));
+ipcMain.handle('githubSource:readBytes', async (_event, repo: unknown, relPath: unknown) => githubLinkedSourceMainBlock.readBytes(repo, relPath));
+ipcMain.handle('githubSource:stat', async (_event, repo: unknown, relPath: unknown) => githubLinkedSourceMainBlock.stat(repo, relPath));
+ipcMain.handle('githubSource:refresh', async (_event, repo: unknown) => githubLinkedSourceMainBlock.refresh(repo));
+ipcMain.handle('githubSource:status', async (_event, repo: unknown) => githubLinkedSourceMainBlock.status(repo));
+ipcMain.handle('linkedFolders:docRead', async (_event, id: unknown, relPath: unknown) => readLinkedDocumentTextBlock((await linkedPapersFolder(id)).path, relPath));
+ipcMain.handle('linkedFolders:docReadBytes', async (_event, id: unknown, relPath: unknown) => readLinkedDocumentBytesBlock((await linkedPapersFolder(id)).path, relPath));
+ipcMain.handle('linkedFolders:docStat', async (_event, id: unknown, relPath: unknown) => statLinkedDocumentBlock((await linkedPapersFolder(id)).path, relPath));
+ipcMain.handle('linkedFolders:open', async (_event, id: unknown, relPath: unknown) => {
+  const openErr = await shell.openPath(await linkedFileToOpenBlock((await linkedPapersFolder(id)).path, relPath));
+  if (openErr) throw new Error(openErr);
+});
+
 // -- Vault folder picker --
 ipcMain.handle('vault:selectFolder', async () => {
   const result = await dialog.showOpenDialog(myCapacitorApp.getMainWindow(), {
@@ -1943,15 +1710,13 @@ ipcMain.handle('vault:selectFolder', async () => {
   return result.filePaths[0];
 });
 
-// -- Persisted vault root (main-process storage) --
-// Legacy sync handler (kept for backwards-compat with older preload)
+// -- App version (Settings -> About) --
+// Sync: the preload needs the value before it exposes the bridge.
 ipcMain.on('app:version:getSync', (event) => {
   event.returnValue = app.getVersion();
 });
 
-// Async version — avoids blocking the renderer
-ipcMain.handle('app:version:get', () => app.getVersion());
-
+// -- Persisted vault root (main-process storage) --
 // Answered per-window: each window belongs to a workspace profile, and its
 // renderer boots against that profile's vault root. The default profile keeps
 // reading the legacy vault-root.json, so single-profile installs see no change.
@@ -1966,12 +1731,40 @@ ipcMain.handle('vault:root:setPersisted', async (event, vaultRoot: string | null
     throw new Error('Persisted vault root must be a string or null.');
   }
   const profileId = myCapacitorApp.getProfileIdForWebContents(event.sender);
-  setProfileVaultRootBlock(profileId, vaultRoot);
-  authorizeVaultRootBlock(vaultRoot);
-});
-
-ipcMain.on('opensource-ai:base-url:getPersistedSync', (event) => {
-  event.returnValue = readPersistedOpensourceAiBaseUrlBlock();
+  // The renderer is untrusted: naming a path here must never be what authorizes
+  // it (that would hand a compromised renderer the whole disk through `/`).
+  //   - null clears the stored root.
+  //   - A value that is not an absolute path is a renderer-side marker
+  //     (a browser folder, a Capacitor picker result). It is stored and never
+  //     authorized: no vault IPC may run against it.
+  //   - An absolute path is stored only if it already came through a main-side
+  //     flow (the native picker this session, the persisted root, a profile).
+  //   - The one other case is an old install whose root only ever lived in
+  //     localStorage. The user confirms that folder in a native dialog, which
+  //     is the same consent moment as the picker.
+  const trimmed = typeof vaultRoot === 'string' ? vaultRoot.trim() : '';
+  if (!trimmed) {
+    setProfileVaultRootBlock(profileId, null);
+    return;
+  }
+  if (!path.isAbsolute(trimmed)) {
+    setProfileVaultRootBlock(profileId, trimmed);
+    return;
+  }
+  if (!isAuthorizedVaultRootBlock(trimmed)) {
+    const window = BrowserWindow.fromWebContents(event.sender) ?? myCapacitorApp.getMainWindow();
+    const choice = await dialog.showMessageBox(window, {
+      type: 'question',
+      buttons: ['Use This Folder', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1,
+      message: 'Use this folder as your vault?',
+      detail: `${path.resolve(trimmed)}\n\nThinking Space will be able to read and change the files in this folder.`,
+    });
+    if (choice.response !== 0) throw new Error('Vault folder was not confirmed.');
+    authorizeVaultRootBlock(trimmed);
+  }
+  setProfileVaultRootBlock(profileId, trimmed);
 });
 
 ipcMain.handle('opensource-ai:base-url:setPersisted', async (_event, baseUrl: string | null) => {
@@ -2239,19 +2032,22 @@ function assertPublicFetchUrlBlock(rawUrl: string): string {
 }
 
 // -- Generic HTTP GET (for renderer-side fetch requests blocked by CSP) --
-ipcMain.handle('net:fetchText', async (_event, url: string): Promise<{ status: number; body: string }> => {
+ipcMain.handle('net:fetchText', async (_event, url: string, options?: { userAgent?: string }): Promise<{ status: number; body: string }> => {
   if (typeof url !== 'string' || !/^https?:\/\//i.test(url.trim())) {
     throw new Error('net:fetchText requires an http/https URL');
   }
   assertPublicFetchUrlBlock(url);
   const defaultHeaders = {
-    'User-Agent': 'Mozilla/5.0 (compatible; ThinkingSpace/1.0)',
+    // Some sites ask callers to say who they are (a name and contact); the caller may pass one
+    'User-Agent': typeof options?.userAgent === 'string' && /^[\x20-\x7E]{1,200}$/.test(options.userAgent) ? options.userAgent : 'Mozilla/5.0 (compatible; ThinkingSpace/1.0)',
     'Accept': 'application/rss+xml, application/xml, text/xml, application/atom+xml, */*',
     'Accept-Encoding': 'gzip, deflate, br',
   };
   function fetchTextOnce(targetUrl: string): Promise<{ status: number; body: string }> {
     return new Promise((resolve, reject) => {
-      const req = https.request(targetUrl, { method: 'GET', headers: defaultHeaders }, (res) => {
+      // Some pages (Yahoo Finance) send ~35KB of headers, over Node's 16KB default: the request
+      // then fails with "Header overflow" before any of the body is read.
+      const req = https.request(targetUrl, { method: 'GET', headers: defaultHeaders, maxHeaderSize: 128 * 1024 }, (res) => {
         const status = res.statusCode ?? 0;
         const location = res.headers.location;
         if ([301, 302, 303, 307, 308].includes(status) && location) {
@@ -2288,20 +2084,26 @@ ipcMain.handle('net:fetchText', async (_event, url: string): Promise<{ status: n
   return fetchTextOnce(url.trim());
 });
 
+// An SEC filing printed to PDF in a shut, hidden window (secFilingPdfBlock: www.sec.gov filings only)
+ipcMain.handle('net:secFilingPdf', async (_event, url: unknown, options?: { userAgent?: string }) => printSecFilingPdfBlock(url, options?.userAgent));
+
 // Fetch binary bytes from an https URL — used to bypass renderer CORS for
 // resources like the parqet logo CDN that don't send Access-Control headers.
-ipcMain.handle('net:fetchBytes', async (_event, url: string): Promise<{ status: number; bytesBase64: string; contentType: string | null }> => {
+ipcMain.handle('net:fetchBytes', async (_event, url: string, options?: { userAgent?: string }): Promise<{ status: number; bytesBase64: string; contentType: string | null }> => {
   if (typeof url !== 'string' || !/^https?:\/\//i.test(url.trim())) {
     throw new Error('net:fetchBytes requires an http/https URL');
   }
   assertPublicFetchUrlBlock(url);
   const defaultHeaders = {
-    'User-Agent': 'Mozilla/5.0 (compatible; ThinkingSpace/1.0)',
+    // As for net:fetchText: a site that asks callers to say who they are (SEC filings) gets the caller's name
+    'User-Agent': typeof options?.userAgent === 'string' && /^[\x20-\x7E]{1,200}$/.test(options.userAgent) ? options.userAgent : 'Mozilla/5.0 (compatible; ThinkingSpace/1.0)',
     'Accept': 'image/png, image/svg+xml, image/*;q=0.8, */*;q=0.5',
   };
   function fetchBytesOnce(targetUrl: string): Promise<{ status: number; bytesBase64: string; contentType: string | null }> {
     return new Promise((resolve, reject) => {
-      const req = https.request(targetUrl, { method: 'GET', headers: defaultHeaders }, (res) => {
+      // Some pages (Yahoo Finance) send ~35KB of headers, over Node's 16KB default: the request
+      // then fails with "Header overflow" before any of the body is read.
+      const req = https.request(targetUrl, { method: 'GET', headers: defaultHeaders, maxHeaderSize: 128 * 1024 }, (res) => {
         const status = res.statusCode ?? 0;
         const location = res.headers.location;
         if ([301, 302, 303, 307, 308].includes(status) && location) {
@@ -2551,28 +2353,44 @@ ipcMain.handle(
     return readNativeAiSessionBlock(source, relPath);
   },
 );
+ipcMain.handle(
+  'nativeAiSessions:readBetween',
+  async (_event, source: NativeAiSource, relPath: string, startMs: number, endMs: number) => {
+    return readNativeAiSessionBetweenBlock(source, relPath, startMs, endMs);
+  },
+);
+ipcMain.handle(
+  'nativeAiSessions:readSince',
+  async (_event, source: NativeAiSource, relPath: string, sinceMs: number) => {
+    return readNativeAiSessionSinceBlock(source, relPath, sinceMs);
+  },
+);
 ipcMain.handle('nativeAiSessions:getRoots', async () => {
   return readNativeAiRootsBlock();
 });
 ipcMain.handle(
   'nativeAiSessions:setRoots',
-  async (_event, roots: Partial<Record<NativeAiSource, string | null>>) => {
+  async (event, roots: Partial<Record<NativeAiSource, string | null>>) => {
+    // A folder the renderer names is not trusted until the user confirms it
+    // here, in main. Resetting to the default, or re-sending the root already
+    // in use, asks nothing.
+    for (const { source, root } of newNativeAiRootsBlock(roots)) {
+      const window = BrowserWindow.fromWebContents(event.sender) ?? myCapacitorApp.getMainWindow();
+      const choice = await dialog.showMessageBox(window, {
+        type: 'question',
+        buttons: ['Read Sessions From Here', 'Cancel'],
+        defaultId: 1,
+        cancelId: 1,
+        message: `Read ${source === 'claude' ? 'Claude' : 'Codex'} sessions from this folder?`,
+        detail: `${root}\n\nThinking Space will read the session transcripts (.jsonl files) in this folder.`,
+      });
+      if (choice.response !== 0) throw new Error('Session folder was not confirmed.');
+    }
     return writeNativeAiRootsBlock(roots);
   },
 );
 ipcMain.handle('nativeAiSessions:readClaudeHistory', async () => {
   return readClaudeHistoryBlock();
-});
-
-// -- Apple Screen Time dump (mirrors knowledgeC.db streams into per-day
-//    JSONLs under ai-activity/raw-sessions/apple_screen_time/ so we keep history past the
-//    macOS 28-day cliff). Requires Full Disk Access. Gated by the
-//    vault-write-prefs `writeAiRaw` flag — no-op when the user has opted
-//    out of raw-signal writes. --
-ipcMain.handle('appleScreenTime:harvest', async (_event, vaultRoot: string) => {
-  assertAuthorizedVaultRootBlock(vaultRoot);
-  if (!resolveWriteAiRawEnabledBlock(vaultRoot)) return;
-  return harvestAppleScreenTimeBlock(vaultRoot);
 });
 
 // -- Mkdir --
@@ -2692,155 +2510,22 @@ ipcMain.handle('vault:git', async (_event, vaultRoot: string, args: string[]) =>
   });
 });
 
-// -- Excalidraw plugin status --
-ipcMain.handle('plugin:excalidraw:status', async (_event, vaultRoot: string) => {
-  return getExcalidrawPluginStatus(vaultRoot);
-});
-
-// -- Excalidraw plugin install/update --
-ipcMain.handle('plugin:excalidraw:installLatest', async (_event, vaultRoot: string) => {
-  return installOrUpdateExcalidrawPlugin(vaultRoot);
-});
-
-// -- Hierarchy db status --
-ipcMain.handle('hierarchy:status', async (_event, vaultRoot: string) => {
-  return getHierarchyDbStatusOrch(assertAuthorizedVaultRootBlock(vaultRoot));
-});
-
-// -- Hierarchy db init --
-ipcMain.handle('hierarchy:init', async (_event, vaultRoot: string) => {
-  return initializeHierarchyDbOrch(assertAuthorizedVaultRootBlock(vaultRoot));
-});
-
-// -- Hierarchy nodes list --
-ipcMain.handle(
-  'hierarchy:nodes:list',
-  async (_event, vaultRoot: string, params: { parent_id: string | null; type?: 'project' | 'epic' | 'idea' | null }) => {
-    return listHierarchyNodesOrch(assertAuthorizedVaultRootBlock(vaultRoot), params);
-  },
-);
-
-// -- Hierarchy node get --
-ipcMain.handle('hierarchy:nodes:get', async (_event, vaultRoot: string, nodeId: string) => {
-  return getHierarchyNodeOrch(assertAuthorizedVaultRootBlock(vaultRoot), nodeId);
-});
-
-// -- Hierarchy node create --
-ipcMain.handle(
-  'hierarchy:nodes:create',
-  async (
-    _event,
-    vaultRoot: string,
-    params: { type: 'project' | 'epic' | 'idea'; node_kind?: string | null; title: string; parent_id: string | null; slug?: string | null; sort_order: number },
-  ) => {
-    return createHierarchyNodeOrch(assertAuthorizedVaultRootBlock(vaultRoot), params);
-  },
-);
-
-// -- Hierarchy node update --
-ipcMain.handle(
-  'hierarchy:nodes:update',
-  async (
-    _event,
-    vaultRoot: string,
-    params: { node_id: string; type?: 'project' | 'epic' | 'idea' | null; node_kind?: string | null; title?: string | null; slug?: string | null; sort_order?: number | null },
-  ) => {
-    return updateHierarchyNodeOrch(assertAuthorizedVaultRootBlock(vaultRoot), params);
-  },
-);
-
-// -- Hierarchy node move --
-ipcMain.handle(
-  'hierarchy:nodes:move',
-  async (
-    _event,
-    vaultRoot: string,
-    params: { node_id: string; new_parent_id: string | null; sort_order?: number | null },
-  ) => {
-    return moveHierarchyNodeOrch(assertAuthorizedVaultRootBlock(vaultRoot), params);
-  },
-);
-
-// -- Hierarchy node delete --
-ipcMain.handle('hierarchy:nodes:delete', async (_event, vaultRoot: string, nodeId: string) => {
-  return deleteHierarchyNodeOrch(assertAuthorizedVaultRootBlock(vaultRoot), nodeId);
-});
-
-// -- Hierarchy thought upsert --
-ipcMain.handle(
-  'hierarchy:thoughts:upsert',
-  async (_event, vaultRoot: string, params: { file_path: string; title?: string | null }) => {
-    return upsertHierarchyThoughtOrch(assertAuthorizedVaultRootBlock(vaultRoot), params);
-  },
-);
-
-// -- Hierarchy thoughts list --
-ipcMain.handle(
-  'hierarchy:thoughts:list',
-  async (_event, vaultRoot: string, params: { unlinked_only: boolean; limit: number }) => {
-    return listHierarchyThoughtsOrch(assertAuthorizedVaultRootBlock(vaultRoot), params);
-  },
-);
-
-// -- Hierarchy thought-links list --
-ipcMain.handle(
-  'hierarchy:thought-links:list',
-  async (_event, vaultRoot: string, params: { thought_id?: string | null; node_id?: string | null }) => {
-    return listHierarchyThoughtLinksOrch(assertAuthorizedVaultRootBlock(vaultRoot), params);
-  },
-);
-
-// -- Hierarchy thought-link create --
-ipcMain.handle(
-  'hierarchy:thought-links:create',
-  async (_event, vaultRoot: string, params: { thought_id: string; node_id: string; link_kind?: string | null }) => {
-    return createHierarchyThoughtLinkOrch(assertAuthorizedVaultRootBlock(vaultRoot), params);
-  },
-);
-
-// -- Hierarchy thought-link delete --
-ipcMain.handle('hierarchy:thought-links:delete', async (_event, vaultRoot: string, linkId: string) => {
-  return deleteHierarchyThoughtLinkOrch(assertAuthorizedVaultRootBlock(vaultRoot), linkId);
-});
-
-// -- Hierarchy edges list --
-ipcMain.handle(
-  'hierarchy:edges:list',
-  async (_event, vaultRoot: string, params: { from_node_id?: string | null; to_node_id?: string | null }) => {
-    return listHierarchyEdgesOrch(assertAuthorizedVaultRootBlock(vaultRoot), params);
-  },
-);
-
-// -- Hierarchy edge create --
-ipcMain.handle(
-  'hierarchy:edges:create',
-  async (_event, vaultRoot: string, params: { from_node_id: string; to_node_id: string; edge_kind?: string | null }) => {
-    return createHierarchyEdgeOrch(assertAuthorizedVaultRootBlock(vaultRoot), params);
-  },
-);
-
-// -- Hierarchy edge delete --
-ipcMain.handle('hierarchy:edges:delete', async (_event, vaultRoot: string, edgeId: string) => {
-  return deleteHierarchyEdgeOrch(assertAuthorizedVaultRootBlock(vaultRoot), edgeId);
-});
-
-// -- Hierarchy path resolve --
-ipcMain.handle('hierarchy:path:resolve', async (_event, vaultRoot: string, requestedPath: string) => {
-  const resolved = resolveHierarchyPathOrch(assertAuthorizedVaultRootBlock(vaultRoot), requestedPath);
-  if (!resolved) {
-    return {
-      requested_path: requestedPath,
-      found: false,
-      resolved_path: null,
-      target_type: null,
-      target_id: null,
-      via_alias: false,
-    };
-  }
-  return {
-    ...resolved,
-    found: true,
-  };
+// -- User hook: after the daily pass --
+// Runs ~/.thinking-space/hooks/after-daily-pass.sh when it exists (e.g. to snapshot
+// data into a git repo of its own). It runs as a child of the app, so it can reach
+// the vault in iCloud Drive, which a launchd job cannot. Fixed path, no arguments.
+ipcMain.handle('hooks:afterDailyPass', async (): Promise<{ ran: boolean; code: number | null; output: string }> => {
+  const script = path.join(app.getPath('home'), '.thinking-space', 'hooks', 'after-daily-pass.sh');
+  if (!fs.existsSync(script)) return { ran: false, code: null, output: '' };
+  return new Promise((resolve) => {
+    // Pinned to ~/.thinking-space, never $HOME (SECURITY.md: child processes). The script changes folder itself.
+    const proc = spawn('/bin/bash', [script], { cwd: path.join(app.getPath('home'), '.thinking-space') });
+    let output = '';
+    proc.stdout.on('data', (d) => { output += d.toString(); });
+    proc.stderr.on('data', (d) => { output += d.toString(); });
+    proc.on('close', (code) => resolve({ ran: true, code, output: output.slice(-2000) }));
+    proc.on('error', (err) => resolve({ ran: true, code: null, output: String(err) }));
+  });
 });
 
 // =====================================================================
@@ -2885,16 +2570,11 @@ ipcMain.handle(
 // =====================================================================
 
 import {
-  cleanupLegacySessionTitlesBlock,
   clearIntelligenceCacheBlock,
   readIntelligenceCacheBlock,
   writeIntelligenceCacheBlock,
   type IntelligenceCacheRecord,
 } from './lego_blocks/intelligenceCacheStoreBlock';
-
-// Fire-and-forget cleanup of the legacy ~/.thinking-space/session-titles/ dir
-// left behind by the pre-intelligence implementation. Never blocks startup.
-void cleanupLegacySessionTitlesBlock();
 
 ipcMain.handle('intelligence-cache:get', async (_event, taskId: string, cacheKey: string) => {
   if (typeof taskId !== 'string' || !taskId.trim()) return null;

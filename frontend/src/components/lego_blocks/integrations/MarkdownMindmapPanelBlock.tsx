@@ -1,14 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Loader2, Maximize2, Save, Settings2, X } from 'lucide-react'
-import ExcalidrawDocumentBlock from '@/components/lego_blocks/integrations/ExcalidrawDocumentBlock'
+import { preloadableLazyBlock } from '@/components/lego_blocks/units/preloadableLazyBlock'
+import InlineEditorBlock, { preloadInlineEditorBlock } from '@/components/lego_blocks/units/ui/InlineEditorBlock'
 import {
   buildMindmapPreviewFromContentOrch,
   getDefaultMindmapBuildOptionsOrch,
   saveMindmapSceneFromContentOrch,
-  suggestMindmapOutputPathOrch,
   type MindmapBuildOptions,
   type MindmapPreviewData,
 } from '@/services/orchestrators/mindmapBuilderOrch'
+import { suggestMindmapOutputPathBlock } from '@/services/lego_blocks/integrations/mindmapBuilderBlock'
+
+// The panel sits closed inside every note and every editor, so the canvas it
+// draws with loads when it is opened.
+const ExcalidrawDocumentBlock = preloadableLazyBlock(() => import('@/components/lego_blocks/integrations/ExcalidrawDocumentBlock'))
 
 interface MarkdownMindmapPanelBlockProps {
   inputPath: string
@@ -53,10 +58,19 @@ export default function MarkdownMindmapPanelBlock({
   const mindmapPreviewCanvas = (
     <>
       {mindmapPreview && (
-        <ExcalidrawDocumentBlock
-          content={mindmapPreview.sceneMarkdown}
-          className="h-full"
-        />
+        <Suspense
+          fallback={
+            <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              Building mindmap preview...
+            </div>
+          }
+        >
+          <ExcalidrawDocumentBlock
+            content={mindmapPreview.sceneMarkdown}
+            className="h-full"
+          />
+        </Suspense>
       )}
       {mindmapLoading && (
         <div className={`absolute inset-0 flex items-center justify-center text-xs text-muted-foreground ${mindmapPreview ? 'bg-background/50 backdrop-blur-[1px]' : ''}`}>
@@ -71,6 +85,8 @@ export default function MarkdownMindmapPanelBlock({
       )}
     </>
   )
+
+  useEffect(() => { preloadInlineEditorBlock() }, [])
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -93,7 +109,7 @@ export default function MarkdownMindmapPanelBlock({
     }
     if (lastMindmapSourcePathRef.current === normalizedPath) return
     lastMindmapSourcePathRef.current = normalizedPath
-    setMindmapOutputPath(suggestMindmapOutputPathOrch(normalizedPath))
+    setMindmapOutputPath(suggestMindmapOutputPathBlock(normalizedPath))
     setMindmapPreview(null)
     setMindmapError(null)
     setMindmapMessage(null)
@@ -110,6 +126,7 @@ export default function MarkdownMindmapPanelBlock({
       setMindmapLoading(false)
       return
     }
+    ExcalidrawDocumentBlock.preload()
     let cancelled = false
     setMindmapLoading(true)
     setMindmapError(null)
@@ -196,12 +213,13 @@ export default function MarkdownMindmapPanelBlock({
             <Settings2 className="h-3.5 w-3.5" />
             {mindmapSettingsOpen ? 'Hide settings' : 'Show settings'}
           </button>
-          <input
-            type="text"
+          <InlineEditorBlock
             value={mindmapOutputPath}
-            onChange={(event) => setMindmapOutputPath(event.target.value)}
+            onChange={setMindmapOutputPath}
+            markdown={false}
             placeholder="Mindmap output path"
-            className="h-8 w-full rounded-md border border-border/60 bg-background px-3 text-xs text-foreground"
+            ariaLabel="Mindmap output path"
+            className="flex h-8 w-full min-w-0 items-center overflow-hidden rounded-md border border-border/60 bg-background px-3 text-xs text-foreground focus-within:border-ring"
           />
           <button
             type="button"

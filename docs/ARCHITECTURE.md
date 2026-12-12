@@ -1,7 +1,7 @@
 # Architecture Overview
 
 The system map for Thinking Space. Read this first when you're new to the codebase; read
-[CODEBASE-GUIDE.md](CODEBASE-GUIDE.md) next for where code lives, and [PLAYBOOKS.md](PLAYBOOKS.md)
+[CODEBASE-GUIDE.md](CODEBASE-GUIDE.md) next for where code lives, and [workflows/](workflows/README.md)
 when you're ready to make a change.
 
 _Last verified: 2026-07-16 (v2.6.x). If code and this doc disagree, trust the code and fix the doc._
@@ -87,8 +87,9 @@ Special vault directories the app owns (all optional/opt-in):
 ## Major subsystems
 
 ### Hierarchy / Organizer
-YAML CRUD through `hierarchyRepoBlock.ts` (electron main) exposed as `hierarchy:*` IPC;
-renderer side is `ThinkingOrganizerOrch` + Dexie queries. Reparenting = editing YAML `parent`
+YAML CRUD lives in `yamlHierarchyBlock.ts` (renderer), which writes files over the ordinary
+`vault:*` IPC. Agent capabilities and `thinkspc` reach it through `capabilityRouterOrch`.
+The view is `ThinkingOrganizerOrch` + Dexie queries. Reparenting = editing YAML `parent`
 fields + resync.
 
 ### AI chat (user-facing)
@@ -97,8 +98,8 @@ and `claude -p` CLI passthrough (`claudeCli:chat` IPC) so Pro-plan users aren't 
 User chat **never** goes through the intelligence subsystem.
 
 ### Intelligence subsystem (internal AI tasks)
-Model-agnostic layer for internal jobs (session titles, structured extracts, tool loops).
-Public surface: `intelligenceOrch.ts` (`runContract`, `runWithTools`, `availability`,
+Model-agnostic layer for internal jobs (session titles, structured extracts).
+Public surface: `intelligenceOrch.ts` (`runContract`, `availability`,
 `diagnose`). Tasks are typed **Contracts** in
 `services/lego_blocks/units/intelligence/contracts/`. Results cache in
 `~/.thinking-space/intelligence-cache/<taskId>/<key>.json`, keyed by
@@ -130,22 +131,22 @@ schema (`extensionActionBlock`), loader/UI/builder orchestrators (`extensionLoad
 `extensionUiOrch`, `extensionBuilderOrch`), sandboxed runtime invoke in main
 (`extensionRuntimeSandboxBlock`). Feature-flagged off by default.
 
-### Embedded terminal
-xterm.js in the renderer, node-pty in main (`ptyManagerBlock.ts`), routed by `webContentsId`.
-PTYs default to the **vault root** cwd (not `$HOME` — macOS TCC reasons). All terminal tabs
-stay mounted (`visibility:hidden`) so shells survive tab switches.
-
 ### Live Source Mode
 User modifications live in the user's own GitHub fork, cloned locally and set as `sourcePath`
 (Settings → Developer) — the app does not ship or extract its own source. From that clone the
 app can spawn a Vite dev server (`viteServerBlock`) and rebuild/swap the running app
 (`viteRebuildBlock` → detached swap script). This is how the app can modify itself from its own
-terminal. Fork onboarding (plain-language script + steps): [PLAYBOOKS.md](PLAYBOOKS.md) §12.
+terminal. Fork onboarding (plain-language script + steps): [workflows/set-up-a-persons-copy.md](workflows/set-up-a-persons-copy.md).
 
 ### Schedules
 Recurring agent runs via launchd: plist generation (`launchdPlistBlock`), provisioning
 (`schedulerProvisionBlock`), execution (`scheduleRunnerBlock`), transcripts stored per schedule
 (`transcriptStoreBlock`), optional Telegram delivery (`telegramBotBlock` + conversation state).
+
+Run limit: a run is killed after 10 minutes unless its spec sets `execution.timeoutMinutes` (1–240,
+validated in `scheduleStorageBlock`). `runner.mjs` `scheduleTimeoutMs` applies it and holds the lock for twice
+that before calling it stale; `scheduleRunnerBlock` (Run now) waits the same plus a minute so the runner's own
+cap, which writes the transcript's exit lines, always fires first. Keep the three in step.
 
 ## Security contract (must not regress)
 
@@ -177,8 +178,8 @@ reachable from the entry. They load only through `MarkdownDocumentLazyBlock`,
 |---|---|---|
 | Electron dev | `cd frontend && npm run electron:dev` | full build + cap sync + launch |
 | Web dev | `cd frontend && npm run dev` | Vite dev server |
-| macOS package | `npm run package:mac` | see [BUILD-macOS-LOCAL.md](BUILD-macOS-LOCAL.md) |
+| macOS package | `npm run package:mac` | see [BUILD-macOS-LOCAL.md](workflows/build-macos-local.md) |
 | Windows/Linux | `npm run package:win` / `package:linux` | |
-| iOS | `npm run package:ios` | Capacitor; see [BUILD-iOS.md](BUILD-iOS.md) |
+| iOS | `npm run package:ios` | Capacitor; see [BUILD-iOS.md](workflows/build-ios.md) |
 | Tests | `cd frontend && npm test` | vitest, `frontend/tests/*.test.ts`, node env |
 | Typecheck | `cd frontend && npm run typecheck`; `cd frontend/electron && npx tsc --noEmit` | run both |

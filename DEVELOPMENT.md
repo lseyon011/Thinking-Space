@@ -8,9 +8,9 @@ New to the codebase? Read in this order:
 
 1. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — system map: processes, trust boundaries, data flow, subsystems.
 2. [docs/CODEBASE-GUIDE.md](docs/CODEBASE-GUIDE.md) — repo layout, lego-block/orchestrator conventions, how to find things.
-3. [docs/PLAYBOOKS.md](docs/PLAYBOOKS.md) — step-by-step recipes for common changes + the verify/ship checklist.
+3. [docs/workflows/](docs/workflows/README.md) — one step-by-step guide per kind of change, and the checks to run before calling it done.
 
-`CLAUDE.md` (+ `docs/contracts/`) remains the enforced contract; this file owns phases/milestones and the agent operations pattern. Full docs index: [docs/README.md](docs/README.md).
+`CLAUDE.md` (+ `docs/contracts/`) remains the enforced contract; this file is the history (what was built and removed, and why) and the agent operations pattern. It does not say what is next: planned and active work is in the organizer. Full docs index: [docs/README.md](docs/README.md).
 
 ## Table of Contents
 
@@ -59,7 +59,7 @@ New to the codebase? Read in this order:
 - Naming rules are mandatory:
   - Reusable service primitives and integrations use `*Block` suffix.
   - Service orchestrators use `*Orch` suffix.
-- UI code should consume service orchestration modules by default.
+- UI code may import a service block directly; an orchestrator is for a real workflow, and a function that only forwards to one block is not written ([docs/contracts/CODE-ARCHITECTURE.md](docs/contracts/CODE-ARCHITECTURE.md)).
 
 ## Storage Strategy
 
@@ -125,8 +125,8 @@ Organizer operations are exposed through one capability contract in frontend Typ
 - Router: `frontend/src/services/orchestrators/capabilityRouterOrch.ts`
 - Contract ADR: `docs/ADR-005-Agent-Capabilities.md`
 - Agent workspace schema ADR: `docs/ADR-006-Agent-Workspace-Schema.md`
-- Rollout matrix: `docs/CAPABILITY_ROLLOUT_MATRIX.md`
-- Ops repo checklist: `docs/OPS_REPO_SYNC_CHECKLIST.md`
+- Rollout matrix: `docs/history/CAPABILITY_ROLLOUT_MATRIX.md`
+- Ops repo checklist: `docs/history/OPS_REPO_SYNC_CHECKLIST.md`
 
 External agent/curl access uses a thin transport layer:
 - Frontend runner: `frontend/scripts/agent/capabilityRunner.ts`
@@ -174,7 +174,7 @@ Quick invocation examples:
 # Legacy alias: `./ltm` still works and forwards to `./thinkspc`
 # Wrapper defaults are token-efficient (text + brief). Use --full or --json when needed.
 ./thinkspc organizer.nodes.list_roots --typeFilter program
-./thinkspc search --query "status active" --limit 10
+./thinkspc search --query "<topic>" --limit 10
 ./thinkspc organizer.context --url "http://localhost:5173/thinking-space/thinking-organizer?tab=backlog&projectRoot=operations%2Fsfw"
 ./thinkspc task.claim --uuid "abc-123" --owner claude-code
 ./thinkspc done --uuid "abc-123"
@@ -217,15 +217,17 @@ Completed: 55-capability registry with typed I/O contracts, capability router wi
 ### EPIC-3: Local-Only Extension Platform — Done
 Completed: extension manifest parser/validator + compatibility contract, extension loader/registry lifecycle orchestration, declarative action schema + slot routing, runtime extension UI slot integration, Electron JS/TS runtime sandbox with capability-bridge permission checks + audit propagation, in-app extension builder flow with permission approval gate.
 
-### Embedded Terminal — Done
-Completed: `ptyManagerBlock.ts` (node-pty PTY lifecycle, per-window cleanup), `TerminalBlock.tsx` (xterm.js renderer with VS Code dark theme, FitAddon, WebLinksAddon, ResizeObserver auto-fit), `TerminalPage.tsx` (multi-tab terminal — all tabs stay mounted with `visibility:hidden` so shells keep running), Terminal nav item in `App.tsx`. Electron IPC channels: `terminal:create`, `terminal:input`, `terminal:resize`, `terminal:kill`, `terminal:data`, `terminal:exit`. Defaults working directory to configured source path.
+### Embedded Terminal — Removed
+Built in v2.0, removed 2026-12-10 (page, xterm.js renderer, node-pty manager, `terminal:*` IPC, packaging entries). Users run agents in their own terminal.
 
 ### Live Source Mode — Done
-Completed: `sourceConfigBlock.ts` (reads/writes `userData/state/source-config.json`; mode: `live-source` | `locked`, sourcePath, vitePort), `viteServerBlock.ts` (spawns Vite dev server from source path, polls readiness with 45s timeout), `viteRebuildBlock.ts` (5-step pipeline: npm install → Vite build → cap sync → electron npm install+build → electron-builder `--dir`; `applyRebuildBlock()` writes detached bash swap script that sleeps 3s, moves new `.app` into place, relaunches). Settings → Developer tab (`LiveSourceSettingsBlock.tsx`, `AppRebuildBlock.tsx`). Note (2026-07): the original ship-source-in-DMG + extract-to-`userData/source/` model was removed — user modifications now live in the user's own GitHub fork, cloned locally and set as `sourcePath` (see `docs/PLAYBOOKS.md` §12).
+Completed: `sourceConfigBlock.ts` (reads/writes `userData/state/source-config.json`; mode: `live-source` | `locked`, sourcePath, vitePort), `viteServerBlock.ts` (spawns Vite dev server from source path, polls readiness with 45s timeout), `viteRebuildBlock.ts` (5-step pipeline: npm install → Vite build → cap sync → electron npm install+build → electron-builder `--dir`; `applyRebuildBlock()` writes detached bash swap script that sleeps 3s, moves new `.app` into place, relaunches). Settings → Developer tab (`DeveloperSetupBlock.tsx`, which holds `AppRebuildBlock.tsx`; the earlier `LiveSourceSettingsBlock.tsx` was never shown after that and was removed 2026-12-11; the dev-server port is changed in the config file). Note (2026-07): the original ship-source-in-DMG + extract-to-`userData/source/` model was removed — user modifications now live in the user's own GitHub fork, cloned locally and set as `sourcePath` (see `docs/workflows/set-up-a-persons-copy.md`).
 
-### Future Work
-- **EPIC-5: AI Actions Everywhere** — Shared text action component for all text surfaces, Summarize/Cleanup/Related actions with preview-before-apply
-- **EPIC-6: Optional Remote/Agent Backends** — Optional remote task execution/provider connectors, local-first behavior stays default
+### Tools tab — Retired
+Emptied 2026-12-10 and being retired. Its rail icon is hidden for every profile (once; Settings → Navigation can show it again) and the page stays routable until it is removed. The password manager went the same day, all of its code; the encrypted vault file `.thinking-space/password-manager/vault.ltm-passwords.json` in the notes vault is left in place. AI Chat and Web are reached from ⌘K. The pages for Insights, Excalidraw++, AI Capabilities, AI Steward queue, AI Integrity Fix and Heading Assignments are gone; the services of the first five remain because `thinkspc` uses them. The Heading Assignments services, which nothing used, were removed on 2026-12-11.
+
+### Personal Tabs — Done
+Added 2026-12-10: a tab for one person is a folder found on disk with its own rail icon, built from the same frame and pieces as F9. Not the EPIC-3 vault extension platform. The four sample tabs (`starter-tabs/`) show in the dev server; in the installed app, Settings → Developer → "Show sample tabs" turns them on. See [docs/personal-tabs/README.md](docs/personal-tabs/README.md).
 
 ## Milestone Releases
 
@@ -271,9 +273,6 @@ Recommended organizer layout:
 - `principles and decisions (agent operations)` program for durable guidance
 
 Workflow:
-1. Read `CLAUDE.md`
-2. Read `DEVELOPMENT.md`
-3. Read `agents/README.md`
-4. Read relevant ADR docs as needed
-5. Sync organizer cache and claim an in-tool task (`task.claim`)
-6. Record plan/run/handoff updates in organizer workspace
+1. `CLAUDE.md` is loaded first; use its "Start Here, By Task" table and read only what the task names.
+2. Read this file only for history or the agent operations pattern above.
+3. Claim the task in the organizer and record plan, run and handoff updates there ([docs/reference/THINKSPC-CLI.md](docs/reference/THINKSPC-CLI.md)).

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react'
 import type { FoliateRelocateDetail, FoliateTocItem, View } from '@/vendor/foliate-js/view.js'
@@ -11,8 +11,22 @@ import {
   finishActiveEpubFlipBlock,
   flipEpubPageBlock,
   type EpubPageFlipRendererBlock,
+  EPUB_SPINE_ATTR_BLOCK,
+  EPUB_SPINE_BAND_PX_BLOCK,
+  EPUB_TURN_HIDDEN_ATTR_BLOCK,
+  epubSinglePageSideBlock,
+  epubSpineGradientBlock,
 } from '@/components/lego_blocks/units/epubPageFlipBlock'
 import { readEpubDocumentOrch } from '@/services/orchestrators/epubDocumentsOrch'
+import {
+  useEpubReadingMarksBlock,
+  type EpubMarkViewBlock,
+  type EpubOverlayerBlock,
+} from '@/components/lego_blocks/hooks/shared/useEpubReadingMarksBlock'
+import ReadingMarkSelectionBarBlock from '@/components/lego_blocks/units/ReadingMarkSelectionBarBlock'
+import ReadingMarkActionBarBlock from '@/components/lego_blocks/units/ReadingMarkActionBarBlock'
+import { takeReadingJumpOrch } from '@/services/orchestrators/readingLibraryOrch'
+import { useMakeReadingThoughtBlock } from '@/components/lego_blocks/hooks/shared/useMakeReadingThoughtBlock'
 import { openExternalUrlOrch } from '@/services/orchestrators/fileSystemOrch'
 import { guardEpubMarkupBlock, isEpubMarkupTypeBlock } from '@/services/lego_blocks/units/epubContentGuardBlock'
 import {
@@ -71,10 +85,32 @@ const PAGE_EDGE_BLOCK: Record<PdfPaperThemeBlock, string> = {
   night: '#2b2d33',
 }
 const DESK_PADDING_PX_BLOCK = 20
+
+/* Side margins of the page(s). foliate's one `gap` knob gives each page an
+   outer margin twice its inner one, which on a spread left the right-hand
+   page's flush-left text sitting in the spine's shadow. A spread therefore
+   takes a wider gap for the gutter and caps the outer margin separately
+   (`--ts-outer-gap`, our patch in vendor/foliate-js/paginator.js): about 67px
+   to the fold and 96px to the outer edge at full width, where it was 47 and
+   102. The column limit rises with it so the wider gap, not the limit, sets
+   the line length. A single page has no spine and keeps the plain gap; turned
+   as pages its column may widen with the page, while a scrolled book keeps
+   the narrower column its capped paper was drawn for. */
+function applyPageMarginsBlock(renderer: HTMLElement, spread: boolean, paged: boolean) {
+  if (spread) renderer.style.setProperty('--ts-outer-gap', '2%')
+  else renderer.style.removeProperty('--ts-outer-gap')
+  renderer.setAttribute('gap', spread ? '11%' : '8%')
+  renderer.setAttribute('max-column-count', spread ? '2' : '1')
+  renderer.setAttribute('max-inline-size', spread ? '640px' : paged ? '780px' : '600px')
+}
 /* Below this the window holds one comfortable page, not a spread. */
 const SPREAD_MIN_WIDTH_PX_BLOCK = 900
 const SPREAD_MAX_WIDTH_PX_BLOCK = 1280
-const SINGLE_MAX_WIDTH_PX_BLOCK = 720
+/* A scrolled book has no page shape to hold it, so its column is capped
+   here. A paged single page is not: it takes the width the window gives,
+   held only by its shape (SINGLE_MAX_ASPECT_BLOCK) — capped at this it sat
+   as a narrow strip down the middle of a portrait iPad (2026-11-27). */
+const SCROLLED_MAX_WIDTH_PX_BLOCK = 720
 /* The book's shape follows the window's. A spread only when the space is
    clearly landscape, so each of its pages stays page-shaped; otherwise one
    page. Either way the book is sized from the height too, so it never turns
@@ -83,12 +119,15 @@ const SPREAD_MIN_ASPECT_BLOCK = 1.15
 const SPREAD_MAX_ASPECT_BLOCK = 1.5
 const SINGLE_MAX_ASPECT_BLOCK = 0.8
 
-/* Stacked page edges: alternating paper and edge strokes off both sides. */
-function pageEdgesShadowBlock(paper: string, edge: string, night: boolean): string {
+/* Stacked page edges: alternating paper and edge strokes off the book's
+   outer sides. A spread (or a scrolled book) has two; a single page of a
+   spread has one — the other side is its spine, where no pages show. */
+function pageEdgesShadowBlock(paper: string, edge: string, night: boolean, outer: 'both' | 'left' | 'right' = 'both'): string {
   const strokes: string[] = []
   for (let i = 1; i <= 6; i += 1) {
     const color = i % 2 === 0 ? edge : paper
-    strokes.push(`${-i}px 0 0 ${color}`, `${i}px 0 0 ${color}`)
+    if (outer !== 'right') strokes.push(`${-i}px 0 0 ${color}`)
+    if (outer !== 'left') strokes.push(`${i}px 0 0 ${color}`)
   }
   /* On white the book needs a little more lift than on a toned desk. */
   strokes.push(night
@@ -100,11 +139,45 @@ function pageEdgesShadowBlock(paper: string, edge: string, night: boolean): stri
 /* Two-finger swipe (or wheel) turns one page per gesture. A gesture is a run of
    wheel events with no gap longer than this; the momentum tail after a turn
    belongs to the same gesture, so a flick never turns several pages. */
+/* A finger has to travel this far sideways before a swipe turns the page. */
+const PAGE_TURN_SWIPE_PX_BLOCK = 36
+/* The leaf's per-turn page copies are left off the phone, whose WebContent
+   memory limit is the tightest (docs/contracts/IOS-MEMORY.md); an iPad has
+   the room, and its pages turn like the desktop's. */
+function isTouchPhoneBlock(): boolean {
+  if (typeof window === 'undefined') return false
+  const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false
+  return coarse && Math.min(window.screen.width, window.screen.height) < 600
+}
 const PAGE_TURN_GESTURE_GAP_MS_BLOCK = 220
 const PAGE_TURN_TRAVEL_PX_BLOCK = 40
 
+interface EpubSlotBlock {
+  key: string
+  left: number
+  top: number
+  width: number
+  height: number
+  data: Record<string, string>
+}
+
 interface EpubDocumentBlockProps {
+  /** The book's vault path; also the key its reading position is kept under. */
   path: string
+  /** A book that is not a vault file (one assembled in memory): supplies its
+   *  bytes in place of reading `path`, which then only names it. Read when
+   *  `path` changes. */
+  loadFile?: () => Promise<File>
+  /** First refusal on a link that leaves the book (any href with a scheme).
+   *  Return true when handled; otherwise it goes out the external-URL gate. */
+  onExternalLink?: (href: string) => boolean
+  /** Places in the book's text that the caller fills with something live.
+   *  Book content never runs script (SECURITY.md), so a live thing cannot be
+   *  inside the book; the book reserves an element for it (matched by
+   *  `slotSelector`) and the reader lays `renderSlot`'s output over that
+   *  element while its page is showing. Paged reading only. */
+  slotSelector?: string
+  renderSlot?: (data: Record<string, string>) => ReactNode
   active?: boolean
   /** Where the document header wants the toolbar docked; null floats it. */
   toolbarHost?: HTMLElement | null
@@ -129,12 +202,20 @@ function flattenTocBlock(items: readonly FoliateTocItem[] | undefined, depth = 0
 
 export default function EpubDocumentBlock({
   path,
+  loadFile,
+  onExternalLink,
+  slotSelector,
+  renderSlot,
   active = true,
   toolbarHost = null,
   topInset = 0,
   className,
 }: EpubDocumentBlockProps) {
   const hostRef = useRef<HTMLDivElement | null>(null)
+  const loadFileRef = useRef(loadFile)
+  loadFileRef.current = loadFile
+  const onExternalLinkRef = useRef(onExternalLink)
+  onExternalLinkRef.current = onExternalLink
   const deskRef = useRef<HTMLDivElement | null>(null)
   const bookRef = useRef<HTMLDivElement | null>(null)
   /* Every page turn goes through here; assigned once the look is known. */
@@ -142,6 +223,13 @@ export default function EpubDocumentBlock({
   const viewRef = useRef<View | null>(null)
   /* The desk's content box (inside its padding), where the book sits. */
   const [deskSize, setDeskSize] = useState({ width: 0, height: 0 })
+  /* The slots on the page showing, in the book's coordinates. */
+  const [slots, setSlots] = useState<EpubSlotBlock[]>([])
+  const slotSelectorRef = useRef(slotSelector)
+  slotSelectorRef.current = slotSelector
+  /* Which side of its spread the page showing is; drawn only for a single
+     paged page, whose spine sits on that page's inner edge. */
+  const [pageSide, setPageSide] = useState<'left' | 'right' | null>(null)
   const turnRef = useRef({ travel: 0, locked: false, lastAt: 0 })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -181,6 +269,56 @@ export default function EpubDocumentBlock({
   const turnWheelRef = useRef(handleTurnWheelBlock)
   turnWheelRef.current = handleTurnWheelBlock
 
+  /* A swipe turns one page with the leaf. foliate's own touch handling drags
+     the page strip under the finger and snaps it, which is a slide, not a
+     turn; where the leaf plays, the swipe is taken here first (capture) and
+     foliate never sees it. Everything else stays foliate's: scrolled reading,
+     right-to-left books, phones, and two fingers (pinch). */
+  /* Highlights. Off for a book assembled in memory (`loadFile`): it is rebuilt
+     from its sources, and a mark's address would not survive the rebuild. */
+  const placeRef = useRef({ fraction: 0, chapter: '' })
+  const marks = useEpubReadingMarksBlock({
+    path,
+    enabled: !loadFile,
+    getPlace: () => placeRef.current,
+  })
+  const marksRef = useRef(marks)
+  marksRef.current = marks
+  const thought = useMakeReadingThoughtBlock()
+
+  const swipeRef = useRef<{ x: number; y: number; turned: boolean } | null>(null)
+  const handleSwipeBlock = useCallback((event: TouchEvent) => {
+    const view = viewRef.current
+    const rtl = (view?.book as { dir?: string } | undefined)?.dir === 'rtl'
+    const zoomed = (window.visualViewport?.scale ?? 1) > 1
+    if (flowRef.current !== 'paginated' || rtl || zoomed || isTouchPhoneBlock() || event.touches.length > 1) {
+      swipeRef.current = null
+      return
+    }
+    event.stopPropagation()
+    const touch = event.changedTouches[0]
+    if (event.type === 'touchstart') {
+      swipeRef.current = touch ? { x: touch.screenX, y: touch.screenY, turned: false } : null
+      return
+    }
+    const swipe = swipeRef.current
+    if (event.type !== 'touchmove') {
+      swipeRef.current = null
+      return
+    }
+    if (!swipe || !touch) return
+    const dx = swipe.x - touch.screenX
+    const dy = swipe.y - touch.screenY
+    /* A paged book does not scroll, in either direction: a drag on it must
+       not pan the app page behind (foliate cancelled every move too). */
+    if (event.cancelable) event.preventDefault()
+    if (swipe.turned || Math.abs(dx) < PAGE_TURN_SWIPE_PX_BLOCK || Math.abs(dx) < Math.abs(dy) * 1.5) return
+    swipe.turned = true
+    turnPageRef.current(dx > 0 ? 1 : -1)
+  }, [])
+  const swipeHandlerRef = useRef(handleSwipeBlock)
+  swipeHandlerRef.current = handleSwipeBlock
+
   useEffect(() => {
     const desk = deskRef.current
     if (!desk) return
@@ -190,11 +328,14 @@ export default function EpubDocumentBlock({
     })
     observer.observe(desk)
     desk.addEventListener('wheel', handleTurnWheelBlock, { passive: false })
+    const touchTypes = ['touchstart', 'touchmove', 'touchend', 'touchcancel'] as const
+    for (const type of touchTypes) desk.addEventListener(type, handleSwipeBlock, { capture: true, passive: false })
     return () => {
       observer.disconnect()
       desk.removeEventListener('wheel', handleTurnWheelBlock)
+      for (const type of touchTypes) desk.removeEventListener(type, handleSwipeBlock, { capture: true })
     }
-  }, [handleTurnWheelBlock])
+  }, [handleTurnWheelBlock, handleSwipeBlock])
 
   /* The latest look, read by the open effect without re-opening the book. */
   const available = Math.max(0, deskSize.width - DESK_PADDING_PX_BLOCK * 2)
@@ -205,23 +346,79 @@ export default function EpubDocumentBlock({
     && available / availableHeight >= SPREAD_MIN_ASPECT_BLOCK
   const bookWidth = spread
     ? Math.min(available, SPREAD_MAX_WIDTH_PX_BLOCK, availableHeight * SPREAD_MAX_ASPECT_BLOCK)
-    : Math.min(available, SINGLE_MAX_WIDTH_PX_BLOCK, paged ? availableHeight * SINGLE_MAX_ASPECT_BLOCK : Infinity)
+    : Math.min(available, paged ? availableHeight * SINGLE_MAX_ASPECT_BLOCK : SCROLLED_MAX_WIDTH_PX_BLOCK)
+  /* The side a single paged page is on, where it is drawn as one side of a
+     spread (spine on the inner edge, page stack on the outer); null for a
+     spread, a scrolled book, and a phone, whose margins are too narrow. */
+  const singleSide = !spread && paged && !isTouchPhoneBlock() ? pageSide : null
   const lookRef = useRef({ prefs, paperTheme: look, spread })
   lookRef.current = { prefs, paperTheme: look, spread }
 
+  const measureSlotsBlock = useCallback(() => {
+    const selector = slotSelectorRef.current
+    const view = viewRef.current
+    const stage = bookRef.current
+    const next: EpubSlotBlock[] = []
+    if (selector && view?.renderer && stage && flowRef.current === 'paginated') {
+      const renderer = view.renderer as unknown as EpubPageFlipRendererBlock
+      const stageRect = stage.getBoundingClientRect()
+      /* The pages showing: foliate centres them in the renderer. A slot on
+         a neighbouring page lies outside this band. */
+      const rendererRect = renderer.getBoundingClientRect()
+      const pagesLeft = rendererRect.left + (rendererRect.width - renderer.size) / 2
+      for (const { doc, index } of renderer.getContents()) {
+        const frame = doc.defaultView?.frameElement
+        if (!frame) continue
+        const frameRect = frame.getBoundingClientRect()
+        doc.querySelectorAll<HTMLElement>(selector).forEach((element, order) => {
+          const rect = element.getBoundingClientRect()
+          const centre = frameRect.left + rect.left + rect.width / 2
+          if (rect.width < 1 || rect.height < 1 || centre < pagesLeft || centre > pagesLeft + renderer.size) return
+          next.push({
+            key: `${index}:${order}`,
+            left: Math.round(frameRect.left + rect.left - stageRect.left),
+            top: Math.round(frameRect.top + rect.top - stageRect.top),
+            width: Math.round(rect.width),
+            height: Math.round(rect.height),
+            data: { ...element.dataset } as Record<string, string>,
+          })
+        })
+      }
+    }
+    setSlots((prev) => (
+      prev.length === next.length && prev.every((slot, i) => {
+        const other = next[i]
+        return slot.key === other.key && slot.left === other.left && slot.top === other.top
+          && slot.width === other.width && slot.height === other.height
+      }) ? prev : next
+    ))
+  }, [])
+  const measureSlotsRef = useRef(measureSlotsBlock)
+  measureSlotsRef.current = measureSlotsBlock
+  /* A change of size or look lays the book out again; the slots follow once
+     it has settled. */
+  useEffect(() => {
+    const timer = window.setTimeout(measureSlotsBlock, 400)
+    return () => window.clearTimeout(timer)
+  }, [measureSlotsBlock, deskSize, prefs, look, spread, slotSelector])
+
   /* Paged reading turns with the 3D leaf (epubPageFlipBlock). Left to
      foliate's own slide: continuous scroll, right-to-left books (the leaf is
-     staged left-to-right), and touch-first devices, where per-turn page
-     copies cost memory the iOS budget does not have. */
+     staged left-to-right), and phones, where per-turn page copies cost
+     memory the iOS budget does not have. */
   turnPageRef.current = (direction) => {
     const view = viewRef.current
     if (!view?.renderer) return
     const live = () => (direction > 0 ? view.next() : view.prev())
+    /* What is laid over this page leaves with it; the next page's slots are
+       measured when the book reports where it landed (and once more after,
+       for a turn that went nowhere). */
+    setSlots((prev) => (prev.length > 0 ? [] : prev))
+    const settle = () => { window.setTimeout(() => measureSlotsRef.current(), 60) }
     const stage = bookRef.current
     const rtl = (view.book as { dir?: string } | undefined)?.dir === 'rtl'
-    const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false
-    if (!stage || prefs.flow !== 'paginated' || rtl || coarse) {
-      void live()
+    if (!stage || prefs.flow !== 'paginated' || rtl || isTouchPhoneBlock()) {
+      void Promise.resolve(live()).finally(settle)
       return
     }
     void flipEpubPageBlock({
@@ -240,7 +437,7 @@ export default function EpubDocumentBlock({
           view.renderer.setAttribute('animated', '')
         }
       },
-    })
+    }).finally(settle)
   }
 
   useEffect(() => {
@@ -248,14 +445,17 @@ export default function EpubDocumentBlock({
     if (!host) return
     let cancelled = false
     let view: View | null = null
+    let unbindMarks: (() => void) | null = null
+    let closeMarks: (() => void) | null = null
     setLoading(true)
     setError(null)
 
     void (async () => {
       try {
-        const [file, foliate] = await Promise.all([
-          readEpubDocumentOrch(path),
+        const [file, foliate, overlay] = await Promise.all([
+          loadFileRef.current ? loadFileRef.current() : readEpubDocumentOrch(path),
           import('@/vendor/foliate-js/view.js'),
+          import('@/vendor/foliate-js/overlayer.js'),
         ])
         if (cancelled) return
         const book = await foliate.makeBook(file)
@@ -281,24 +481,38 @@ export default function EpubDocumentBlock({
         view.style.height = '100%'
         host.replaceChildren(view)
         viewRef.current = view
+        /* Before the book opens, so the first section's overlay is heard. */
+        unbindMarks = marksRef.current.bindView(
+          view as unknown as EpubMarkViewBlock,
+          overlay.Overlayer as EpubOverlayerBlock,
+        )
 
         view.addEventListener('relocate', (event) => {
           const detail = (event as CustomEvent<FoliateRelocateDetail>).detail
           const fraction = detail.fraction ?? 0
           setLocation({ fraction, chapter: detail.tocItem?.label?.trim() ?? '', href: detail.tocItem?.href ?? null })
+          placeRef.current = { fraction, chapter: detail.tocItem?.label?.trim() ?? '' }
+          marksRef.current.dismiss()
           if (detail.cfi) writeEpubReadingPositionBlock(path, detail.cfi, fraction)
+          const page = (view?.renderer as unknown as EpubPageFlipRendererBlock | undefined)?.page
+          setPageSide(typeof page === 'number' ? epubSinglePageSideBlock(page) : null)
+          window.requestAnimationFrame(() => measureSlotsRef.current())
         })
         /* Links out of the book leave through the same gate as every other
            external URL (http/https only), never window.open. */
         view.addEventListener('external-link', (event) => {
           event.preventDefault()
           const href = (event as CustomEvent<{ href_?: string }>).detail.href_ ?? ''
+          if (onExternalLinkRef.current?.(href)) return
           void openExternalUrlOrch(href).catch(() => undefined)
         })
         /* Keys pressed while the page iframe has focus never reach the window. */
         view.addEventListener('load', (event) => {
           const doc = (event as CustomEvent<{ doc: Document }>).detail.doc
           doc.addEventListener('wheel', (wheelEvent) => turnWheelRef.current(wheelEvent), { passive: false })
+          for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel'] as const) {
+            doc.addEventListener(type, (touchEvent) => swipeHandlerRef.current(touchEvent), { capture: true, passive: false })
+          }
           doc.addEventListener('keydown', (keyEvent) => {
             if (keyEvent.key === 'ArrowLeft') turnPageRef.current(-1)
             if (keyEvent.key === 'ArrowRight') turnPageRef.current(1)
@@ -307,20 +521,23 @@ export default function EpubDocumentBlock({
 
         await view.open(book)
         if (cancelled) return
+        closeMarks = marksRef.current.openBook(
+          (book as { metadata?: { identifier?: unknown } }).metadata?.identifier as string | undefined,
+        )
         const { prefs: currentPrefs, paperTheme: currentTheme } = lookRef.current
         view.renderer.setAttribute('flow', currentPrefs.flow)
         /* foliate's own page slide: a 300ms ease between pages instead of a
            jump cut. */
         view.renderer.setAttribute('animated', '')
         view.renderer.setAttribute('margin', '36px')
-        view.renderer.setAttribute('gap', '8%')
-        view.renderer.setAttribute('max-inline-size', '600px')
-        view.renderer.setAttribute('max-column-count', lookRef.current.spread ? '2' : '1')
-        view.renderer.setStyles?.(buildEpubReaderCssBlock(currentPrefs, currentTheme))
+        applyPageMarginsBlock(view.renderer, lookRef.current.spread, currentPrefs.flow === 'paginated')
+        view.renderer.setStyles?.(buildEpubReaderCssBlock(currentPrefs, currentTheme, lookRef.current.spread))
         setToc(flattenTocBlock(book.toc))
 
         const saved = readEpubReadingPositionBlock(path)
-        await view.init({ lastLocation: saved?.cfi ?? null, showTextStart: !saved })
+        /* "Open at this mark" from the Reading tab wins over the saved place. */
+        const jump = loadFileRef.current ? null : takeReadingJumpOrch(path)
+        await view.init({ lastLocation: jump?.cfi ?? saved?.cfi ?? null, showTextStart: !saved && !jump?.cfi })
         if (!cancelled) setLoading(false)
       } catch (err) {
         if (cancelled) return
@@ -331,6 +548,8 @@ export default function EpubDocumentBlock({
 
     return () => {
       cancelled = true
+      unbindMarks?.()
+      closeMarks?.()
       finishActiveEpubFlipBlock()
       viewRef.current = null
       view?.close()
@@ -344,9 +563,9 @@ export default function EpubDocumentBlock({
     const view = viewRef.current
     if (!view?.renderer) return
     view.renderer.setAttribute('flow', prefs.flow)
-    view.renderer.setAttribute('max-column-count', spread ? '2' : '1')
-    view.renderer.setStyles?.(buildEpubReaderCssBlock(prefs, look))
-  }, [prefs, look, spread])
+    applyPageMarginsBlock(view.renderer, spread, paged)
+    view.renderer.setStyles?.(buildEpubReaderCssBlock(prefs, look, spread))
+  }, [prefs, look, spread, paged])
 
   const applyPrefsBlock = useCallback((next: EpubReaderPrefsBlock) => {
     setPrefs(next)
@@ -508,10 +727,31 @@ export default function EpubDocumentBlock({
           style={{
             width: bookWidth || '100%',
             background: PDF_PAPER_THEME_BACKGROUNDS_BLOCK[look],
-            boxShadow: pageEdgesShadowBlock(PDF_PAPER_THEME_BACKGROUNDS_BLOCK[look], PAGE_EDGE_BLOCK[look], look === 'night'),
+            boxShadow: pageEdgesShadowBlock(
+              PDF_PAPER_THEME_BACKGROUNDS_BLOCK[look],
+              PAGE_EDGE_BLOCK[look],
+              look === 'night',
+              /* A left-hand page's stack of pages is on its left. */
+              singleSide ?? 'both',
+            ),
           }}
         >
           <div ref={hostRef} className="h-full w-full" />
+          {renderSlot && (
+            /* Live things laid over the places the book reserved for them.
+               Hidden by every turn: the turning copies show the empty place. */
+            <div {...{ [EPUB_TURN_HIDDEN_ATTR_BLOCK]: '' }} className="pointer-events-none absolute inset-0 z-[2]">
+              {slots.map((slot) => (
+                <div
+                  key={slot.key}
+                  className="pointer-events-auto absolute overflow-hidden rounded-md"
+                  style={{ left: slot.left, top: slot.top, width: slot.width, height: slot.height, background: PDF_PAPER_THEME_BACKGROUNDS_BLOCK[look] }}
+                >
+                  {renderSlot(slot.data)}
+                </div>
+              ))}
+            </div>
+          )}
           {spread && (
             /* The spine: a soft fold shadow as if the pages curve down into
                the binding. Above everything, a turning leaf included — the
@@ -522,9 +762,24 @@ export default function EpubDocumentBlock({
               aria-hidden="true"
               className="pointer-events-none absolute inset-y-0 left-1/2 z-[4] w-32 -translate-x-1/2"
               style={{
-                background: look === 'night'
-                  ? 'linear-gradient(to right, transparent, rgba(0,0,0,0.25) 42%, rgba(0,0,0,0.5) 50%, rgba(0,0,0,0.25) 58%, transparent)'
-                  : 'linear-gradient(to right, transparent, rgba(60,45,20,0.03) 30%, rgba(60,45,20,0.08) 42%, rgba(60,45,20,0.16) 49%, rgba(60,45,20,0.16) 51%, rgba(60,45,20,0.08) 58%, rgba(60,45,20,0.03) 70%, transparent)',
+                background: epubSpineGradientBlock(look === 'night'),
+              }}
+            />
+          )}
+          {singleSide && (
+            /* One page of a spread: its half of the same fold shadow, on the
+               edge that is bound — the right of a left-hand page, the left of
+               a right-hand one. A turn hides this and carries the spine
+               across itself (epubPageFlipBlock). Not on a phone, whose
+               margins are narrower than the shadow. */
+            <div
+              aria-hidden="true"
+              {...{ [EPUB_SPINE_ATTR_BLOCK]: '' }}
+              className="pointer-events-none absolute inset-y-0 z-[4] -translate-x-1/2"
+              style={{
+                left: singleSide === 'left' ? '100%' : 0,
+                width: EPUB_SPINE_BAND_PX_BLOCK,
+                background: epubSpineGradientBlock(look === 'night'),
               }}
             />
           )}
@@ -541,6 +796,41 @@ export default function EpubDocumentBlock({
           </div>
         )}
       </div>
+
+      {marks.selection && (
+        <ReadingMarkSelectionBarBlock
+          rect={marks.selection.rect}
+          boundsTop={themeScopeRef.current?.getBoundingClientRect().top ?? 0}
+          boundsRight={themeScopeRef.current?.getBoundingClientRect().right}
+          colors={marks.colors}
+          colorKey={marks.colorKey}
+          onHighlight={marks.highlight}
+          onInteract={marks.holdSelection}
+          onCopy={() => {
+            void navigator.clipboard?.writeText(marks.selection?.text ?? '')
+            marks.clearSelection()
+          }}
+        />
+      )}
+      {marks.activeMark && marks.activeEntry && (
+        <ReadingMarkActionBarBlock
+          key={marks.activeMark.id}
+          anchor={marks.activeMark}
+          boundsTop={themeScopeRef.current?.getBoundingClientRect().top ?? 0}
+          colors={marks.colors}
+          colorKey={marks.activeEntry.mark.color}
+          quote={marks.activeEntry.mark.quote}
+          note={marks.activeEntry.mark.note ?? ''}
+          onColor={(key) => marks.updateMark(marks.activeMark!.id, { color: key })}
+          onNoteChange={(note) => marks.updateMark(marks.activeMark!.id, { note })}
+          onCopy={() => { void navigator.clipboard?.writeText(marks.activeEntry?.mark.quote ?? '') }}
+          onMakeThought={marks.source
+            ? () => void thought.makeThought(marks.source!, marks.activeMark!.id, marks.activeEntry!.mark)
+            : undefined}
+          onDelete={() => marks.removeMark(marks.activeMark!.id)}
+          onClose={marks.closeActiveMark}
+        />
+      )}
     </div>
   )
 }

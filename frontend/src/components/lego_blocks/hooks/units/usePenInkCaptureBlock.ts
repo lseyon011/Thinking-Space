@@ -6,6 +6,8 @@ import {
   type PointBlock,
 } from '@/services/lego_blocks/units/pdfAnnotationGeometryBlock'
 
+const SIMPLIFY_TOLERANCE_CSS_PX_BLOCK = 0.33
+
 /* Pen capture for a PDF page, as handler props to spread on the page element.
 
    **A pen touching the page is unambiguous intent, so there is no draw mode.**
@@ -25,14 +27,29 @@ import {
 export function usePenInkCaptureBlock(params: {
   geometry: PdfPageGeometryBlock | undefined
   enabled: boolean
-  /** 'highlighter' collects the text under the stroke instead of drawing it. */
-  tool?: 'pen' | 'highlighter'
+  /** 'highlighter' collects the text under the stroke instead of drawing it;
+   *  'eraser' draws nothing and reports where the nib has been. */
+  tool?: 'pen' | 'highlighter' | 'eraser'
   onPaint: (strokePdfPoints: readonly PointBlock[]) => void
-  onCommit: (strokePdfPoints: PointBlock[]) => void
+  /** `quote` is the text the stroke marks (an underline, a loop around a
+   *  phrase), or '' for free ink. The stroke itself is always kept as drawn. */
+  onCommit: (strokePdfPoints: PointBlock[], quote: string) => void
   /** Client-space rects of the text the stroke passed over. */
   onCommitHighlight?: (rects: DOMRect[], text: string) => void
+  /** The band the highlighter has covered so far, in client rects, while the
+   *  pen is still down. Called with [] to clear it. */
+  onPaintHighlight?: (rects: DOMRect[]) => void
+  /** The eraser's path since the last call, in PDF space, and where the nib
+   *  is now in client space. Called with ([], null) when the pen lifts. */
+  onErase?: (pdfPoints: PointBlock[], client: PointBlock | null) => void
 }) {
-  const { geometry, enabled, tool = 'pen', onPaint, onCommit, onCommitHighlight } = params
+  const { geometry, enabled, tool = 'pen', onPaint, onCommit, onCommitHighlight, onPaintHighlight, onErase } = params
+  const erasedUpToRef = useRef(0)
+  /* The highlighter's running answer to "which text has the nib crossed".
+     Kept across pointer events so each one only hit-tests its own samples. */
+  const trailNodesRef = useRef<TrailNodeBlock[]>([])
+  const trailDoneRef = useRef(0)
+  const bandFrameRef = useRef<number | null>(null)
   /* Client-space samples, kept alongside the PDF-space ones because the
      highlighter hit-tests the DOM and the DOM speaks client coordinates. */
   const clientTrailRef = useRef<PointBlock[]>([])
@@ -100,8 +117,16 @@ export function usePenInkCaptureBlock(params: {
     drawingRef.current = true
     strokeRef.current = [point]
     clientTrailRef.current = [{ x: event.clientX, y: event.clientY }]
+    trailNodesRef.current = []
+    trailDoneRef.current = 0
+    erasedUpToRef.current = 0
+    if (tool === 'eraser') {
+      erasedUpToRef.current = 1
+      onErase?.([point], { x: event.clientX, y: event.clientY })
+      return
+    }
     onPaint(strokeRef.current)
-  }, [enabled, geometry, onPaint, readPdfPointBlock])
+  }, [enabled, geometry, onErase, onPaint, readPdfPointBlock, tool])
 
   const onPointerMove = useCallback((event: React.PointerEvent<HTMLElement>) => {
     if (!drawingRef.current) return
@@ -110,20 +135,48 @@ export function usePenInkCaptureBlock(params: {
     /* Coalesced events recover the samples the browser batched into this
        frame; without them a fast stroke is visibly polygonal. */
     const native = event.nativeEvent
-    const samples = typeof native.getCoalescedEvents === 'function'
+    const coalesced = typeof native.getCoalescedEvents === 'function'
       ? native.getCoalescedEvents()
-      : [native]
+      : []
+    /* An empty list is a real answer, not just a missing API: a browser may
+       report no coalesced samples for an event, and the event itself is then
+       the only sample there is. Treating empty as "nothing moved" drops it. */
+    const samples = coalesced.length > 0 ? coalesced : [native]
 
     for (const sample of samples) {
       const point = readPdfPointBlock(sample.clientX, sample.clientY, event.currentTarget)
       if (point) strokeRef.current.push(point)
       clientTrailRef.current.push({ x: sample.clientX, y: sample.clientY })
     }
-    /* The highlighter shows no wet ink: what it will produce is a band over
-       words, not the path of the nib, and drawing the path first is the "red
-       line that then settles into a highlight" the reader should never see. */
-    if (tool === 'pen') onPaint(strokeRef.current)
-  }, [onPaint, readPdfPointBlock])
+    if (tool === 'pen') {
+      onPaint(strokeRef.current)
+      return
+    }
+    if (tool === 'eraser') {
+      const fresh = strokeRef.current.slice(erasedUpToRef.current)
+      erasedUpToRef.current = strokeRef.current.length
+      const trail = clientTrailRef.current
+      onErase?.(fresh, trail[trail.length - 1] ?? null)
+      return
+    }
+    /* The highlighter never shows the path of the nib — a line that then
+       settles into a highlight is not what a marker does. It shows the band
+       itself, growing over the words as the nib crosses them. Showing nothing
+       until the pen lifted (as this did at first) left the reader dragging
+       blind, with no idea what they were about to mark.
+
+       Painted once per frame, not once per sample: the band only changes when
+       the nib reaches a new character. */
+    if (!onPaintHighlight || bandFrameRef.current !== null) return
+    const container = event.currentTarget
+    bandFrameRef.current = requestAnimationFrame(() => {
+      bandFrameRef.current = null
+      if (!drawingRef.current) return
+      trailDoneRef.current = accumulateTrailNodesBlock(
+        clientTrailRef.current, trailDoneRef.current, container, trailNodesRef.current)
+      onPaintHighlight(resolveTrailNodesBlock(trailNodesRef.current, container.ownerDocument).rects)
+    })
+  }, [onErase, onPaint, onPaintHighlight, readPdfPointBlock, tool])
 
   const onPointerUp = useCallback((event: React.PointerEvent<HTMLElement>) => {
     if (!drawingRef.current) return
@@ -131,81 +184,178 @@ export function usePenInkCaptureBlock(params: {
     event.preventDefault()
     restoreSelectionBlock()
 
-    const points = simplifyStrokeBlock(strokeRef.current)
+    if (tool === 'eraser') {
+      strokeRef.current = []
+      clientTrailRef.current = []
+      onErase?.([], null)
+      return
+    }
+
+    /* A third of a CSS pixel, in PDF units at the current zoom: nothing the
+       reader could see is dropped, however far in they are writing. */
+    const points = simplifyStrokeBlock(
+      strokeRef.current,
+      geometry ? SIMPLIFY_TOLERANCE_CSS_PX_BLOCK / geometry.scale : undefined,
+    )
     const trail = clientTrailRef.current
     strokeRef.current = []
     clientTrailRef.current = []
     onPaint(strokeRef.current)
 
     if (tool === 'highlighter') {
-      const { rects, text } = collectTextUnderTrailBlock(trail, event.currentTarget)
+      if (bandFrameRef.current !== null) {
+        cancelAnimationFrame(bandFrameRef.current)
+        bandFrameRef.current = null
+      }
+      /* Finished from the same running state the preview was drawn from, so
+         what is committed is what was on screen when the pen lifted. */
+      accumulateTrailNodesBlock(trail, trailDoneRef.current, event.currentTarget, trailNodesRef.current)
+      const { rects, text } = resolveTrailNodesBlock(trailNodesRef.current, event.currentTarget.ownerDocument)
+      trailNodesRef.current = []
+      trailDoneRef.current = 0
       if (rects.length > 0) onCommitHighlight?.(rects, text)
+      if (onPaintHighlight) {
+        /* The committed mark is drawn by React a frame later. Clearing the
+           preview now would blink; two frames on, the mark is under it. */
+        if (rects.length === 0) onPaintHighlight([])
+        else requestAnimationFrame(() => requestAnimationFrame(() => onPaintHighlight([])))
+      }
       return
     }
 
     /* A tap is not a stroke, and would serialize as a degenerate InkList. */
-    if (points.length >= 2) onCommit(points)
-  }, [onCommit, onCommitHighlight, onPaint, tool])
+    if (points.length >= 2) onCommit(points, quoteMarkedByStrokeBlock(trail, event.currentTarget))
+  }, [geometry, onCommit, onCommitHighlight, onErase, onPaint, onPaintHighlight, tool])
 
   return { onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp }
 }
 
-/* Which text the highlighter passed over.
+/* The words a pen stroke was drawn on, or '' when it is free ink.
 
-   Uses `caretRangeFromPoint` along the stroke to find the character under each
-   sample, then unions those into one range per text node run. Hit-testing the
-   rendered text layer is what makes the result snap to the line the way a real
-   highlighter does — a band over whole words, level with the baseline, rather
-   than a wobbling trace of the nib.
+   In a PDF the stroke is never replaced by this — it stays exactly as drawn —
+   so a wrong guess costs nothing visible. What a right guess buys is that a
+   hand-drawn underline can be searched for and shown in review with its
+   sentence, like any highlight (docs/contracts/HIGHLIGHTS.md, "Ink").
 
-   Sampling is coarse on purpose: a stroke has far more points than there are
-   characters under it, and testing every one is wasted work for the same
-   answer. */
-function collectTextUnderTrailBlock(
-  trail: readonly PointBlock[],
-  container: HTMLElement,
-): { rects: DOMRect[]; text: string } {
-  const doc = container.ownerDocument
-  const caretFrom = (doc as Document & {
-    caretRangeFromPoint?: (x: number, y: number) => Range | null
-  }).caretRangeFromPoint
+   Two shapes are read as marking words: a flat stroke (an underline, read from
+   the line just above it) and a closed loop no taller than a couple of lines
+   (read along its middle). Everything else is a margin note or a drawing. */
+function quoteMarkedByStrokeBlock(trail: readonly PointBlock[], container: HTMLElement): string {
+  if (trail.length < 2) return ''
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  for (const point of trail) {
+    minX = Math.min(minX, point.x); maxX = Math.max(maxX, point.x)
+    minY = Math.min(minY, point.y); maxY = Math.max(maxY, point.y)
+  }
+  const width = maxX - minX
+  const height = maxY - minY
+  if (width < 24) return ''
 
-  if (typeof caretFrom !== 'function' || trail.length === 0) return { rects: [], text: '' }
-
-  const STEP = 4
-  const nodes: { node: Node; min: number; max: number }[] = []
-
-  for (let index = 0; index < trail.length; index += STEP) {
-    const point = trail[index]
-    let range: Range | null = null
-    try {
-      range = caretFrom.call(doc, point.x, point.y)
-    } catch {
-      range = null
-    }
-    if (!range || !container.contains(range.startContainer)) continue
-    if (range.startContainer.nodeType !== Node.TEXT_NODE) continue
-
-    const existing = nodes.find((entry) => entry.node === range!.startContainer)
-    if (existing) {
-      existing.min = Math.min(existing.min, range.startOffset)
-      existing.max = Math.max(existing.max, range.startOffset)
-    } else {
-      nodes.push({ node: range.startContainer, min: range.startOffset, max: range.startOffset })
-    }
+  if (height <= 14) {
+    const lifted = trail.map((point) => ({ x: point.x, y: point.y - 9 }))
+    return collectTextUnderTrailBlock(lifted, container).text
   }
 
+  const first = trail[0]
+  const last = trail[trail.length - 1]
+  const closed = Math.hypot(first.x - last.x, first.y - last.y) < Math.max(width, height) * 0.3
+  if (closed && height <= 80) {
+    const middle: PointBlock[] = []
+    const y = (minY + maxY) / 2
+    for (let x = minX + 3; x <= maxX - 3; x += 3) middle.push({ x, y })
+    return collectTextUnderTrailBlock(middle, container).text
+  }
+  return ''
+}
+
+interface TrailNodeBlock {
+  node: Node
+  min: number
+  max: number
+}
+
+/* The character under a point: which text node, and which character in it.
+
+   Hit-tests the rendered text layer directly rather than asking the browser
+   for a caret position. `caretRangeFromPoint` answers in terms of *selection*,
+   and while the pen is down selection is switched off on the page (see
+   suppressSelectionBlock) — so it could only be trusted after the stroke had
+   ended, which is exactly why the highlighter used to show nothing until the
+   pen lifted. Element hit-testing and range measurement do not care whether
+   text is selectable.
+
+   A pdf.js text-layer span is one run on one line, so the character is found
+   by bisecting on the right edge of a growing range. */
+function charAtPointBlock(
+  doc: Document,
+  container: HTMLElement,
+  x: number,
+  y: number,
+): { node: Node; offset: number } | null {
+  /* A nib riding just above or below the letters still means that line. */
+  for (const dy of [0, -5, 5, -10, 10]) {
+    for (const element of doc.elementsFromPoint(x, y + dy)) {
+      if (!container.contains(element) || element.childNodes.length !== 1) continue
+      const node = element.firstChild
+      if (!node || node.nodeType !== Node.TEXT_NODE) continue
+      const length = node.textContent?.length ?? 0
+      if (length === 0) continue
+      const range = doc.createRange()
+      let low = 0
+      let high = length - 1
+      while (low < high) {
+        const middle = (low + high) >> 1
+        range.setStart(node, 0)
+        range.setEnd(node, middle + 1)
+        if (range.getBoundingClientRect().right >= x) high = middle
+        else low = middle + 1
+      }
+      return { node, offset: low }
+    }
+  }
+  return null
+}
+
+/* Fold the samples from `from` onward into `nodes`. Returns the index to
+   resume from. Sampling is coarse on purpose: a stroke has far more points
+   than there are characters under it. */
+function accumulateTrailNodesBlock(
+  trail: readonly PointBlock[],
+  from: number,
+  container: HTMLElement,
+  nodes: TrailNodeBlock[],
+): number {
+  const STEP = 3
+  const doc = container.ownerDocument
+  let index = from
+  for (; index < trail.length; index += STEP) {
+    const hit = charAtPointBlock(doc, container, trail[index].x, trail[index].y)
+    if (!hit) continue
+    const existing = nodes.find((entry) => entry.node === hit.node)
+    if (existing) {
+      existing.min = Math.min(existing.min, hit.offset)
+      existing.max = Math.max(existing.max, hit.offset)
+    } else {
+      nodes.push({ node: hit.node, min: hit.offset, max: hit.offset })
+    }
+  }
+  return index
+}
+
+function resolveTrailNodesBlock(
+  nodes: readonly TrailNodeBlock[],
+  doc: Document,
+): { rects: DOMRect[]; text: string } {
   const rects: DOMRect[] = []
   const parts: string[] = []
-
   for (const entry of nodes) {
     const length = entry.node.textContent?.length ?? 0
-    /* Extend by one character: the caret lands *between* characters, so the
-       last one the nib crossed would otherwise be left out of the band. */
     const start = Math.max(0, Math.min(entry.min, length))
     const end = Math.max(0, Math.min(entry.max + 1, length))
     if (end <= start) continue
-
     const range = doc.createRange()
     range.setStart(entry.node, start)
     range.setEnd(entry.node, end)
@@ -214,6 +364,16 @@ function collectTextUnderTrailBlock(
     }
     parts.push(range.toString())
   }
-
   return { rects, text: parts.join(' ').replace(/\s+/g, ' ').trim() }
+}
+
+/* Which text a whole trail passed over: a band over whole runs of characters,
+   level with the line, rather than a wobbling trace of the nib. */
+function collectTextUnderTrailBlock(
+  trail: readonly PointBlock[],
+  container: HTMLElement,
+): { rects: DOMRect[]; text: string } {
+  const nodes: TrailNodeBlock[] = []
+  accumulateTrailNodesBlock(trail, 0, container, nodes)
+  return resolveTrailNodesBlock(nodes, container.ownerDocument)
 }

@@ -424,12 +424,17 @@ export async function incrementalSync(
 /**
  * Sync a single file — read, parse, and upsert into cache.
  * Useful when a file is saved/created.
+ * Returns false when nothing was cached; that is not an error (a file in a folder
+ * excluded from sync, a file without frontmatter, one over the size limit).
  */
 export async function syncSingleFile(
   filePath: string,
   fs?: VaultFS,
   options?: VaultSyncOptions,
 ): Promise<boolean> {
+  // The walk-based syncs skip these folders; a single file must not slip in past them.
+  if (isPathSyncExcluded(filePath)) return false
+
   const vaultFs = fs ?? getVaultFS()
   const maxFileSizeBytes = resolveMaxSyncFileSizeBytes(options)
 
@@ -521,7 +526,9 @@ export async function smartSync(fs?: VaultFS, options?: VaultSyncOptions): Promi
   } else {
     result = await incrementalSync(lastSync, fs, options)
   }
-  // Both paths rewrite the index cache, even a partial run.
+  // After every sync, even a partial run or one that wrote nothing: listeners
+  // also use it to look for what a walk cannot see (a search index that came
+  // through iCloud). Search keeps its corpus when the cache was not written to.
   notifyVaultIndexChangedBlock()
 
   // Keep retry surface intact on partial failures.
@@ -555,11 +562,6 @@ export async function smartSync(fs?: VaultFS, options?: VaultSyncOptions): Promi
 
 const HOME_SNAPSHOT_IDLE_REFRESH_MS = 10 * 60 * 1000
 let lastHomeSnapshotRegenerateAt = 0
-
-/** Test seam: forget when the snapshot was last regenerated. */
-export function resetHomeSnapshotRegenerateThrottleBlock(): void {
-  lastHomeSnapshotRegenerateAt = 0
-}
 
 async function regenerateHomeSnapshotAfterSync(): Promise<void> {
   try {
@@ -954,12 +956,7 @@ function reportNodeKeyConflictToDebugConsole(conflict: NodeKeyConflictBlock): vo
   )
 }
 
-/** Clears the in-session dedupe cache. Call after resolving conflicts. */
-export function resetReportedKeyConflictsBlock(): void {
-  reportedKeyConflictsBlock.clear()
-}
-
-function frontmatterToRecord(
+export function frontmatterToRecord(
   fm: YAMLFrontmatter,
   filePath: string,
   body: string,

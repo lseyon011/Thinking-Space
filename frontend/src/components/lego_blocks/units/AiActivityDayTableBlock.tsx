@@ -31,6 +31,8 @@ import { useVisibleIntervalBlock } from '@/components/lego_blocks/hooks/shared/u
 import { useDarkModeClassBlock } from '@/components/lego_blocks/hooks/shared/useDarkModeClassBlock'
 import ContextMenuBlock, { type ContextMenuEntryBlock } from '@/components/lego_blocks/units/ui/ContextMenuBlock'
 import { loadVaultGraph } from '@/services/orchestrators/vaultGraphOrch'
+import { fmtDurationMsBlock } from '@/services/lego_blocks/units/aiActivityStatsBlock'
+import { clockTimeBlock, isoDayLocalBlock } from '@/services/lego_blocks/units/localDateBlock'
 
 const SessionGraphSlideOverBlock = lazy(
   () => import('@/components/lego_blocks/integrations/SessionGraphSlideOverBlock'),
@@ -96,18 +98,9 @@ interface AiActivityDayTableBlockProps {
   onManualChanged?: () => void
 }
 
-function fmtTime(iso: string): string {
-  const d = new Date(iso)
-  const h = d.getHours()
-  const m = d.getMinutes()
-  const suffix = h < 12 ? 'am' : 'pm'
-  const hour12 = h % 12 === 0 ? 12 : h % 12
-  return `${hour12}:${String(m).padStart(2, '0')}${suffix}`
-}
-
 function fmtSpan(startIso: string, endIso: string): string {
-  const a = fmtTime(startIso)
-  const b = fmtTime(endIso)
+  const a = clockTimeBlock(startIso)
+  const b = clockTimeBlock(endIso)
   if (a === b) return a
   // If the end is on a later calendar day, suffix the end with +Nd so it's
   // unambiguous the session crossed midnight (or multiple). Otherwise "4:48pm–
@@ -148,21 +141,7 @@ function fmtDuration(startIso: string, endIso: string, activeMs = 0): string {
   const start = Date.parse(startIso)
   const end = Date.parse(endIso)
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return '—'
-  const totalMin = Math.round((activeMs > 0 ? activeMs : end - start) / 60_000)
-  if (totalMin < 1) return '<1m'
-  const hours = Math.floor(totalMin / 60)
-  const mins = totalMin % 60
-  if (hours === 0) return `${mins}m`
-  if (mins === 0) return `${hours}h`
-  return `${hours}h ${mins}m`
-}
-
-function isoDayLocal(iso: string): string {
-  const d = new Date(iso)
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  return `${y}-${m}-${day}`
+  return fmtDurationMsBlock(activeMs > 0 ? activeMs : end - start)
 }
 
 function fmtDividerDate(iso: string): string {
@@ -256,7 +235,7 @@ function buildDrillDownMarkdown(
     totalCost += cost ?? 0
     totalMsgs += c.msgCount
     lines.push(
-      `| ${mdCell(fmtTime(c.startedIso))} | ${mdCell(fmtTime(c.endedIso))} | ${mdCell(
+      `| ${mdCell(clockTimeBlock(c.startedIso))} | ${mdCell(clockTimeBlock(c.endedIso))} | ${mdCell(
         fmtDuration(c.startedIso, c.endedIso, c.activeDurationMs ?? 0),
       )} | ${mdCell(c.project)} | ${mdCell(c.source)} | ${mdCell(
         modelSummaryLabel(c) ?? '—',
@@ -280,6 +259,17 @@ function buildDrillDownMarkdown(
     `<sub>Cost is a ${COST_BASIS_LABEL}: what these tokens would have cost at public API rates. Subscription plans meter against usage limits instead, so this is not an amount charged.</sub>`,
   )
   return lines.join('\n')
+}
+
+/** A chain's session name and (agents only) parent, from its first session
+ *  that has one.
+ *  Members share a session file far more often than not, so the first name
+ *  found is the chain's. */
+function agentNameOf(c: ActivityChain): string | undefined {
+  return c.sessions.find(s => s.sessionName)?.sessionName
+}
+function spawnedByOf(c: ActivityChain): string | undefined {
+  return c.sessions.find(s => s.spawnedBy)?.spawnedBy
 }
 
 export default function AiActivityDayTableBlock({
@@ -518,9 +508,9 @@ export default function AiActivityDayTableBlock({
                 // when the table crosses midnight. Initialise with anchor (the
                 // day the user clicked) so the very first row doesn't get a
                 // divider unless it's already on a different day.
-                let lastDate = anchorDateIso ?? (sorted[0] ? isoDayLocal(sorted[0].startedIso) : null)
+                let lastDate = anchorDateIso ?? (sorted[0] ? isoDayLocalBlock(sorted[0].startedIso) : null)
                 return sorted.map(c => {
-                  const rowDate = isoDayLocal(c.startedIso)
+                  const rowDate = isoDayLocalBlock(c.startedIso)
                   const showDivider = rowDate !== lastDate
                   lastDate = rowDate
                   const color = getProjectColor(c.project, isDark)
@@ -627,10 +617,33 @@ export default function AiActivityDayTableBlock({
                       }
                     >
                       <span className="flex items-center gap-1.5" style={{ color: color.stroke }}>
-                        <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: color.stroke }} />
+                        {/* Agents' rows get a hollow dot and a quiet label — the
+                            same mark wherever agent time is drawn. */}
+                        <span
+                          className="h-1.5 w-1.5 shrink-0 rounded-full"
+                          style={
+                            c.actor === 'agent'
+                              ? { boxShadow: `inset 0 0 0 1px ${color.stroke}` }
+                              : { background: color.stroke }
+                          }
+                        />
                         <span className="truncate" title={projectLabelBlock(c.project)}>
                           {projectLabelBlock(c.project)}
                         </span>
+                        {c.actor === 'agent' && (
+                          // The agent's own name where the session has one;
+                          // the bare word otherwise.
+                          <span
+                            className="min-w-0 max-w-[9rem] shrink truncate text-[10px] text-muted-foreground/70"
+                            title={
+                              agentNameOf(c)
+                                ? `Agent ${agentNameOf(c)}${spawnedByOf(c) ? ` · spawned by ${spawnedByOf(c)}` : ''}`
+                                : 'Work another session or a launcher asked for'
+                            }
+                          >
+                            {agentNameOf(c) ?? 'agent'}
+                          </span>
+                        )}
                       </span>
                     </td>
                     <td
@@ -730,6 +743,15 @@ export default function AiActivityDayTableBlock({
                             <span className="text-muted-foreground/60">
                               · {c.sessions.length} session{c.sessions.length === 1 ? '' : 's'}
                             </span>
+                            {/* The session's own name, for anyone's rows; the
+                                table itself shows it only on agent rows. */}
+                            {agentNameOf(c) && (
+                              <span className="text-muted-foreground/60">
+                                · {c.actor === 'agent' ? 'agent' : 'session'}{' '}
+                                <span className="text-foreground/70">{agentNameOf(c)}</span>
+                                {spawnedByOf(c) && <> · spawned by <span className="text-foreground/70">{spawnedByOf(c)}</span></>}
+                              </span>
+                            )}
                           </div>
                         ) : isReconstructed ? (
                           <span className="text-muted-foreground/60">

@@ -29,6 +29,8 @@ export interface NativeAiSessionRoots {
 interface NativeApi {
   nativeAiSessionsList?: () => Promise<NativeListEntry[]>
   nativeAiSessionRead?: (source: NativeSource, relPath: string) => Promise<string>
+  nativeAiSessionReadSince?: (source: NativeSource, relPath: string, sinceMs: number) => Promise<string>
+  nativeAiSessionReadBetween?: (source: NativeSource, relPath: string, startMs: number, endMs: number) => Promise<string>
   nativeAiSessionsGetRoots?: () => Promise<NativeAiSessionRoots>
   nativeAiSessionsSetRoots?: (
     roots: Partial<Record<NativeSource, string | null>>,
@@ -101,6 +103,14 @@ export async function readNativeAiSession(
   return api.nativeAiSessionRead!(source, relPath)
 }
 
+/** A transcript's lines from `sinceMs` on, cut by each line's timestamp, never the whole file; null where the
+ *  platform can't do this, so the caller skips it rather than falling back to a full read. */
+export async function readNativeAiSessionSince(source: NativeSource, relPath: string, sinceMs: number): Promise<string | null> {
+  const api = getApi()
+  if (!api?.nativeAiSessionReadSince) return null
+  return api.nativeAiSessionReadSince(source, relPath, sinceMs)
+}
+
 /**
  * Convenience: read + parse a single native session. Returns one entry per
  * activity window — a long idle gap inside one transcript splits into multiple
@@ -109,6 +119,7 @@ export async function readNativeAiSession(
  */
 export async function loadAndParseNativeAiSession(
   entry: NativeListEntry,
+  spawnKickoffPatterns: readonly string[] = [],
 ): Promise<ParsedSession[]> {
   try {
     const text = await readNativeAiSession(entry.source, entry.relPath)
@@ -117,8 +128,46 @@ export async function loadAndParseNativeAiSession(
       relPath: entry.relPath,
       mtime: entry.mtime,
       text,
+      spawnKickoffPatterns,
     })
   } catch {
     return []
   }
+}
+
+/** A transcript past this size is read on its own: several at once once crashed the app (2026-12-04). */
+const LARGE_TRANSCRIPT_BYTES = 20 * 1024 * 1024
+const SMALL_READ_CONCURRENCY = 16
+
+/**
+ * Read native transcripts without holding many large ones at once. Each read is the whole file as a string in
+ * main, and again in the renderer, so 28 transcripts over 30 MB read together (2 GB) ran main out of memory at
+ * startup. Small files go in parallel; a large one waits until no other read is in flight, and runs alone.
+ * Results come back in the order given.
+ */
+export async function runNativeSessionReads<R>(
+  entries: NativeListEntry[],
+  worker: (entry: NativeListEntry) => Promise<R>,
+): Promise<R[]> {
+  const out: R[] = new Array(entries.length)
+  const small = entries.map((entry, index) => ({ entry, index })).filter(item => item.entry.size < LARGE_TRANSCRIPT_BYTES)
+  const large = entries.map((entry, index) => ({ entry, index })).filter(item => item.entry.size >= LARGE_TRANSCRIPT_BYTES)
+  let cursor = 0
+  const lane = async (): Promise<void> => {
+    while (cursor < small.length) {
+      const item = small[cursor++]
+      out[item.index] = await worker(item.entry)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(SMALL_READ_CONCURRENCY, small.length) }, () => lane()))
+  for (const item of large) out[item.index] = await worker(item.entry)
+  return out
+}
+
+/** One sitting's lines (`startMs` to `endMs`), found by the lines' timestamps, never the whole file. Where the
+ *  platform can't do this the whole transcript is read, as before. */
+export async function readNativeAiSessionBetween(source: NativeSource, relPath: string, startMs: number, endMs: number): Promise<string> {
+  const api = getApi()
+  if (api?.nativeAiSessionReadBetween && Number.isFinite(startMs)) return api.nativeAiSessionReadBetween(source, relPath, startMs, Number.isFinite(endMs) ? endMs : Date.now())
+  return readNativeAiSession(source, relPath)
 }

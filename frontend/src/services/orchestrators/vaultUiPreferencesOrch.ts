@@ -15,11 +15,15 @@ import {
   type MoonSceneMessagePreferenceBlock,
   type NewThoughtQuickDestinationPreferenceBlock,
   type AiActivityRoamingPrefsBlock,
+  normalizeGithubSourceReposPreferenceBlock,
+  type GithubSourceRepoPreferenceBlock,
   type VaultSchedulerTaskPreferenceBlock,
   type VaultUiPreferencesBlock,
 } from '@/services/lego_blocks/units/vaultUiPreferencesBlock'
 import {
   STORAGE_KEYS,
+  getJsonStorageItem,
+  setJsonStorageItem,
   getAiActivityAiTitlesEnabled,
   getAiActivityCalendarMode,
   getAiActivityRestDays,
@@ -31,13 +35,15 @@ import {
   setAiActivityRestDays,
   setAiActivitySetMode,
 } from '@/services/lego_blocks/units/storageKeyBlock'
+import { clearAiActivitySnapshot } from '@/services/lego_blocks/integrations/aiActivityCacheBlock'
+import {
+  readAiActivitySpawnPatternsBlock,
+  writeAiActivitySpawnPatternsBlock,
+} from '@/services/lego_blocks/units/aiActivitySpawnPatternsBlock'
 
 const THINK_SPACE_DIR_ORCH = '.thinking-space'
-const LEGACY_THINK_SPACE_DIR_ORCH = '.think-space'
 const UI_PREFERENCES_DIR_ORCH = `${THINK_SPACE_DIR_ORCH}/preferences`
 const UI_PREFERENCES_FILE_ORCH = `${UI_PREFERENCES_DIR_ORCH}/ui.json`
-const LEGACY_UI_PREFERENCES_DIR_ORCH = `${LEGACY_THINK_SPACE_DIR_ORCH}/preferences`
-const LEGACY_UI_PREFERENCES_FILE_ORCH = `${LEGACY_UI_PREFERENCES_DIR_ORCH}/ui.json`
 
 export type {
   ExplorerFolderColorPreferenceBlock,
@@ -65,28 +71,10 @@ async function ensurePreferencesDirOrch(): Promise<void> {
 export async function readVaultUiPreferencesOrch(): Promise<VaultUiPreferencesBlock> {
   const fs = getVaultFS()
   try {
-    const hasCurrent = await fs.exists(UI_PREFERENCES_FILE_ORCH)
-    const targetPath = hasCurrent
-      ? UI_PREFERENCES_FILE_ORCH
-      : (await fs.exists(LEGACY_UI_PREFERENCES_FILE_ORCH))
-        ? LEGACY_UI_PREFERENCES_FILE_ORCH
-        : null
-    if (!targetPath) {
-      return createDefaultVaultUiPreferencesBlock()
-    }
-    const raw = await fs.read(targetPath)
+    if (!(await fs.exists(UI_PREFERENCES_FILE_ORCH))) return createDefaultVaultUiPreferencesBlock()
+    const raw = await fs.read(UI_PREFERENCES_FILE_ORCH)
     if (!raw.trim()) return createDefaultVaultUiPreferencesBlock()
-    const normalized = normalizeVaultUiPreferencesBlock(JSON.parse(raw))
-    if (targetPath === LEGACY_UI_PREFERENCES_FILE_ORCH) {
-      // Best effort: migrate legacy location to canonical .thinking-space path.
-      try {
-        await ensurePreferencesDirOrch()
-        await fs.write(UI_PREFERENCES_FILE_ORCH, serializeVaultUiPreferencesBlock(normalized))
-      } catch {
-        // Ignore migration write errors; return parsed preferences.
-      }
-    }
-    return normalized
+    return normalizeVaultUiPreferencesBlock(JSON.parse(raw))
   } catch {
     return createDefaultVaultUiPreferencesBlock()
   }
@@ -139,13 +127,6 @@ export async function setNewThoughtQuickDestinationsPreferenceOrch(
   return updateVaultUiPreferencesOrch({
     newThoughtQuickDestinations: normalizeNewThoughtQuickDestinationsBlock(destinations),
   })
-}
-
-export async function readExplorerFolderColorPreferencesOrch(): Promise<
-  ExplorerFolderColorPreferenceBlock[]
-> {
-  const preferences = await readVaultUiPreferencesOrch()
-  return preferences.explorerFolderColorRules
 }
 
 export async function setExplorerFolderColorPreferencesOrch(
@@ -240,6 +221,7 @@ const AI_ACTIVITY_ROAMING_STORAGE_KEYS_ORCH = new Set<string>([
   STORAGE_KEYS.aiActivityCalendarMode,
   STORAGE_KEYS.aiActivityAiTitlesEnabled,
   STORAGE_KEYS.aiActivityRestDays,
+  STORAGE_KEYS.aiActivitySpawnPatterns,
 ])
 
 function snapshotLocalAiActivityPrefsOrch(): AiActivityRoamingPrefsBlock {
@@ -248,6 +230,7 @@ function snapshotLocalAiActivityPrefsOrch(): AiActivityRoamingPrefsBlock {
     calendarMode: getAiActivityCalendarMode(),
     aiTitlesEnabled: getAiActivityAiTitlesEnabled(),
     restDays: getAiActivityRestDays(),
+    spawnPatterns: readAiActivitySpawnPatternsBlock(),
   }
 }
 
@@ -281,6 +264,15 @@ function applyRoamedAiActivityPrefsOrch(prefs: AiActivityRoamingPrefsBlock): voi
     if (prefs.restDays !== null && JSON.stringify(prefs.restDays) !== JSON.stringify(getAiActivityRestDays())) {
       setAiActivityRestDays(prefs.restDays)
     }
+    if (
+      prefs.spawnPatterns !== null &&
+      JSON.stringify(prefs.spawnPatterns) !== JSON.stringify(readAiActivitySpawnPatternsBlock())
+    ) {
+      writeAiActivitySpawnPatternsBlock(prefs.spawnPatterns)
+      // The parse that already ran used the old list; drop the in-memory
+      // snapshot so the next load re-parses exactly the files that flip.
+      clearAiActivitySnapshot()
+    }
   } finally {
     applyingRoamingPullOrch = false
   }
@@ -293,6 +285,7 @@ function applyRoamedAiActivityPrefsOrch(prefs: AiActivityRoamingPrefsBlock): voi
 export async function initAiActivityPrefsRoamingOrch(): Promise<void> {
   registerStorageWriteListenerBlock((key) => {
     if (applyingRoamingPullOrch) return
+    if (key === STORAGE_KEYS.githubSourceRepos) { scheduleGithubSourceReposPushOrch(); return }
     if (!AI_ACTIVITY_ROAMING_STORAGE_KEYS_ORCH.has(key)) return
     scheduleAiActivityPrefsPushOrch()
   })
@@ -301,7 +294,50 @@ export async function initAiActivityPrefsRoamingOrch(): Promise<void> {
   try {
     const preferences = await readVaultUiPreferencesOrch()
     applyRoamedAiActivityPrefsOrch(preferences.aiActivityPrefs)
+    applyRoamedGithubSourceReposOrch(preferences.githubSourceRepos)
   } catch (error) {
     console.warn('[vaultUiPreferencesOrch] AI-activity prefs pull failed:', error)
+  }
+}
+
+// ── Linked GitHub repos roaming (added 2026-11-29) ──
+//
+// The list of GitHub repos read as linked code folders roams the same way, so a
+// repo the desktop found from a linked folder shows up on the iPad. Only names
+// roam. The access token never does: it is not in this file's reach at all on
+// the desktop (main holds it), and its storage key is not mirrored here.
+
+const readLocalGithubSourceReposOrch = () => normalizeGithubSourceReposPreferenceBlock(getJsonStorageItem<unknown>(STORAGE_KEYS.githubSourceRepos, [])) ?? []
+let githubReposPushTimerOrch: ReturnType<typeof setTimeout> | null = null
+
+function scheduleGithubSourceReposPushOrch(): void {
+  if (githubReposPushTimerOrch !== null) clearTimeout(githubReposPushTimerOrch)
+  githubReposPushTimerOrch = setTimeout(() => {
+    githubReposPushTimerOrch = null
+    void updateVaultUiPreferencesOrch({ githubSourceRepos: readLocalGithubSourceReposOrch() }).catch((error: unknown) => {
+      console.warn('[vaultUiPreferencesOrch] GitHub repo list push failed:', error)
+    })
+  }, 1500)
+}
+
+/** Takes the vault's list when it differs. True when the local list changed. */
+function applyRoamedGithubSourceReposOrch(repos: GithubSourceRepoPreferenceBlock[] | null): boolean {
+  if (repos === null || JSON.stringify(repos) === JSON.stringify(readLocalGithubSourceReposOrch())) return false
+  applyingRoamingPullOrch = true
+  try {
+    setJsonStorageItem(STORAGE_KEYS.githubSourceRepos, repos)
+  } finally {
+    applyingRoamingPullOrch = false
+  }
+  return true
+}
+
+/** Reads the vault's list of linked GitHub repos again, for a device that was open when another one changed it. */
+export async function pullRoamedGithubSourceReposOrch(): Promise<boolean> {
+  if (!getStoredVaultRoot()?.trim()) return false
+  try {
+    return applyRoamedGithubSourceReposOrch((await readVaultUiPreferencesOrch()).githubSourceRepos)
+  } catch {
+    return false
   }
 }

@@ -21,17 +21,14 @@ function ExcalidrawIcon({ className = 'h-4 w-4' }: { className?: string }) {
   )
 }
 import {
+  Captions,
   ChevronRight,
-  File,
-  FileText,
   Folder,
   FolderOpen,
   FilePlus,
   FolderPlus,
   Info,
   Link,
-  Link2,
-  ListOrdered,
   Loader2,
   Plus,
   Search,
@@ -40,6 +37,7 @@ import UniversalSearchBlock from '@/components/lego_blocks/integrations/Universa
 import NotebookTocBlock from '@/components/lego_blocks/integrations/NotebookTocBlock'
 import { UNIVERSAL_SEARCH_INLINE_FILTER_PRESET_BLOCK } from '@/components/lego_blocks/integrations/universalSearchPresetBlock'
 import { useVaultSearchBlock } from '@/components/lego_blocks/hooks/units/useVaultSearchBlock'
+import { useExplorerFolderLabelsBlock } from '@/components/lego_blocks/hooks/shared/useExplorerFolderLabelsBlock'
 import HighlightedNameBlock from '@/components/lego_blocks/units/HighlightedNameBlock'
 import SearchResultSummaryBlock from '@/components/lego_blocks/units/SearchResultSummaryBlock'
 import { setSearchHighlightQueryBlock } from '@/services/lego_blocks/units/searchHighlightTermsBlock'
@@ -68,10 +66,13 @@ import {
   readDroppedNodeId,
   readPersistedExplorerState,
 } from '@/components/lego_blocks/units/VaultExplorerUtilsBlock'
+import { normalizeVaultRelPathBlock, remapPathAfterMoveBlock } from '@/services/lego_blocks/units/vaultRelPathBlock'
 import { addGlobalSyncRefreshListenerBlock } from '@/services/lego_blocks/units/globalSyncRefreshBlock'
 import { subscribeExternalVaultChangesBlock } from '@/services/lego_blocks/integrations/vaultExternalChangeBlock'
 import { cn } from '@/lib/utils'
+import { explorerBaseFileIconBlock, explorerFileIconColorBlock } from '@/components/lego_blocks/units/explorerFileIconBlock'
 import ContextMenuBlock, { type ContextMenuEntryBlock } from '@/components/lego_blocks/units/ui/ContextMenuBlock'
+import InlineEditorBlock, { preloadInlineEditorBlock } from '@/components/lego_blocks/units/ui/InlineEditorBlock'
 import {
   Select,
   SelectContent,
@@ -94,12 +95,9 @@ import { writeSortOrdersBlock } from '@/services/lego_blocks/units/notebookOrder
 import { writeNotebookSidecarBlock } from '@/services/lego_blocks/units/notebookSidecarBlock'
 import { getAbsolutePathForClipboardOrch } from '@/services/orchestrators/fileSystemOrch'
 
-// The numbering toggle is hidden for now (see its render site).
 /** Filter hits drawn in the tree; past this, ranking decides what shows. */
 const SEARCH_TREE_LIMIT = 400
 const EMPTY_SEARCH_LISTING: VaultSearchTreeNode = { folders: [], files: [] }
-
-const COMPACT_NUMBERING_TOGGLE_ENABLED = false
 
 // Internal drop targets read the explicit application/x-ltm-path types; text/plain
 // and text/uri-list carry the absolute path so dragging out of the app (Terminal,
@@ -355,32 +353,13 @@ export interface VaultExplorerHandle {
 }
 
 function getFileIcon(name: string) {
-  const lower = name.toLowerCase()
-  if (isExcalidrawPathBlock(lower)) return ExcalidrawIcon
-  if (lower.endsWith('.md')) return FileText
-  if (lower.endsWith('.url')) return Link2
-  return File
+  return isExcalidrawPathBlock(name.toLowerCase()) ? ExcalidrawIcon : explorerBaseFileIconBlock(name)
 }
 
-function getFileIconColor(name: string, isSelected: boolean): string {
-  if (isSelected) return 'text-white'
-  const lower = name.toLowerCase()
-  if (lower.endsWith('.url')) return 'text-blue-400'
-  if (isExcalidrawPathBlock(lower)) return 'text-violet-400'
-  if (lower.endsWith('.pdf')) return 'text-red-400'
-  if (lower.endsWith('.epub')) return 'text-amber-500'
-  return 'text-muted-foreground'
-}
-
-function remapPathAfterMove(path: string, sourcePath: string, targetPath: string): string {
-  if (path === sourcePath) return targetPath
-  if (!path.startsWith(`${sourcePath}/`)) return path
-  const suffix = path.slice(sourcePath.length + 1)
-  return suffix ? `${targetPath}/${suffix}` : targetPath
-}
+const getFileIconColor = explorerFileIconColorBlock
 
 function collectRefreshPaths(path: string): string[] {
-  const trimmed = path.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+  const trimmed = normalizeVaultRelPathBlock(path.trim())
   const chain = new Set<string>([''])
   let current = trimmed
   while (current) {
@@ -513,10 +492,8 @@ function VaultExplorerBlockInner({
   const [viewMode, setViewMode] = useState<ExplorerViewModeBlock>(
     () => normalizeExplorerViewMode(initialPersistedState?.viewMode),
   )
-  // Per-folder file numbering in compact mode (the "Numbered list" behavior,
-  // inline in the tree). Off by default.
-  const [compactNumbering, setCompactNumbering] = useState<boolean>(
-    () => initialPersistedState?.compactNumbering === true,
+  const [hideFolderLabels, setHideFolderLabels] = useState<boolean>(
+    () => initialPersistedState?.hideFolderLabels === true,
   )
   // In compact view the filter collapses to a toolbar button; this reveals it.
   const [compactSearchOpen, setCompactSearchOpen] = useState(false)
@@ -536,7 +513,6 @@ function VaultExplorerBlockInner({
   const [telemetryListOpen, setTelemetryListOpen] = useState(false)
 
   const rowRefs = useRef<Map<string, HTMLButtonElement>>(new Map())
-  const renameInputRef = useRef<HTMLInputElement | null>(null)
   const renameSubmittingRef = useRef(false)
   // Prevents the Enter keydown that opened the rename from immediately committing it
   const renameJustOpenedRef = useRef(false)
@@ -616,7 +592,7 @@ function VaultExplorerBlockInner({
       typeof persisted?.selectedFilePath === 'string' ? persisted.selectedFilePath : null,
     )
     setViewMode(normalizeExplorerViewMode(persisted?.viewMode))
-    setCompactNumbering(persisted?.compactNumbering === true)
+    setHideFolderLabels(persisted?.hideFolderLabels === true)
     setNodes({})
     void loadPath('', true)
   }, [loadPath, storageKey])
@@ -645,13 +621,13 @@ function VaultExplorerBlockInner({
         selectedFolderPath,
         selectedFilePath,
         viewMode,
-        compactNumbering,
+        hideFolderLabels,
       }
       window.localStorage.setItem(storageKey, JSON.stringify(payload))
     } catch {
       // Ignore persistence failures; explorer should still work in-memory.
     }
-  }, [compactNumbering, expandedPaths, selectedFilePath, selectedFolderPath, storageKey, viewMode])
+  }, [expandedPaths, hideFolderLabels, selectedFilePath, selectedFolderPath, storageKey, viewMode])
 
   const activeFilePath = selectedFilePath ?? selectedPath ?? null
 
@@ -949,9 +925,9 @@ function VaultExplorerBlockInner({
         const movedPath = typeof result === 'string' ? result : sourcePath
 
         if (sourceKind === 'folder' && movedPath !== sourcePath) {
-          setExpandedPaths(prev => normalizePersistedExpandedPaths(prev.map(path => remapPathAfterMove(path, sourcePath, movedPath))))
-          setSelectedFolderPath(prev => (prev ? remapPathAfterMove(prev, sourcePath, movedPath) : prev))
-          setSelectedFilePath(prev => (prev ? remapPathAfterMove(prev, sourcePath, movedPath) : prev))
+          setExpandedPaths(prev => normalizePersistedExpandedPaths(prev.map(path => remapPathAfterMoveBlock(path, sourcePath, movedPath))))
+          setSelectedFolderPath(prev => (prev ? remapPathAfterMoveBlock(prev, sourcePath, movedPath) : prev))
+          setSelectedFilePath(prev => (prev ? remapPathAfterMoveBlock(prev, sourcePath, movedPath) : prev))
         } else if (sourceKind === 'file') {
           setSelectedFilePath(prev => (prev === sourcePath ? movedPath : prev))
           setSelectedFolderPath(prev => {
@@ -1081,6 +1057,7 @@ function VaultExplorerBlockInner({
 
   const beginInlineRename = useCallback((path: string, kind: ExplorerPathKind) => {
     setPendingRename(null)
+    preloadInlineEditorBlock()
     renameJustOpenedRef.current = true
     setInlineRename({
       path,
@@ -1158,6 +1135,7 @@ function VaultExplorerBlockInner({
         if (result !== false && typeof result === 'string' && options?.armRenameOnEnterKind) {
           const createdPath = result
           const createdParent = getParentPath(createdPath)
+          preloadInlineEditorBlock()
           setPendingRename({ path: createdPath, kind: options.armRenameOnEnterKind })
           if (options.armRenameOnEnterKind === 'file') {
             setSelectedFilePath(createdPath)
@@ -1291,15 +1269,16 @@ function VaultExplorerBlockInner({
 
   useEffect(() => {
     if (!inlineRenameSession) return
+    // The editor focuses and selects itself (autoFocus + selectOnFocus); this
+    // only lets Enter commit once the keystroke that opened it has passed.
     const rafId = window.requestAnimationFrame(() => {
-      renameInputRef.current?.focus()
-      renameInputRef.current?.select()
       renameJustOpenedRef.current = false
     })
     return () => window.cancelAnimationFrame(rafId)
   }, [inlineRenameSession])
 
 
+  const { available: folderLabelsAvailable, folderLabel } = useExplorerFolderLabelsBlock(hideFolderLabels)
   const renderPath = useCallback(
     (path: string, depth: number): JSX.Element[] => {
       const node = getNode(path)
@@ -1379,23 +1358,17 @@ function VaultExplorerBlockInner({
               ) : (
                 <Folder className="ltm-explorer-glyph ltm-explorer-folder-icon h-3.5 w-3.5 text-foreground/85" />
               )}
-              <input
-                ref={renameInputRef}
+              <InlineEditorBlock
                 autoFocus
+                selectOnFocus
+                markdown={false}
                 value={inlineRename.value}
-                onChange={event => setInlineRename(prev => prev ? { ...prev, value: event.target.value } : prev)}
-                onKeyDown={event => {
-                  if (event.key === 'Enter') {
-                    event.preventDefault()
-                    if (!renameJustOpenedRef.current) void commitInlineRename()
-                  } else if (event.key === 'Escape') {
-                    event.preventDefault()
-                    cancelInlineRename()
-                  }
-                }}
+                onChange={next => setInlineRename(prev => prev ? { ...prev, value: next } : prev)}
+                onCommit={() => { if (!renameJustOpenedRef.current) void commitInlineRename() }}
+                onCancel={cancelInlineRename}
                 onBlur={() => { void commitInlineRename() }}
-                className="h-6 flex-1 appearance-none rounded border-0 bg-transparent px-1.5 text-xs shadow-none outline-none ring-0 focus:border-0 focus:bg-transparent focus:shadow-none focus:outline-none focus:ring-0 focus-visible:outline-none focus-visible:ring-0"
-                aria-label="Rename folder"
+                className="flex h-6 min-w-0 flex-1 items-center overflow-hidden rounded px-1.5 text-xs"
+                ariaLabel="Rename folder"
               />
             </div>,
           )
@@ -1451,18 +1424,19 @@ function VaultExplorerBlockInner({
             >
               <ChevronRight
                 className={cn(
-                  'h-3.5 w-3.5 text-muted-foreground transition-transform',
+                  'h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform',
                   expanded && 'rotate-90',
                   inSelectionTrail && 'text-foreground/75',
                 )}
               />
               {expanded ? (
-                <FolderOpen className={cn('ltm-explorer-glyph ltm-explorer-folder-icon h-3.5 w-3.5 text-blue-500', inSelectionTrail && 'text-foreground/85')} />
+                <FolderOpen className={cn('ltm-explorer-glyph ltm-explorer-folder-icon h-3.5 w-3.5 shrink-0 text-blue-500', inSelectionTrail && 'text-foreground/85')} />
               ) : (
-                <Folder className={cn('ltm-explorer-glyph ltm-explorer-folder-icon h-3.5 w-3.5 text-blue-500', inSelectionTrail && 'text-foreground/85')} />
+                <Folder className={cn('ltm-explorer-glyph ltm-explorer-folder-icon h-3.5 w-3.5 shrink-0 text-blue-500', inSelectionTrail && 'text-foreground/85')} />
               )}
               {renderGuides(depth, folderPath)}
-              <HighlightedNameBlock className="truncate" text={folderName} tokens={filterActive ? searchTokens : []} />
+              <HighlightedNameBlock className={folderLabel(folderPath) ? 'shrink-0' : 'truncate'} text={folderName} tokens={filterActive ? searchTokens : []} />
+              {folderLabel(folderPath) && <span className="min-w-0 truncate text-muted-foreground" title={folderLabel(folderPath) ?? undefined}>{folderLabel(folderPath)}</span>}
               {activeTelemetry?.folders.has(folderPath) && (
                 <span
                   aria-hidden="true"
@@ -1560,23 +1534,6 @@ function VaultExplorerBlockInner({
         for (const f of visibleFiles) plan.push({ kind: 'file', name: f })
       }
 
-      // In compact view the numbering toggle controls badges for folders that
-      // DON'T have a _map.md — on → number every file 1..n, off → no numbers.
-      // A _map.md has highest precedence: its section numbering always shows
-      // and the toggle skips those folders entirely. Tree view is untouched.
-      if (isCompact && !map) {
-        if (compactNumbering) {
-          let counter = 0
-          for (const row of plan) {
-            if (row.kind === 'file' && !row.pinned) row.index = ++counter
-          }
-        } else {
-          for (const row of plan) {
-            if (row.kind === 'file') row.index = undefined
-          }
-        }
-      }
-
       plan.forEach(row => {
         if (row.kind === 'header') {
           rows.push(
@@ -1609,23 +1566,17 @@ function VaultExplorerBlockInner({
               data-selected={isSelected ? 'true' : undefined}
             >
               <Icon className="ltm-explorer-glyph ltm-explorer-file-icon h-3.5 w-3.5 shrink-0 text-white" />
-              <input
-                ref={renameInputRef}
+              <InlineEditorBlock
                 autoFocus
+                selectOnFocus
+                markdown={false}
                 value={inlineRename.value}
-                onChange={event => setInlineRename(prev => prev ? { ...prev, value: event.target.value } : prev)}
-                onKeyDown={event => {
-                  if (event.key === 'Enter') {
-                    event.preventDefault()
-                    if (!renameJustOpenedRef.current) void commitInlineRename()
-                  } else if (event.key === 'Escape') {
-                    event.preventDefault()
-                    cancelInlineRename()
-                  }
-                }}
+                onChange={next => setInlineRename(prev => prev ? { ...prev, value: next } : prev)}
+                onCommit={() => { if (!renameJustOpenedRef.current) void commitInlineRename() }}
+                onCancel={cancelInlineRename}
                 onBlur={() => { void commitInlineRename() }}
-                className="h-6 flex-1 appearance-none rounded border-0 bg-transparent px-1.5 text-xs text-white shadow-none outline-none ring-0 placeholder:text-white/70 focus:border-0 focus:bg-transparent focus:shadow-none focus:outline-none focus:ring-0 focus-visible:outline-none focus-visible:ring-0"
-                aria-label="Rename file"
+                className="flex h-6 min-w-0 flex-1 items-center overflow-hidden rounded px-1.5 text-xs text-white"
+                ariaLabel="Rename file"
               />
             </div>,
           )
@@ -1744,7 +1695,6 @@ function VaultExplorerBlockInner({
       canDropOnRows,
       cancelInlineRename,
       commitInlineRename,
-      compactNumbering,
       dropOverPath,
       getNode,
       handleDragOverTarget,
@@ -1759,6 +1709,7 @@ function VaultExplorerBlockInner({
       filterActive,
       isInMatchedFolder,
       searchCollapsed,
+      folderLabel,
       searchListing,
       searchTokens,
       pendingRename,
@@ -1921,6 +1872,7 @@ function VaultExplorerBlockInner({
             { key: 'compact', label: 'Outline view', checked: viewMode === 'compact', onClick: () => setViewMode('compact') },
             { key: 'grid', label: 'Grid view', checked: viewMode === 'grid', onClick: () => setViewMode('grid') },
             { key: 'sep', kind: 'separator' },
+            ...(folderLabelsAvailable ? [{ key: 'folder-titles', label: 'Show folder titles', checked: !hideFolderLabels, onClick: () => setHideFolderLabels(prev => !prev) }] : []),
             {
               key: 'info',
               label: showInfoPanel ? 'Hide file info' : 'Show file info',
@@ -2132,18 +2084,12 @@ function VaultExplorerBlockInner({
                       <SelectItem value="grid">Grid view</SelectItem>
                     </SelectContent>
                   </Select>
-                  {/* TODO: numbering toggle temporarily hidden — clicking it
-                      hangs the app for a long time even on a small folder (the
-                      per-folder counting itself is cheap; the freeze is in the
-                      re-render, not yet root-caused). Re-enable once fixed.
-                      The compactNumbering state + per-folder numbering in
-                      renderPath are left intact so this is a one-line restore. */}
-                  {COMPACT_NUMBERING_TOGGLE_ENABLED && viewMode === 'compact' && (
+                  {folderLabelsAvailable && !collapseSearchToButton && (
                     <ToolbarBtn
-                      icon={ListOrdered}
-                      label={compactNumbering ? 'Hide numbers' : 'Number files (per folder)'}
-                      active={compactNumbering}
-                      onClick={() => setCompactNumbering(prev => !prev)}
+                      icon={Captions}
+                      label={hideFolderLabels ? 'Show folder titles' : 'Hide folder titles'}
+                      active={!hideFolderLabels}
+                      onClick={() => setHideFolderLabels(prev => !prev)}
                     />
                   )}
                   {/* File-info panel is desktop-only chrome: on iPhone the

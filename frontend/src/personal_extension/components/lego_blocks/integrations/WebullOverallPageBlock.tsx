@@ -1,9 +1,11 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Suspense, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { PrivateBuysSellsBlock } from '@/personal_extension/components/lego_blocks/units/privatePersonalBlock'
+import WebullStatementsPanelBlock from './WebullStatementsPanelBlock'
 import { Bar, BarChart, Cell, LabelList, Pie, PieChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis, type LabelProps } from 'recharts'
 import { useWebullOverallTrackRecordBlock } from '@/personal_extension/components/lego_blocks/hooks/useWebullTrackRecordBlock'
 import { F9TrackRowBlock, F9TrackShareBlock } from '@/personal_extension/components/lego_blocks/units/F9TrackRecordPartsBlock'
 import { f9SignedMoneyKBlock, WEBULL_SHORT_DATED_DAYS_BLOCK, type WebullOverallTrackRecordBlock } from '@/personal_extension/services/lego_blocks/units/webullTrackRecordBlock'
-import { F9FactRowBlock, F9PanelBlock, F9SectionLabelBlock, F9SegmentedBlock, F9_CHART_TOOLTIP_LABEL_STYLE_BLOCK, F9_CHART_TOOLTIP_STYLE_BLOCK } from '@/personal_extension/components/lego_blocks/units/F9NativeBlock'
+import { WorkspaceFactRowBlock, WorkspacePanelBlock, WorkspaceSectionLabelBlock, WorkspaceSegmentedBlock, WORKSPACE_CHART_TOOLTIP_LABEL_STYLE_BLOCK, WORKSPACE_CHART_TOOLTIP_STYLE_BLOCK } from '@/components/lego_blocks/units/ui/WorkspacePartsBlock'
 import { cn } from '@/lib/utils'
 
 // Overall Positions in F9's native layout: the header and allocation in the
@@ -66,6 +68,10 @@ interface WebullOverallPageBlockProps {
   onSelectTicker: (ticker: string) => void
   positionsActions?: ReactNode
   positionsSlot: ReactNode
+  /** Every closed position across companies, and how many */
+  closedSlot?: ReactNode
+  closedActions?: ReactNode
+  closedCount?: number
   positionCount: number
   footer?: ReactNode
 }
@@ -141,8 +147,8 @@ function OpenPlViewBlock({ legend, formatMoneyK, onSelectTicker }: {
             <ReferenceLine y={0} stroke="#D4D4D8" />
             <Tooltip
               cursor={{ fill: 'rgba(0,0,0,0.03)' }}
-              contentStyle={F9_CHART_TOOLTIP_STYLE_BLOCK}
-              labelStyle={F9_CHART_TOOLTIP_LABEL_STYLE_BLOCK}
+              contentStyle={WORKSPACE_CHART_TOOLTIP_STYLE_BLOCK}
+              labelStyle={WORKSPACE_CHART_TOOLTIP_LABEL_STYLE_BLOCK}
               formatter={(value) => [`${Number(value) >= 0 ? '+' : '−'}${formatMoneyK(Math.abs(Number(value)))}`, 'Open P/L']}
             />
             <Bar
@@ -261,13 +267,13 @@ function AllocationPanelBlock({ allocation, formatMoney, formatMoneyK, onSelectT
 }) {
   const [view, setView] = useState<AllocationViewBlock>('cost')
   return (
-    <F9PanelBlock className="flex flex-1 flex-col p-4">
+    <WorkspacePanelBlock className="flex flex-1 flex-col p-4">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <span className="flex items-baseline gap-2">
           <span className="text-[13px] font-semibold">Allocation</span>
           <span className="text-[13px] tabular-nums text-zinc-500 dark:text-zinc-400" title="Total cost of what is held">{formatMoney(allocation.total)}</span>
         </span>
-        <F9SegmentedBlock
+        <WorkspaceSegmentedBlock
           ariaLabel="Allocation view"
           value={view}
           onChange={setView}
@@ -277,7 +283,7 @@ function AllocationPanelBlock({ allocation, formatMoney, formatMoneyK, onSelectT
       {view === 'cost' && <CostViewBlock allocation={allocation} formatMoney={formatMoney} formatMoneyK={formatMoneyK} onSelectTicker={onSelectTicker} />}
       {view === 'pl' && <OpenPlViewBlock legend={allocation.legend} formatMoneyK={formatMoneyK} onSelectTicker={onSelectTicker} />}
       {view === 'expiry' && <ExpiryViewBlock optionExpiries={allocation.optionExpiries} total={allocation.total} formatMoneyK={formatMoneyK} onSelectTicker={onSelectTicker} />}
-    </F9PanelBlock>
+    </WorkspacePanelBlock>
   )
 }
 
@@ -291,18 +297,45 @@ function CostViewBlock({ allocation, formatMoney, formatMoneyK, onSelectTicker }
   const { slices, total, legend } = allocation
   // The list fills the panel's height; trim it to whole rows so none sits cut in half.
   const listRef = useRef<HTMLOListElement>(null)
+  // The panel's own width, not the window's, decides the layout: the sidebar and
+  // the side column take a varying share of the window. Wide: donut, legend and
+  // the money split in a row. Medium: a smaller donut beside the legend, the split
+  // as three figures underneath. Narrow: stacked. The legend always gets room for
+  // its columns (it still gives way, column by column, if squeezed further).
+  const shellRef = useRef<HTMLDivElement>(null)
+  const [size, setSize] = useState<'wide' | 'medium' | 'narrow'>('wide')
+  useLayoutEffect(() => {
+    const shell = shellRef.current
+    if (!shell) return
+    const measure = () => {
+      const w = shell.getBoundingClientRect().width
+      setSize(w >= 1020 ? 'wide' : w >= 700 ? 'medium' : 'narrow')
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(shell)
+    return () => observer.disconnect()
+  }, [])
   const [listHeight, setListHeight] = useState<number | null>(null)
+  // How many columns a row has room for. The rows' columns are fixed widths (so
+  // they line up), and the list hides what overflows sideways: in a narrow
+  // window the bar, then P/L, then the amount give way, rather than all of
+  // them being cut off with only the tickers left.
+  const [fit, setFit] = useState<'full' | 'noBar' | 'share' | 'ticker'>('full')
   useLayoutEffect(() => {
     const list = listRef.current
     const frame = list?.parentElement
     if (!list || !frame) return
-    const fit = () => {
+    const measure = () => {
       const row = list.firstElementChild?.getBoundingClientRect().height ?? 0
-      const available = frame.getBoundingClientRect().height
+      const box = frame.getBoundingClientRect()
+      const available = box.height
       setListHeight(row > 0 && available > 0 ? Math.floor(available / row) * row : null)
+      const w = box.width
+      setFit(w >= 380 ? 'full' : w >= 300 ? 'noBar' : w >= 230 ? 'share' : 'ticker')
     }
-    fit()
-    const observer = new ResizeObserver(fit)
+    measure()
+    const observer = new ResizeObserver(measure)
     observer.observe(frame)
     return () => observer.disconnect()
   }, [legend.length])
@@ -344,7 +377,8 @@ function CostViewBlock({ allocation, formatMoney, formatMoneyK, onSelectTicker }
     const { cx, cy, midAngle, outerRadius, payload } = props
     if (cx === undefined || cy === undefined || midAngle === undefined || outerRadius === undefined || !payload || !payload.isFirstForTicker) return null
     const share = shareByTicker.get(payload.ticker) ?? 0
-    if (share < 2.5) return null
+    // The smaller donut has less room around it: only the bigger slices are labelled.
+    if (share < (size === 'medium' ? 4 : 2.5)) return null
     const radians = (-midAngle * Math.PI) / 180
     const x = cx + (outerRadius + 14) * Math.cos(radians)
     const y = cy + (outerRadius + 14) * Math.sin(radians)
@@ -357,17 +391,24 @@ function CostViewBlock({ allocation, formatMoney, formatMoneyK, onSelectTicker }
     )
   }
   return (
-    <div className="flex flex-1 flex-col">
-      <div className="flex flex-1 flex-col gap-5 md:flex-row md:items-stretch md:justify-center md:gap-12">
-        <div className="relative mx-auto h-[260px] w-[320px] shrink-0 md:mx-0 md:self-center">
+    <div ref={shellRef} className="flex flex-1 flex-col">
+      <div className={cn(
+        'flex flex-1',
+        size === 'wide' ? 'flex-row items-stretch justify-center gap-12'
+          : size === 'medium' ? 'flex-row flex-wrap items-stretch gap-x-8 gap-y-5' : 'flex-col gap-5',
+      )}>
+        <div className={cn(
+          'relative shrink-0',
+          size === 'wide' ? 'h-[260px] w-[320px] self-center' : size === 'medium' ? 'h-[210px] w-[290px] self-center' : 'mx-auto h-[240px] w-[300px]',
+        )}>
           <ResponsiveContainer width="100%" height="100%">
             <PieChart>
               <Pie
                 data={slices}
                 dataKey="value"
                 nameKey="key"
-                innerRadius={66}
-                outerRadius={100}
+                innerRadius={size === 'medium' ? 50 : 66}
+                outerRadius={size === 'medium' ? 76 : 100}
                 label={renderSliceLabel}
                 labelLine={false}
                 paddingAngle={0}
@@ -385,8 +426,8 @@ function CostViewBlock({ allocation, formatMoney, formatMoneyK, onSelectTicker }
               </Pie>
               <Tooltip
                 cursor={false}
-                contentStyle={F9_CHART_TOOLTIP_STYLE_BLOCK}
-                labelStyle={F9_CHART_TOOLTIP_LABEL_STYLE_BLOCK}
+                contentStyle={WORKSPACE_CHART_TOOLTIP_STYLE_BLOCK}
+                labelStyle={WORKSPACE_CHART_TOOLTIP_LABEL_STYLE_BLOCK}
                 formatter={(value, _name, item) => {
                   const numeric = typeof value === 'number' ? value : Number(value)
                   const share = total > 0 ? (numeric / total) * 100 : 0
@@ -397,22 +438,28 @@ function CostViewBlock({ allocation, formatMoney, formatMoneyK, onSelectTicker }
             </PieChart>
           </ResponsiveContainer>
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
-            <span className="text-[11px] text-zinc-500 dark:text-zinc-400">90% of cost in</span>
-            <span className="text-[15px] font-semibold tabular-nums">{concentration} {concentration === 1 ? 'business' : 'businesses'}</span>
-            <span className="text-[11px] text-zinc-400">of {legend.length}</span>
+            {/* Sized to the hole: the medium donut's is a third smaller */}
+            <span className={cn('text-zinc-500 dark:text-zinc-400', size === 'medium' ? 'text-[10px]' : 'text-[11px]')}>90% of cost in</span>
+            <span className={cn('font-semibold tabular-nums', size === 'medium' ? 'text-[12.5px]' : 'text-[15px]')}>{concentration} {concentration === 1 ? 'business' : 'businesses'}</span>
+            <span className={cn('text-zinc-400', size === 'medium' ? 'text-[10px]' : 'text-[11px]')}>of {legend.length}</span>
           </div>
         </div>
 
         {/* The list fills the panel's height (set by the side column) and scrolls inside it,
             rather than leaving the panel half empty or stretching it. */}
-        <div className="relative min-w-0 md:max-w-[34rem] md:flex-1">
-        <ol ref={listRef} style={listHeight ? { height: listHeight } : undefined} className="max-h-[260px] overflow-y-auto overflow-x-hidden pr-1 [scrollbar-width:thin] md:absolute md:inset-x-0 md:top-0 md:max-h-none">
+        <div className={cn('relative min-w-0', size === 'wide' ? 'max-w-[34rem] flex-1' : size === 'medium' ? 'flex-1 basis-[24rem]' : '')}>
+        <ol ref={listRef} style={size !== 'narrow' && listHeight ? { height: listHeight } : undefined} className={cn('overflow-y-auto overflow-x-hidden pr-1 [scrollbar-width:thin]', size === 'narrow' ? 'max-h-[260px]' : 'absolute inset-x-0 top-0')}>
           {legend.map(entry => (
             <li key={entry.ticker}>
               <button
                 type="button"
                 onClick={() => onSelectTicker(entry.ticker)}
-                className="ltm-motion-fast grid w-full grid-cols-[4.5rem_minmax(4rem,12rem)_3.25rem_4rem_4rem] items-center gap-3 rounded-md px-2 py-1.5 text-left text-[12px] tabular-nums transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/60"
+                className={cn(
+                  'ltm-motion-fast grid w-full items-center gap-3 rounded-md px-2 py-1.5 text-left text-[12px] tabular-nums transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/60',
+                  fit === 'full' ? 'grid-cols-[4.5rem_minmax(4rem,12rem)_3.25rem_4rem_4rem]'
+                    : fit === 'noBar' ? 'grid-cols-[4.5rem_3.25rem_4rem_4rem]'
+                      : fit === 'share' ? 'grid-cols-[4.5rem_3.25rem_4rem]' : 'grid-cols-[minmax(0,1fr)_3.25rem]',
+                )}
                 title={entry.option > 0 ? (entry.stock > 0 ? 'Stock and options' : 'Options only') : 'Stock'}
               >
                 <span className="flex min-w-0 items-center gap-2">
@@ -420,25 +467,29 @@ function CostViewBlock({ allocation, formatMoney, formatMoneyK, onSelectTicker }
                   <span className="truncate font-medium">{entry.ticker}</span>
                 </span>
                 {/* Stock part solid, options part lighter, against the largest holding */}
-                <span className="flex h-1.5 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
+                {fit === 'full' && <span className="flex h-1.5 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
                   <span style={{ width: `${largest > 0 ? (entry.stock / entry.total) * (entry.share / largest) * 100 : 0}%`, backgroundColor: entry.color }} />
                   <span style={{ width: `${largest > 0 ? (entry.option / entry.total) * (entry.share / largest) * 100 : 0}%`, backgroundColor: entry.color, opacity: 0.45 }} />
-                </span>
+                </span>}
                 <span className="text-right text-zinc-500 dark:text-zinc-400">{entry.share.toFixed(1)}%</span>
-                <span className="text-right">{formatMoneyK(entry.total)}</span>
-                <span className={cn(
+                {fit !== 'ticker' && <span className="text-right">{formatMoneyK(entry.total)}</span>}
+                {(fit === 'full' || fit === 'noBar') && <span className={cn(
                   'text-right',
                   entry.plPercent === null ? 'text-zinc-400' : entry.plPercent >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400',
                 )}>
                   {entry.plPercent === null ? '—' : `${entry.plPercent >= 0 ? '+' : ''}${entry.plPercent.toFixed(1)}%`}
-                </span>
+                </span>}
               </button>
             </li>
           ))}
         </ol>
         </div>
         {/* What kind of money the allocation is: shares, and options by time left */}
-        <dl className="w-full shrink-0 space-y-3 border-zinc-200/80 text-[12px] md:w-[12.5rem] md:self-center md:border-l md:pl-6 dark:border-zinc-800">
+        <dl className={cn(
+          'shrink-0 border-zinc-200/80 text-[12px] dark:border-zinc-800',
+          size === 'wide' ? 'w-[12.5rem] space-y-3 self-center border-l pl-6'
+            : size === 'medium' ? 'grid basis-full grid-cols-3 gap-6 border-t pt-4' : 'w-full space-y-3 border-t pt-4',
+        )}>
           {summary.map(item => (
             <div key={item.label}>
               <dt className="flex items-center gap-1.5 text-zinc-500 dark:text-zinc-400">
@@ -504,12 +555,18 @@ function TrackBusinessListBlock({ title, entries, total, onSelectTicker }: {
   )
 }
 
-function TrackRecordSectionBlock({ record, reportPath, onOpenFile, onSelectTicker }: {
+function TrackRecordSectionBlock({ record, reportPath, onOpenFile, onSelectTicker, executionRoot }: {
+  executionRoot: string | null
   record: WebullOverallTrackRecordBlock
   reportPath: string | null
   onOpenFile: (path: string) => void
   onSelectTicker: (ticker: string) => void
 }) {
+  // Track record, or the statements it is read from (where a new one is added).
+  const [tab, setTab] = useState<'record' | 'statements'>('record')
+  const tabs = executionRoot ? (
+    <WorkspaceSegmentedBlock ariaLabel="Track record or statements" value={tab} onChange={setTab} options={[{ value: 'record' as const, label: 'Results' }, { value: 'statements' as const, label: 'Statements' }]} />
+  ) : null
   // Room under the lowest and above the highest bar so value labels clear the axis.
   const values = record.byYear.flatMap(year => [year.shortDated, year.longerDated])
   const low = Math.min(0, ...values)
@@ -546,21 +603,30 @@ function TrackRecordSectionBlock({ record, reportPath, onOpenFile, onSelectTicke
     )
   }
   const through = new Date(`${record.throughStatement}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+  if (tab === 'statements' && executionRoot) {
+    return (
+      <section className="min-w-0 lg:col-span-2">
+        <WorkspaceSectionLabelBlock trailing={tabs}>Track record</WorkspaceSectionLabelBlock>
+        <WebullStatementsPanelBlock executionRoot={executionRoot} onOpenFile={onOpenFile} />
+      </section>
+    )
+  }
   return (
     <section className="min-w-0 lg:col-span-2">
-      <F9SectionLabelBlock
+      <WorkspaceSectionLabelBlock
         trailing={(
           <span className="flex items-center gap-3 text-xs">
-            <span className="text-zinc-400" title="From the Webull statements; re-run webull_statements_to_csv.py for newer ones">through {through}</span>
+            <span className="text-zinc-400" title="From the Webull statements; add newer ones under Statements">through {through}</span>
             {reportPath && (
               <button type="button" onClick={() => onOpenFile(reportPath)} className="text-sky-600 hover:text-sky-700 dark:text-sky-400">Full history ›</button>
             )}
+            {tabs}
           </span>
         )}
       >
         Track record
-      </F9SectionLabelBlock>
-      <F9PanelBlock className="grid gap-6 p-5 text-[13px] lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-0">
+      </WorkspaceSectionLabelBlock>
+      <WorkspacePanelBlock className="grid gap-6 p-5 text-[13px] lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-0">
         <div className="divide-y divide-zinc-200/70 dark:divide-zinc-800">
           <div className="flex items-baseline justify-between gap-3 pb-2">
             <span className="font-semibold">Total</span>
@@ -604,8 +670,8 @@ function TrackRecordSectionBlock({ record, reportPath, onOpenFile, onSelectTicke
                 <ReferenceLine y={0} stroke="#D4D4D8" />
                 <Tooltip
                   cursor={{ fill: 'rgba(0,0,0,0.03)' }}
-                  contentStyle={F9_CHART_TOOLTIP_STYLE_BLOCK}
-                  labelStyle={F9_CHART_TOOLTIP_LABEL_STYLE_BLOCK}
+                  contentStyle={WORKSPACE_CHART_TOOLTIP_STYLE_BLOCK}
+                  labelStyle={WORKSPACE_CHART_TOOLTIP_LABEL_STYLE_BLOCK}
                   formatter={(value, name) => [f9SignedMoneyKBlock(Number(value)), name === 'shortDated' ? 'Short-dated' : 'Longer-dated']}
                 />
                 <Bar dataKey="shortDated" fill={TRACK_SHORT_COLOR_BLOCK} radius={[3, 3, 3, 3]} isAnimationActive={false}>
@@ -618,7 +684,7 @@ function TrackRecordSectionBlock({ record, reportPath, onOpenFile, onSelectTicke
             </ResponsiveContainer>
           </div>
         </div>
-      </F9PanelBlock>
+      </WorkspacePanelBlock>
     </section>
   )
 }
@@ -636,10 +702,14 @@ export default function WebullOverallPageBlock({
   onSelectTicker,
   positionsActions,
   positionsSlot,
+  closedSlot,
+  closedActions,
+  closedCount = 0,
   positionCount,
   footer,
 }: WebullOverallPageBlockProps) {
   const { record: trackRecord, reportPath } = useWebullOverallTrackRecordBlock(executionRoot)
+  const [tab, setTab] = useState<'positions' | 'closed' | 'trades'>('positions')
   const subline = [
     `${accountCount || '—'} ${accountCount === 1 ? 'account' : 'accounts'}`,
     companyCount > 0 ? `${companyCount} ${companyCount === 1 ? 'company' : 'companies'} indexed` : null,
@@ -659,37 +729,62 @@ export default function WebullOverallPageBlock({
         </header>
         {allocation
           ? <AllocationPanelBlock allocation={allocation} formatMoney={formatMoney} formatMoneyK={formatMoneyK} onSelectTicker={onSelectTicker} />
-          : <F9PanelBlock className="flex flex-1 items-center justify-center p-8 text-sm text-zinc-500">No allocation yet: nothing held at cost.</F9PanelBlock>}
+          : <WorkspacePanelBlock className="flex flex-1 items-center justify-center p-8 text-sm text-zinc-500">No allocation yet: nothing held at cost.</WorkspacePanelBlock>}
       </div>
 
       <div className="flex min-w-0 flex-col gap-4 lg:col-start-2 lg:row-start-1">
-        <F9PanelBlock className="px-5 pb-3 pt-[18px] text-[13px]">
+        <WorkspacePanelBlock className="px-5 pb-3 pt-[18px] text-[13px]">
           <p className="font-semibold">Value</p>
           <p className="mt-2.5 text-2xl font-semibold tabular-nums">{value.overallValue}</p>
           <p className="mb-1.5 mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">Overall value · across {accountCount || '—'} {accountCount === 1 ? 'account' : 'accounts'}</p>
-          <F9FactRowBlock divided label="Invested" value={value.invested} sub={value.investedShare !== null ? `${value.investedShare.toFixed(1)}% of value` : undefined} />
-          <F9FactRowBlock
+          <WorkspaceFactRowBlock divided label="Invested" value={value.invested} sub={value.investedShare !== null ? `${value.investedShare.toFixed(1)}% of value` : undefined} />
+          <WorkspaceFactRowBlock
             label="Cash & equivalents"
             value={value.cash}
             sub={[value.cashShare !== null ? `${value.cashShare.toFixed(1)}% of value` : null, value.cashNote].filter(Boolean).join(' · ') || undefined}
           />
-          {allocation && <F9FactRowBlock divided label="Allocated at cost" value={formatMoney(allocation.total)} sub={`${allocation.legend.length} businesses`} />}
-        </F9PanelBlock>
+          {allocation && <WorkspaceFactRowBlock divided label="Allocated at cost" value={formatMoney(allocation.total)} sub={`${allocation.legend.length} businesses`} />}
+        </WorkspacePanelBlock>
         {accounts.length > 0 && (
-          <F9PanelBlock className="px-4 py-3.5 text-[13px]">
+          <WorkspacePanelBlock className="px-4 py-3.5 text-[13px]">
             <p className="mb-1 font-semibold">Accounts</p>
             {accounts.map((account, index) => (
-              <F9FactRowBlock key={`${account.label}-${index}`} divided={index > 0} label={account.label} value={<span className="text-xs font-normal">{account.detail}</span>} />
+              <WorkspaceFactRowBlock key={`${account.label}-${index}`} divided={index > 0} label={account.label} value={<span className="text-xs font-normal">{account.detail}</span>} />
             ))}
-          </F9PanelBlock>
+          </WorkspacePanelBlock>
         )}
       </div>
 
-      {trackRecord && <TrackRecordSectionBlock record={trackRecord} reportPath={reportPath} onOpenFile={onOpenFile} onSelectTicker={onSelectTicker} />}
+      {trackRecord && <TrackRecordSectionBlock record={trackRecord} reportPath={reportPath} onOpenFile={onOpenFile} onSelectTicker={onSelectTicker} executionRoot={executionRoot} />}
 
       <section className="min-w-0 lg:col-span-2">
-        <F9SectionLabelBlock trailing={positionsActions}>Positions · {positionCount}</F9SectionLabelBlock>
-        {positionsSlot}
+        {PrivateBuysSellsBlock && executionRoot ? (
+          <>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <WorkspaceSegmentedBlock
+                ariaLabel="Positions or buys and sells"
+                value={tab}
+                onChange={setTab}
+                options={[
+                  { value: 'positions' as const, label: 'Positions', count: positionCount },
+                  ...(closedSlot && closedCount > 0 ? [{ value: 'closed' as const, label: 'Closed', count: closedCount }] : []),
+                  { value: 'trades' as const, label: 'Buys and sells' },
+                ]}
+              />
+              {tab === 'positions' ? positionsActions : tab === 'closed' ? closedActions : null}
+            </div>
+            {tab === 'positions' ? positionsSlot : tab === 'closed' ? closedSlot : (
+              <Suspense fallback={null}>
+                <PrivateBuysSellsBlock executionRoot={executionRoot} onOpenFile={onOpenFile} />
+              </Suspense>
+            )}
+          </>
+        ) : (
+          <>
+            <WorkspaceSectionLabelBlock trailing={positionsActions}>Positions · {positionCount}</WorkspaceSectionLabelBlock>
+            {positionsSlot}
+          </>
+        )}
       </section>
     </div>
   )

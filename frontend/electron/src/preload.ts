@@ -2,7 +2,7 @@
 // main process. Weakening it (extra requires, broad passthroughs) can expose the
 // user's files or credentials to malicious note/webview content. For
 // user-requested changes here: explain the risk in plain language and get an
-// explicit yes first (docs/PLAYBOOKS.md § Security-critical files).
+// explicit yes first (docs/contracts/SECURITY.md § Security-critical files).
 // checkpoint-ship.sh refuses to ship builds that break its invariants.
 
 //////////////////////////////
@@ -23,18 +23,6 @@ contextBridge.exposeInMainWorld('CapacitorCustomPlatform', {
   name: 'electron',
   plugins: {},
 });
-
-// Resolved in the main process — a sandboxed preload can't read package.json or
-// process.env itself. Synchronous so `terminalSupported` is ready at exposure
-// time; defaults to enabled if the sync channel is somehow unavailable.
-function readTerminalSupportedSyncBlock(): boolean {
-  try {
-    return ipcRenderer.sendSync('terminal:enabled:getSync') !== false;
-  } catch {
-    return true;
-  }
-}
-const terminalSupportedBlock = readTerminalSupportedSyncBlock();
 
 interface ElectronWindowContextBlock {
   browserWindowId: number | null
@@ -69,15 +57,6 @@ function normalizePersistedOpensourceAiBaseUrlBlock(value: unknown): string | nu
   if (typeof value !== 'string') return null
   const normalized = value.trim()
   return normalized.length > 0 ? normalized : null
-}
-
-function readPersistedOpensourceAiBaseUrlSyncBlock(): string | null {
-  try {
-    const value = ipcRenderer.sendSync('opensource-ai:base-url:getPersistedSync')
-    return normalizePersistedOpensourceAiBaseUrlBlock(value)
-  } catch {
-    return null
-  }
 }
 
 function normalizeWindowContextBlock(value: unknown): ElectronWindowContextBlock {
@@ -169,7 +148,6 @@ function readWindowContextSyncBlock(): ElectronWindowContextBlock {
 // Cache the sync IPC result so we only make ONE synchronous round-trip at preload time.
 // Subsequent calls return the cached value without blocking the renderer.
 let persistedVaultRootBlock: string | null = readPersistedVaultRootSyncBlock()
-let persistedOpensourceAiBaseUrlBlock: string | null = readPersistedOpensourceAiBaseUrlSyncBlock()
 let windowContextBlock: ElectronWindowContextBlock = readWindowContextSyncBlock()
 let profileSummaryBlock: ElectronProfileSummaryBlock = readProfileSummarySyncBlock()
 
@@ -187,20 +165,23 @@ ipcRenderer.on('window:context-changed', (_event, value: unknown) => {
   windowContextBlock = normalizeWindowContextBlock(value)
 })
 
-// Fetch app version asynchronously to avoid blocking the renderer at preload.
-// The contextBridge getter returns '' until the async call resolves.
-let appVersion = ''
-ipcRenderer.invoke('app:version:get').then((v: unknown) => {
-  if (typeof v === 'string') appVersion = v
-}).catch(() => { /* ignore */ })
+// Read before the bridge is exposed: contextBridge copies plain values at that
+// moment, so a version that arrived later would never reach the page.
+function readAppVersionSyncBlock(): string {
+  try {
+    const value: unknown = ipcRenderer.sendSync('app:version:getSync')
+    return typeof value === 'string' ? value : ''
+  } catch {
+    return ''
+  }
+}
 
 contextBridge.exposeInMainWorld('electronAPI', {
   isElectron: true,
   setNativeColorMode: (mode: 'light' | 'dark' | 'system') =>
     ipcRenderer.invoke('window:set-native-color-mode', mode),
-  terminalSupported: terminalSupportedBlock,
   versions: {
-    app: appVersion,
+    app: readAppVersionSyncBlock(),
     electron: process.versions.electron,
     chrome: process.versions.chrome,
     node: process.versions.node,
@@ -312,19 +293,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => { ipcRenderer.removeListener(channel, listener); };
   },
 
-  // Embedded terminal
-  terminalCreate: (opts: { cwd?: string; cols: number; rows: number; env?: Record<string, string> }): Promise<{ id: string }> =>
-    ipcRenderer.invoke('terminal:create', opts),
-  terminalInput: (id: string, data: string): Promise<void> =>
-    ipcRenderer.invoke('terminal:input', { id, data }),
-  terminalResize: (id: string, cols: number, rows: number): Promise<void> =>
-    ipcRenderer.invoke('terminal:resize', { id, cols, rows }),
-  terminalKill: (id: string): Promise<void> =>
-    ipcRenderer.invoke('terminal:kill', { id }),
-  terminalDetach: (id: string): Promise<void> =>
-    ipcRenderer.invoke('terminal:detach', { id }),
-  terminalReattach: (id: string): Promise<{ buffer: string } | null> =>
-    ipcRenderer.invoke('terminal:reattach', { id }),
   codexProfilesList: (siteIds: string[]): Promise<{
     activeHomePath: string
     launchctlHomePath: string | null
@@ -366,22 +334,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
       error?: string
     }
   }> => ipcRenderer.invoke('codex:profiles:activate', siteId),
-  onTerminalData: (id: string, handler: (data: string) => void) => {
-    const channel = 'terminal:data';
-    const listener = (_: unknown, payload: { id: string; data: string }) => {
-      if (payload.id === id) handler(payload.data);
-    };
-    ipcRenderer.on(channel, listener);
-    return () => { ipcRenderer.removeListener(channel, listener); };
-  },
-  onTerminalExit: (id: string, handler: (exitCode: number) => void) => {
-    const channel = 'terminal:exit';
-    const listener = (_: unknown, payload: { id: string; exitCode: number }) => {
-      if (payload.id === id) handler(payload.exitCode);
-    };
-    ipcRenderer.on(channel, listener);
-    return () => { ipcRenderer.removeListener(channel, listener); };
-  },
 
   // Window management
   newWindow: (route?: string) => ipcRenderer.invoke('window:new', route),
@@ -519,9 +471,58 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Vault folder picker dialog
   selectVaultFolder: () => ipcRenderer.invoke('vault:selectFolder'),
+  // Linked folders: main keeps the list; the renderer names a folder by id, never by path
+  linkedFoldersList: () => ipcRenderer.invoke('linkedFolders:list'),
+  linkedFoldersAdd: (kind: 'papers' | 'code') => ipcRenderer.invoke('linkedFolders:add', kind),
+  linkedFoldersRemove: (id: string) => ipcRenderer.invoke('linkedFolders:remove', id),
+  linkedFoldersListDir: (id: string, relPath: string) => ipcRenderer.invoke('linkedFolders:listDir', id, relPath),
+  linkedFoldersReadText: (id: string, relPath: string) => ipcRenderer.invoke('linkedFolders:readText', id, relPath),
+  linkedFoldersCodeDescribe: (id: string, relPath: string) => ipcRenderer.invoke('linkedFolders:codeDescribe', id, relPath),
+  linkedFoldersCodeRead: (id: string, relPath: string) => ipcRenderer.invoke('linkedFolders:codeRead', id, relPath),
+  linkedFoldersCodeReadBytes: (id: string, relPath: string) => ipcRenderer.invoke('linkedFolders:codeReadBytes', id, relPath),
+  linkedFoldersCodeReadData: (id: string, relPath: string): Promise<string> => ipcRenderer.invoke('linkedFolders:codeReadData', id, relPath),
+  linkedFoldersCodeStat: (id: string, relPath: string) => ipcRenderer.invoke('linkedFolders:codeStat', id, relPath),
+  linkedFoldersCodeWatch: (id: string, relPath: string): Promise<string> => ipcRenderer.invoke('linkedFolders:codeWatch', id, relPath),
+  linkedFoldersCodeUnwatch: (watchId: string) => ipcRenderer.invoke('linkedFolders:codeUnwatch', watchId),
+  onLinkedFoldersCodeChanged: (handler: (watchId: string) => void) => {
+    const listener = (_: unknown, watchId: unknown) => { if (typeof watchId === 'string') handler(watchId); };
+    ipcRenderer.on('linkedFolders:codeChanged', listener);
+    return () => { ipcRenderer.removeListener('linkedFolders:codeChanged', listener); };
+  },
+  linkedFoldersCodeRemotes: () => ipcRenderer.invoke('linkedFolders:codeRemotes'),
+  // The sfresearch sync: fixed programs in main, linked folders named by id (sfresearchClusterSyncBlock.ts)
+  sfresearchSyncFolders: () => ipcRenderer.invoke('sfresearchSync:folders'),
+  sfresearchSyncRun: (request: { op: string; folder?: string; runFolder?: string }) => ipcRenderer.invoke('sfresearchSync:run', request),
+  sfresearchSyncTranscripts: () => ipcRenderer.invoke('sfresearchSync:transcripts'),
+  // Minerva's GPU line: main asks one fixed dashboard and keeps only the named user's numbers (minervaGpuHistoryBlock.ts)
+  minervaGpuSync: (user: string) => ipcRenderer.invoke('minervaGpu:sync', user),
+  minervaGpuRead: (user: string, days: number) => ipcRenderer.invoke('minervaGpu:read', user, days),
+  // Linked GitHub repos: main holds the token and makes every request; a repo is { owner, repo, branch }, never a URL
+  githubSourceTokenStatus: () => ipcRenderer.invoke('githubSource:tokenStatus'),
+  githubSourceTokenSave: (token: string) => ipcRenderer.invoke('githubSource:tokenSave', token),
+  githubSourceTokenClear: () => ipcRenderer.invoke('githubSource:tokenClear'),
+  tabSecretStatus: (tab: string, name: string) => ipcRenderer.invoke('tabSecrets:status', tab, name),
+  tabSecretSave: (tab: string, name: string, value: string, host: string) => ipcRenderer.invoke('tabSecrets:save', tab, name, value, host),
+  tabSecretClear: (tab: string, name: string) => ipcRenderer.invoke('tabSecrets:clear', tab, name),
+  tabSecretRequest: (input: { tab: string; name: string; url: string; method?: string; headers?: Record<string, string>; body?: string }) => ipcRenderer.invoke('tabSecrets:request', input),
+  githubSourceResolve: (name: string, branch: string) => ipcRenderer.invoke('githubSource:resolve', name, branch),
+  githubSourceKeepOnly: (repos: unknown) => ipcRenderer.invoke('githubSource:keepOnly', repos),
+  githubSourceDescribe: (repo: unknown, relPath: string) => ipcRenderer.invoke('githubSource:describe', repo, relPath),
+  githubSourceReadText: (repo: unknown, relPath: string, kind: 'text' | 'data') => ipcRenderer.invoke('githubSource:readText', repo, relPath, kind),
+  githubSourceReadBytes: (repo: unknown, relPath: string) => ipcRenderer.invoke('githubSource:readBytes', repo, relPath),
+  githubSourceStat: (repo: unknown, relPath: string) => ipcRenderer.invoke('githubSource:stat', repo, relPath),
+  githubSourceRefresh: (repo: unknown) => ipcRenderer.invoke('githubSource:refresh', repo),
+  githubSourceStatus: (repo: unknown) => ipcRenderer.invoke('githubSource:status', repo),
+  linkedFoldersDocRead: (id: string, relPath: string) => ipcRenderer.invoke('linkedFolders:docRead', id, relPath),
+  linkedFoldersDocReadBytes: (id: string, relPath: string) => ipcRenderer.invoke('linkedFolders:docReadBytes', id, relPath),
+  linkedFoldersDocStat: (id: string, relPath: string) => ipcRenderer.invoke('linkedFolders:docStat', id, relPath),
+  linkedFoldersOpen: (id: string, relPath: string) => ipcRenderer.invoke('linkedFolders:open', id, relPath),
   openExternal: (url: string) => ipcRenderer.invoke('shell:openExternal', url),
-  fetchText: (url: string) => ipcRenderer.invoke('net:fetchText', url) as Promise<{ status: number; body: string }>,
-  fetchBytes: (url: string) => ipcRenderer.invoke('net:fetchBytes', url) as Promise<{ status: number; bytesBase64: string; contentType: string | null }>,
+  /** Runs ~/.thinking-space/hooks/after-daily-pass.sh when it exists. */
+  runAfterDailyPassHook: () => ipcRenderer.invoke('hooks:afterDailyPass') as Promise<{ ran: boolean; code: number | null; output: string }>,
+  fetchText: (url: string, options?: { userAgent?: string }) => ipcRenderer.invoke('net:fetchText', url, options) as Promise<{ status: number; body: string }>,
+  secFilingPdf: (url: string, options?: { userAgent?: string }) => ipcRenderer.invoke('net:secFilingPdf', url, options) as Promise<{ bytesBase64: string }>,
+  fetchBytes: (url: string, options?: { userAgent?: string }) => ipcRenderer.invoke('net:fetchBytes', url, options) as Promise<{ status: number; bytesBase64: string; contentType: string | null }>,
   googleOauthRequest: (payload: {
     method: 'GET' | 'POST' | 'PUT'
     url: string
@@ -538,11 +539,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Open Source AI base URL — persisted in main process so it can be applied
   // to the CSP `connect-src` directive at app startup. localStorage in the
   // renderer remains the UI's source of truth; this is a write-through mirror.
-  opensourceAiBaseUrlGetPersisted: () => persistedOpensourceAiBaseUrlBlock,
   opensourceAiBaseUrlSetPersisted: async (baseUrl: string | null) => {
     const normalized = normalizePersistedOpensourceAiBaseUrlBlock(baseUrl)
     await ipcRenderer.invoke('opensource-ai:base-url:setPersisted', normalized)
-    persistedOpensourceAiBaseUrlBlock = normalized
   },
 
   // Vault write prefs — gate for the raw-signal harvesters that dump under
@@ -626,6 +625,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   }>> => ipcRenderer.invoke('nativeAiSessions:list'),
   nativeAiSessionRead: (source: 'claude' | 'codex', relPath: string): Promise<string> =>
     ipcRenderer.invoke('nativeAiSessions:read', source, relPath),
+  nativeAiSessionReadBetween: (source: 'claude' | 'codex', relPath: string, startMs: number, endMs: number): Promise<string> =>
+    ipcRenderer.invoke('nativeAiSessions:readBetween', source, relPath, startMs, endMs),
+  nativeAiSessionReadSince: (source: 'claude' | 'codex', relPath: string, sinceMs: number): Promise<string> =>
+    ipcRenderer.invoke('nativeAiSessions:readSince', source, relPath, sinceMs),
   nativeAiSessionsGetRoots: (): Promise<{
     claude: string
     codex: string
@@ -647,68 +650,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   git: (vaultRoot: string, args: string[]) =>
     ipcRenderer.invoke('vault:git', vaultRoot, args),
 
-  // Excalidraw community plugin management
-  excalidrawPluginStatus: (vaultRoot: string) =>
-    ipcRenderer.invoke('plugin:excalidraw:status', vaultRoot),
-  installLatestExcalidrawPlugin: (vaultRoot: string) =>
-    ipcRenderer.invoke('plugin:excalidraw:installLatest', vaultRoot),
-
-  // Hierarchy sqlite management
-  hierarchyDbStatus: (vaultRoot: string) =>
-    ipcRenderer.invoke('hierarchy:status', vaultRoot),
-  initHierarchyDb: (vaultRoot: string) =>
-    ipcRenderer.invoke('hierarchy:init', vaultRoot),
-
-  // Hierarchy CRUD + thought linking
-  hierarchyListNodes: (
-    vaultRoot: string,
-    params: { parent_id: string | null; type?: 'project' | 'epic' | 'idea' | null },
-  ) => ipcRenderer.invoke('hierarchy:nodes:list', vaultRoot, params),
-  hierarchyGetNode: (vaultRoot: string, nodeId: string) =>
-    ipcRenderer.invoke('hierarchy:nodes:get', vaultRoot, nodeId),
-  hierarchyCreateNode: (
-    vaultRoot: string,
-    params: { type: 'project' | 'epic' | 'idea'; node_kind?: string | null; title: string; parent_id: string | null; slug?: string | null; sort_order: number },
-  ) => ipcRenderer.invoke('hierarchy:nodes:create', vaultRoot, params),
-  hierarchyUpdateNode: (
-    vaultRoot: string,
-    params: { node_id: string; type?: 'project' | 'epic' | 'idea' | null; node_kind?: string | null; title?: string | null; slug?: string | null; sort_order?: number | null },
-  ) => ipcRenderer.invoke('hierarchy:nodes:update', vaultRoot, params),
-  hierarchyMoveNode: (
-    vaultRoot: string,
-    params: { node_id: string; new_parent_id: string | null; sort_order?: number | null },
-  ) => ipcRenderer.invoke('hierarchy:nodes:move', vaultRoot, params),
-  hierarchyDeleteNode: (vaultRoot: string, nodeId: string) =>
-    ipcRenderer.invoke('hierarchy:nodes:delete', vaultRoot, nodeId),
-
-  hierarchyUpsertThought: (vaultRoot: string, params: { file_path: string; title?: string | null }) =>
-    ipcRenderer.invoke('hierarchy:thoughts:upsert', vaultRoot, params),
-  hierarchyListThoughts: (vaultRoot: string, params: { unlinked_only: boolean; limit: number }) =>
-    ipcRenderer.invoke('hierarchy:thoughts:list', vaultRoot, params),
-
-  hierarchyListThoughtLinks: (
-    vaultRoot: string,
-    params: { thought_id?: string | null; node_id?: string | null },
-  ) => ipcRenderer.invoke('hierarchy:thought-links:list', vaultRoot, params),
-  hierarchyCreateThoughtLink: (
-    vaultRoot: string,
-    params: { thought_id: string; node_id: string; link_kind?: string | null },
-  ) => ipcRenderer.invoke('hierarchy:thought-links:create', vaultRoot, params),
-  hierarchyDeleteThoughtLink: (vaultRoot: string, linkId: string) =>
-    ipcRenderer.invoke('hierarchy:thought-links:delete', vaultRoot, linkId),
-  hierarchyListEdges: (
-    vaultRoot: string,
-    params: { from_node_id?: string | null; to_node_id?: string | null },
-  ) => ipcRenderer.invoke('hierarchy:edges:list', vaultRoot, params),
-  hierarchyCreateEdge: (
-    vaultRoot: string,
-    params: { from_node_id: string; to_node_id: string; edge_kind?: string | null },
-  ) => ipcRenderer.invoke('hierarchy:edges:create', vaultRoot, params),
-  hierarchyDeleteEdge: (vaultRoot: string, edgeId: string) =>
-    ipcRenderer.invoke('hierarchy:edges:delete', vaultRoot, edgeId),
-  hierarchyResolvePath: (vaultRoot: string, requestedPath: string) =>
-    ipcRenderer.invoke('hierarchy:path:resolve', vaultRoot, requestedPath),
-
   // AI credential management
   aiGetClaudeCredentials: () =>
     ipcRenderer.invoke('ai:credentials:claude'),
@@ -728,18 +669,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   ) => ipcRenderer.invoke('ai:chat:codex', messages, accessToken, accountId, model),
 
   // Webull / Webull bridge (main-process network to bypass renderer CORS limits)
-  webullGet: (payload: {
-    url: string
-    headers: Record<string, string>
-    method?: 'GET' | 'POST'
-    body?: string
-  }) => ipcRenderer.invoke('webull:get', payload),
-  webullAccountList: (payload: {
-    url: string
-    headers: Record<string, string>
-    method?: 'GET' | 'POST'
-    body?: string
-  }) => ipcRenderer.invoke('webull:accountList', payload),
   webullSignedRequest: (payload: {
     method: 'GET' | 'POST'
     url: string

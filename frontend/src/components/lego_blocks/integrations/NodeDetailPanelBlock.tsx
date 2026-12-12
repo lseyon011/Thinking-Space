@@ -1,20 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  BookOpen,
-  Folder,
-  FolderTree,
-  Layers,
-  Lightbulb,
   Loader2,
-  ListChecks,
-  MessageSquare,
   Reply,
   SlidersHorizontal,
   ThumbsDown,
   ThumbsUp,
-  Handshake,
-  Play,
   Trash2,
   X,
 } from 'lucide-react'
@@ -25,6 +16,7 @@ import {
   markdownMathRemarkPluginsBlock,
 } from '@/services/lego_blocks/integrations/markdownMathPluginsBlock'
 import { Button } from '@/components/lego_blocks/units/ui/button'
+import InlineEditorBlock, { preloadInlineEditorBlock, type InlineEditorBlockHandle } from '@/components/lego_blocks/units/ui/InlineEditorBlock'
 import {
   Select,
   SelectContent,
@@ -39,11 +31,18 @@ import { buildPathSearchCandidatesBlock } from '@/components/lego_blocks/integra
 import LinkedItemChipsBlock from '@/components/lego_blocks/units/LinkedItemChipsBlock'
 import { NodeStatusSelectBlock } from '@/components/lego_blocks/units/NodeStatusBlock'
 import {
+  TASK_STATUS_OPTIONS,
+  iconForNodeType,
+  nodeTypeLabel,
+  toDateInputValue,
+  type TaskStatusOption,
+} from '@/components/lego_blocks/units/BacklogListDomainBlock'
+import {
   TagListEditorBlock,
   TagPresetSelectorBlock,
 } from '@/components/lego_blocks/integrations/TagManagerBlock'
 import type { NodeRecord } from '@/services/lego_blocks/integrations/dbBlock'
-import type { NodeType, NodePriority, NodeStatus, YAMLCommentEntry, YAMLFrontmatter } from '@/services/lego_blocks/units/yamlNoteBlock'
+import type { NodePriority, NodeStatus, YAMLCommentEntry, YAMLFrontmatter } from '@/services/lego_blocks/units/yamlNoteBlock'
 import {
   normalizeTagBlock,
   normalizeTagListBlock,
@@ -54,52 +53,15 @@ import {
   getCommentAuthorSymbolBlock,
   getUserCommentAuthorBlock,
 } from '@/services/lego_blocks/units/userProfileBlock'
+import { normalizeVaultRelPathBlock } from '@/services/lego_blocks/units/vaultRelPathBlock'
 import { useResizableSheetBlock } from '@/components/lego_blocks/hooks/useResizableSheetBlock'
 import SheetResizeHandleBlock from '@/components/lego_blocks/units/SheetResizeHandleBlock'
-
-function iconForNodeType(type: NodeType) {
-  if (type === 'program') return FolderTree
-  if (type === 'epic') return Layers
-  if (type === 'idea_bucket') return BookOpen
-  if (type === 'idea') return Lightbulb
-  if (type === 'thought_bucket') return Folder
-  if (type === 'thought') return MessageSquare
-  if (type === 'task') return ListChecks
-  if (type === 'run') return Play
-  if (type === 'handoff') return Handshake
-  return Lightbulb
-}
-
-function labelForNodeType(type: NodeType): string {
-  const map: Record<NodeType, string> = {
-    program: 'Program',
-    epic: 'Epic',
-    idea_bucket: 'Idea Bucket',
-    idea: 'Idea',
-    thought_bucket: 'Thought Bucket',
-    thought: 'Thought',
-    task: 'Task',
-    run: 'Run',
-    handoff: 'Handoff',
-  }
-  return map[type] ?? 'Node'
-}
 
 function formatTimestamp(value: string | undefined): string {
   if (!value) return 'time unknown'
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return 'time unknown'
   return date.toLocaleString()
-}
-
-function toDateInputValue(value: string | undefined): string {
-  if (!value) return ''
-  const trimmed = value.trim()
-  if (!trimmed) return ''
-  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed
-  const parsed = new Date(trimmed)
-  if (Number.isNaN(parsed.getTime())) return ''
-  return parsed.toISOString().slice(0, 10)
 }
 
 function initialsForAuthor(value: string | undefined): string {
@@ -114,9 +76,8 @@ function initialsForAuthor(value: string | undefined): string {
 }
 
 const PRIORITY_OPTIONS: NodePriority[] = ['low', 'medium', 'high', 'critical']
-const TASK_STATUS_OPTIONS = ['ready', 'in_progress', 'blocked', 'done', 'cancelled'] as const
 
-function normalizeTaskStatus(value: string | undefined): (typeof TASK_STATUS_OPTIONS)[number] | null {
+function normalizeTaskStatus(value: string | undefined): TaskStatusOption | null {
   if (!value) return null
   const canonical = value.trim().toLowerCase().replace(/\s+/g, '_')
   if (!canonical) return null
@@ -125,13 +86,13 @@ function normalizeTaskStatus(value: string | undefined): (typeof TASK_STATUS_OPT
   if (canonical === 'stuck' || canonical === 'waiting' || canonical === 'on_hold' || canonical === 'paused') return 'blocked'
   if (canonical === 'complete' || canonical === 'completed' || canonical === 'closed' || canonical === 'resolved' || canonical === 'shipped') return 'done'
   if (canonical === 'archived' || canonical === 'canceled' || canonical === 'dropped') return 'cancelled'
-  if (TASK_STATUS_OPTIONS.includes(canonical as (typeof TASK_STATUS_OPTIONS)[number])) {
-    return canonical as (typeof TASK_STATUS_OPTIONS)[number]
+  if (TASK_STATUS_OPTIONS.includes(canonical as TaskStatusOption)) {
+    return canonical as TaskStatusOption
   }
   return null
 }
 
-function taskStatusFromNodeStatus(status: NodeStatus): (typeof TASK_STATUS_OPTIONS)[number] {
+function taskStatusFromNodeStatus(status: NodeStatus): TaskStatusOption {
   if (status === 'completed') return 'done'
   if (status === 'archived' || status === 'cancelled') return 'cancelled'
   if (status === 'taken') return 'in_progress'
@@ -143,7 +104,7 @@ function taskStatusFromNodeStatus(status: NodeStatus): (typeof TASK_STATUS_OPTIO
 }
 
 function normalizeRelatedNodePathBlock(value: string): string {
-  return value.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').trim()
+  return normalizeVaultRelPathBlock(value).trim()
 }
 
 function relatedNodeLabelFromPathBlock(path: string): string {
@@ -218,6 +179,9 @@ export default function NodeDetailPanelBlock({
   const [descriptionDraft, setDescriptionDraft] = useState('')
   const [commentsDraft, setCommentsDraft] = useState<YAMLCommentEntry[]>([])
   const [newCommentDraft, setNewCommentDraft] = useState('')
+  const titleEditorRef = useRef<InlineEditorBlockHandle | null>(null)
+  const commentEditorRef = useRef<InlineEditorBlockHandle | null>(null)
+  useEffect(() => { preloadInlineEditorBlock() }, [])
   const [notesSaving, setNotesSaving] = useState(false)
   const [notesAutoSaving, setNotesAutoSaving] = useState(false)
   const [manualSaveFeedbackVisible, setManualSaveFeedbackVisible] = useState(false)
@@ -277,7 +241,7 @@ export default function NodeDetailPanelBlock({
       : []
     const raw = fromFrontmatter.length > 0 ? fromFrontmatter : (node.relatedNodes ?? [])
     const normalized = raw
-      .map(value => value.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').trim())
+      .map(value => normalizeVaultRelPathBlock(value).trim())
       .filter(Boolean)
     return [...new Set(normalized)]
   }, [frontmatter?.related_nodes, node.relatedNodes])
@@ -338,6 +302,8 @@ export default function NodeDetailPanelBlock({
     setBusy(true)
     try {
       await onRename(next)
+    } catch {
+      // The host shows why it failed. The typed title stays, to fix or try again.
     } finally {
       setBusy(false)
     }
@@ -654,7 +620,7 @@ export default function NodeDetailPanelBlock({
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-2 text-muted-foreground">
               <Icon className="h-5 w-5 shrink-0" />
-              <span className="text-xs font-medium uppercase tracking-wider">{labelForNodeType(node.type)}</span>
+              <span className="text-xs font-medium uppercase tracking-wider">{nodeTypeLabel(node.type)}</span>
             </div>
             <button
               type="button"
@@ -666,20 +632,23 @@ export default function NodeDetailPanelBlock({
           </div>
 
           {/* Title input */}
-          <textarea
-            value={titleDraft}
-            onChange={e => setTitleDraft(e.target.value)}
-            onBlur={() => { void commitRename() }}
-            onKeyDown={e => {
-              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-                e.preventDefault()
-                void commitRename()
-              }
-            }}
-            rows={2}
-            className={`w-full resize-none border-b bg-transparent pb-1 text-lg font-semibold leading-snug outline-none transition-colors focus:border-primary ${separatorBorderClassName}`}
-            disabled={busy}
-          />
+          <div
+            onMouseDown={(e) => { if (e.target === e.currentTarget) { e.preventDefault(); titleEditorRef.current?.focus() } }}
+            className={`w-full cursor-text border-b bg-transparent pb-1 text-lg font-semibold leading-snug transition-colors focus-within:border-primary ${separatorBorderClassName}`}
+          >
+            <InlineEditorBlock
+              ref={titleEditorRef}
+              value={titleDraft}
+              onChange={setTitleDraft}
+              onBlur={() => { void commitRename() }}
+              onCommit={() => { void commitRename() }}
+              multiline
+              submitOn="mod-enter"
+              ariaLabel="Title"
+              disabled={busy}
+              style={{ minHeight: `${2 * 1.375}em` }}
+            />
+          </div>
 
           <div className={`flex flex-wrap items-center gap-2 border-b pb-3 ${separatorBorderClassName}`}>
             <Button
@@ -744,7 +713,8 @@ export default function NodeDetailPanelBlock({
               <label className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Priority</label>
               <Select
                 value={node.priority ?? 'medium'}
-                onValueChange={val => { void onUpdatePriority(val) }}
+                // The host shows why it failed; the select still reads node.priority, so it stays on the old value.
+                onValueChange={val => { onUpdatePriority(val).catch(() => undefined) }}
               >
                 <SelectTrigger className="h-8 text-xs">
                   <SelectValue />
@@ -1007,13 +977,21 @@ export default function NodeDetailPanelBlock({
                   {initialsForAuthor(getUserCommentAuthorBlock())}
                 </div>
                 <div className="flex-1 space-y-2">
-                  <textarea
-                    value={newCommentDraft}
-                    onChange={e => setNewCommentDraft(e.target.value)}
-                    placeholder="Add a comment..."
-                    className="min-h-[72px] w-full resize-y rounded-md border border-input bg-background px-2 py-1.5 text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-ring"
-                    disabled={busy}
-                  />
+                  <div
+                    onMouseDown={(e) => { if (e.target === e.currentTarget) { e.preventDefault(); commentEditorRef.current?.focus() } }}
+                    className="min-h-[72px] w-full cursor-text rounded-md border border-input bg-background px-2 py-1.5 text-sm leading-relaxed focus-within:outline-none focus-within:ring-2 focus-within:ring-ring"
+                  >
+                    <InlineEditorBlock
+                      ref={commentEditorRef}
+                      value={newCommentDraft}
+                      onChange={setNewCommentDraft}
+                      multiline
+                      submitOn="mod-enter"
+                      placeholder="Add a comment..."
+                      ariaLabel="Add a comment"
+                      disabled={busy}
+                    />
+                  </div>
                   <div className="flex flex-wrap gap-1">
                     {['Looks good!', 'Need help?', 'This is blocked...', 'Can you clarify...?', 'This is on track'].map(template => (
                       <button

@@ -3,7 +3,6 @@ import {
   boundingRectBlock,
   mergeSelectionRectsBlock,
   PDF_ANNOTATION_EDITOR_TYPE_BLOCK,
-  pdfPointToScreenBlock,
   screenPointToPdfBlock,
   screenRectToQuadPointsBlock,
   simplifyStrokeBlock,
@@ -24,7 +23,7 @@ const CROPPED: PdfPageGeometryBlock = {
   crop: { left: 90, top: 70, right: 90, bottom: 70 },
 }
 
-describe('screen <-> pdf coordinates', () => {
+describe('screen to pdf coordinates', () => {
   it('flips the y axis and divides out the zoom', () => {
     // Top-left of an uncropped page is the top-left in PDF space: (0, height).
     expect(screenPointToPdfBlock({ x: 0, y: 0 }, UNCROPPED)).toEqual({ x: 0, y: 792 })
@@ -33,15 +32,6 @@ describe('screen <-> pdf coordinates', () => {
 
   it('offsets by the crop, so a mark lands in full-page coordinates', () => {
     expect(screenPointToPdfBlock({ x: 0, y: 0 }, CROPPED)).toEqual({ x: 90, y: 722 })
-  })
-
-  it('round-trips through screen space', () => {
-    for (const geometry of [UNCROPPED, CROPPED]) {
-      const original = { x: 137, y: 249 }
-      const roundTripped = pdfPointToScreenBlock(screenPointToPdfBlock(original, geometry), geometry)
-      expect(roundTripped.x).toBeCloseTo(original.x, 6)
-      expect(roundTripped.y).toBeCloseTo(original.y, 6)
-    }
   })
 
   it('keeps a mark in the same PDF place whether or not the crop is on', () => {
@@ -156,6 +146,37 @@ describe('strokeToSvgPathBlock', () => {
 })
 
 describe('simplifyStrokeBlock', () => {
+  it('never moves a gentle curve by more than the tolerance', () => {
+    // A quarter circle sampled densely: every point is nearly in line with its
+    // neighbours, which is the case that used to collapse into a single chord.
+    const arc = Array.from({ length: 200 }, (_, index) => {
+      const angle = (index / 199) * (Math.PI / 2)
+      return { x: 10 * Math.cos(angle), y: 10 * Math.sin(angle) }
+    })
+    const tolerance = 0.05
+    const simplified = simplifyStrokeBlock(arc, tolerance)
+    expect(simplified.length).toBeGreaterThan(4)
+    expect(simplified.length).toBeLessThan(60)
+    for (const point of arc) {
+      let nearest = Infinity
+      for (let index = 0; index + 1 < simplified.length; index += 1) {
+        const a = simplified[index]
+        const b = simplified[index + 1]
+        const dx = b.x - a.x
+        const dy = b.y - a.y
+        const t = Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / (dx * dx + dy * dy)))
+        nearest = Math.min(nearest, Math.hypot(point.x - (a.x + t * dx), point.y - (a.y + t * dy)))
+      }
+      expect(nearest).toBeLessThanOrEqual(tolerance + 1e-9)
+    }
+  })
+
+  it('keeps the detail of small handwriting when the tolerance is small', () => {
+    // A 1-unit-tall zigzag: all of it is below the old fixed 0.25 tolerance band's mercy.
+    const zigzag = Array.from({ length: 21 }, (_, index) => ({ x: index * 0.2, y: index % 2 === 0 ? 0 : 0.2 }))
+    expect(simplifyStrokeBlock(zigzag, 0.02)).toHaveLength(21)
+  })
+
   it('drops collinear samples but keeps the endpoints', () => {
     const straight = Array.from({ length: 40 }, (_, index) => ({ x: index, y: 0 }))
     const simplified = simplifyStrokeBlock(straight)

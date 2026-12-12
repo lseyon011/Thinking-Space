@@ -1,5 +1,4 @@
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { checkPricesNowOrch, pricesAvailableOrch, readLastPricesPassOrch, readPricesPassProgressOrch, subscribePricesPassOrch } from '@/personal_extension/services/orchestrators/webullPricesOrch'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PassQueueListBlock } from '@/components/lego_blocks/units/PassQueueListBlock'
 import type { PassItemBlock } from '@/services/lego_blocks/units/passQueueBlock'
 import { useSearchParams } from 'react-router-dom'
@@ -34,8 +33,7 @@ import {
   type RssFeedItemBlock,
   type RssMergedViewsModeBlock,
 } from '@/services/lego_blocks/units/rssFeedBlock'
-import { checkEarningsCallsNowOrch, earningsCallsAvailableOrch, readEarningsCallPassProgressOrch, readLastEarningsCallPassOrch, subscribeEarningsCallPassOrch } from '@/personal_extension/services/orchestrators/webullEarningsCallsOrch'
-import { checkValueLineNowOrch, readLastValueLinePassOrch, readValueLinePassProgressOrch, subscribeValueLinePassOrch, valueLineAvailableOrch } from '@/personal_extension/services/orchestrators/webullValueLineOrch'
+import { valueLineAvailableOrch } from '@/personal_extension/services/orchestrators/webullValueLineOrch'
 import { useFeedAiReadBlock } from './FeedAiReaderBlock'
 import { FeedNoteCaptureBlock } from './FeedNoteCaptureBlock'
 import { nameNoteCompaniesOrch, pickUpTaggedArticlesOrch } from '@/personal_extension/services/orchestrators/feedNotesOrch'
@@ -43,12 +41,12 @@ import { FeedOverviewBlock } from './FeedOverviewBlock'
 import { identityMemoBlock } from '@/services/lego_blocks/units/identityMemoBlock'
 import { WEBULL_FOLD_SIDEBAR_GROUPS_EVENT_BLOCK } from './WebullSidebarBlock'
 import type { WebullUniverseCompanyBlock } from '@/personal_extension/services/lego_blocks/units/webullCompanyUniverseBlock'
-import { FEED_DROPS_AVAILABLE, PrivateFeedDropsBlock } from '../units/privatePersonalBlock'
+import { FEED_DROPS_AVAILABLE, PrivateEarningsCalendarBlock, PrivateEarningsCalendarViewBlock, PrivateFeedDropsBlock, PrivateValueLineBackfillBlock } from '../units/privatePersonalBlock'
 import { writeFeedReadLogsOrch } from '@/personal_extension/services/orchestrators/feedReadLogOrch'
 import { readWebullExecutionSettingsOrch } from '@/personal_extension/services/orchestrators/webullExecutionSettingsOrch'
 import { feedReadLogPathBlock, feedThemeListPathBlock } from '@/personal_extension/services/lego_blocks/units/feedReadLogBlock'
 import { useReadingAttentionBlock } from '@/components/lego_blocks/hooks/shared/useReadingAttentionBlock'
-import { F9_CHART_TOOLTIP_STYLE_BLOCK, F9PanelBlock, F9SegmentedBlock } from '../units/F9NativeBlock'
+import { WORKSPACE_CHART_TOOLTIP_STYLE_BLOCK, WorkspacePanelBlock, WorkspaceSegmentedBlock } from '@/components/lego_blocks/units/ui/WorkspacePartsBlock'
 
 // F9's Feed: the front of the loop, where things are first seen. One product
 // in three views: Overview (where things stand, what is loud, what needs
@@ -58,7 +56,7 @@ import { F9_CHART_TOOLTIP_STYLE_BLOCK, F9PanelBlock, F9SegmentedBlock } from '..
 // and the sources only the AI reads). The reader itself is the app's RSS
 // reader (shared code).
 
-type FeedViewBlock = 'overview' | 'reading' | 'drops' | 'sources'
+type FeedViewBlock = 'overview' | 'reading' | 'drops' | 'calendar' | 'sources'
 
 const TRUST_OPTIONS_BLOCK: Array<{ value: 'high' | 'normal' | 'low'; label: string }> = [
   { value: 'high', label: 'Trusted' },
@@ -159,7 +157,7 @@ function LibraryStatusBlock({ library, reader }: { library: ReturnType<typeof us
     return <p className="mx-1 text-[12px] text-zinc-500 dark:text-zinc-400">Library full text is filled in from the desktop app.</p>
   }
   return (
-    <F9PanelBlock className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-3 text-[13px]">
+    <WorkspacePanelBlock className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-3 text-[13px]">
       <button type="button" onClick={() => setOpen(v => !v)} aria-expanded={open} title="Show each article in the pass" className="inline-flex items-center gap-1 font-semibold hover:underline">
         <ChevronRight className={cn('h-3 w-3 transition-transform', open && 'rotate-90')} />Library
       </button>
@@ -178,58 +176,30 @@ function LibraryStatusBlock({ library, reader }: { library: ReturnType<typeof us
       <button
         type="button"
         onClick={() => {
-          // Different sources, own queues: they run side by side
+          // The feed's own work: article text and the AI reader, side by side
           if (!progress) void run()
-          void checkValueLineNowOrch()
-          void checkEarningsCallsNowOrch()
-          void checkPricesNowOrch()
           void reader.runNow()
         }}
-        title="Library articles, Value Line, earnings calls and prices, now"
+        title="Fill in article text from the library and run the AI reader, now"
         className="text-[13px] text-sky-600 hover:text-sky-700 dark:text-sky-400"
       >
-        Check all
+        Check feeds
       </button>
       {open && <div className="basis-full"><PassQueueListBlock items={progress?.items ?? last?.items ?? []} /></div>}
-      <ValueLineStatusBlock />
-      <EarningsCallsStatusBlock />
-      <PricesStatusBlock />
       <AiReadsStatusBlock reader={reader} />
-    </F9PanelBlock>
+      {PrivateValueLineBackfillBlock && valueLineAvailableOrch() && (
+        <span className="basis-full text-[12px] text-zinc-500 dark:text-zinc-400">
+          <span className="mr-2 font-semibold text-zinc-900 dark:text-zinc-100">Value Line back issues</span>
+          <Suspense fallback={null}><PrivateValueLineBackfillBlock /></Suspense>
+        </span>
+      )}
+      <span className="basis-full text-[12px] text-zinc-500 dark:text-zinc-400">
+        Prices, Value Line, earnings calls and the rest of the market data: the sync line at the bottom of the F9 sidebar.
+      </span>
+    </WorkspacePanelBlock>
   )
 }
 
-// The daily Value Line pass runs from the F9 page (useValueLinePassBlock); this
-// only reports the last one.
-function ValueLineStatusBlock() {
-  const [open, setOpen] = useState(false)
-  const running = useSyncExternalStore(subscribeValueLinePassOrch, readValueLinePassProgressOrch)
-  // Re-read the last pass whenever a pass moves or ends
-  const last = useMemo(() => readLastValueLinePassOrch(), [running]) // eslint-disable-line react-hooks/exhaustive-deps
-  const listBlock = (tickers: string[]) => (tickers.length > 4 ? `${tickers.slice(0, 4).join(', ')}…` : tickers.join(', '))
-  return (
-    <span className="basis-full text-[12px] text-zinc-500 dark:text-zinc-400">
-      <button type="button" onClick={() => setOpen(v => !v)} aria-expanded={open} title="Show each company in the pass" className="mr-2 inline-flex items-center gap-1 font-semibold text-zinc-900 hover:underline dark:text-zinc-100">
-        <ChevronRight className={cn('h-3 w-3 transition-transform', open && 'rotate-90')} />Value Line
-      </button>
-      {running
-        ? `Fetching reports · ${running.done} of ${running.total}${running.fetched ? ` · ${running.fetched} new so far` : ''}`
-        : last
-        ? [
-          last.fetched.length > 0 ? `${last.fetched.length} new ${last.fetched.length === 1 ? 'report' : 'reports'} (${listBlock(last.fetched)})` : 'No new reports',
-          last.notCovered.length > 0 ? `${last.notCovered.length} not covered` : null,
-          last.failed?.length ? `${last.failed.length} failed (${listBlock(last.failed)})` : null,
-          minutesAgoBlock(last.at),
-        ].filter(Boolean).join(' · ')
-        : 'Not run yet; it runs when the F9 page opens'}
-      {!running && last?.error && <span className="ml-2 text-red-600 dark:text-red-400">{last.error}</span>}
-      {!running && valueLineAvailableOrch() && (
-        <button type="button" onClick={() => { void checkValueLineNowOrch() }} className="ml-2 text-[#3b6fb6] hover:underline dark:text-sky-400">Check now</button>
-      )}
-      {open && <PassQueueListBlock items={running?.items ?? last?.items ?? []} />}
-    </span>
-  )
-}
 
 // The AI reading the feed (switched on in Settings → Webull): each article it
 // distils and each story card it writes, live, and what came of the last job.
@@ -265,64 +235,7 @@ function AiReadsStatusBlock({ reader }: { reader: ReturnType<typeof useFeedAiRea
   )
 }
 
-// The daily prices pass runs beside Value Line's; this reports it.
-function PricesStatusBlock() {
-  const [open, setOpen] = useState(false)
-  const running = useSyncExternalStore(subscribePricesPassOrch, readPricesPassProgressOrch)
-  const last = useMemo(() => readLastPricesPassOrch(), [running]) // eslint-disable-line react-hooks/exhaustive-deps
-  const listBlock = (tickers: string[]) => (tickers.length > 4 ? `${tickers.slice(0, 4).join(', ')}…` : tickers.join(', '))
-  return (
-    <span className="basis-full text-[12px] text-zinc-500 dark:text-zinc-400">
-      <button type="button" onClick={() => setOpen(v => !v)} aria-expanded={open} title="Show each company in the pass" className="mr-2 inline-flex items-center gap-1 font-semibold text-zinc-900 hover:underline dark:text-zinc-100">
-        <ChevronRight className={cn('h-3 w-3 transition-transform', open && 'rotate-90')} />Prices
-      </button>
-      {running
-        ? `Fetching · ${running.done} of ${running.total}${running.fetched ? ` · ${running.fetched} updated` : ''}`
-        : last
-          ? [
-            last.fetched.length > 0 ? `Updated ${listBlock(last.fetched)}` : 'Nothing new',
-            last.failed.length > 0 ? `${last.failed.length} failed (${listBlock(last.failed)})` : null,
-            minutesAgoBlock(last.at),
-          ].filter(Boolean).join(' · ')
-          : 'Not run yet; it runs when the F9 page opens'}
-      {!running && last?.error && <span className="ml-2 text-red-600 dark:text-red-400">{last.error}</span>}
-      {!running && pricesAvailableOrch() && (
-        <button type="button" onClick={() => { void checkPricesNowOrch() }} className="ml-2 text-[#3b6fb6] hover:underline dark:text-sky-400">Check now</button>
-      )}
-      {open && <PassQueueListBlock items={running?.items ?? last?.items ?? []} />}
-    </span>
-  )
-}
 
-// The daily earnings call pass runs beside Value Line's; this reports it.
-function EarningsCallsStatusBlock() {
-  const [open, setOpen] = useState(false)
-  const running = useSyncExternalStore(subscribeEarningsCallPassOrch, readEarningsCallPassProgressOrch)
-  const last = useMemo(() => readLastEarningsCallPassOrch(), [running]) // eslint-disable-line react-hooks/exhaustive-deps
-  const listBlock = (tickers: string[]) => (tickers.length > 4 ? `${tickers.slice(0, 4).join(', ')}…` : tickers.join(', '))
-  return (
-    <span className="basis-full text-[12px] text-zinc-500 dark:text-zinc-400">
-      <button type="button" onClick={() => setOpen(v => !v)} aria-expanded={open} title="Show each company in the pass" className="mr-2 inline-flex items-center gap-1 font-semibold text-zinc-900 hover:underline dark:text-zinc-100">
-        <ChevronRight className={cn('h-3 w-3 transition-transform', open && 'rotate-90')} />Earnings calls
-      </button>
-      {running
-        ? `Fetching · ${running.done} of ${running.total}${running.fetched ? ` · ${running.fetched} with new calls` : ''}`
-        : last
-          ? [
-            last.fetched.length > 0 ? `New calls for ${listBlock(last.fetched)}` : 'No new calls',
-            last.notCovered.length > 0 ? `${last.notCovered.length} not covered` : null,
-            last.failed.length > 0 ? `${last.failed.length} failed (${listBlock(last.failed)})` : null,
-            minutesAgoBlock(last.at),
-          ].filter(Boolean).join(' · ')
-          : 'Not run yet; it runs when the F9 page opens'}
-      {!running && last?.error && <span className="ml-2 text-red-600 dark:text-red-400">{last.error}</span>}
-      {!running && earningsCallsAvailableOrch() && (
-        <button type="button" onClick={() => { void checkEarningsCallsNowOrch() }} className="ml-2 text-[#3b6fb6] hover:underline dark:text-sky-400">Check now</button>
-      )}
-      {open && <PassQueueListBlock items={running?.items ?? last?.items ?? []} />}
-    </span>
-  )
-}
 
 // Articles per day over the last 30 days, one bar a day: the part the app can
 // show in full at the bottom, headline-only on top, so the bar's height is
@@ -350,7 +263,7 @@ function VolumeTooltipBlock({ active, payload, colors }: {
     </div>
   )
   return (
-    <div style={F9_CHART_TOOLTIP_STYLE_BLOCK} className="min-w-[150px] space-y-1 px-3 py-2">
+    <div style={WORKSPACE_CHART_TOOLTIP_STYLE_BLOCK} className="min-w-[150px] space-y-1 px-3 py-2">
       <div className="flex items-baseline justify-between gap-3">
         <span className="text-zinc-500 dark:text-zinc-400">{d.label}{d.today ? ', so far' : ''}</span>
         <span className="font-semibold tabular-nums text-zinc-900 dark:text-zinc-100">{d.all.toLocaleString()}</span>
@@ -396,7 +309,7 @@ function VolumeChartBlock({ day, onPickDay }: { day: string; onPickDay: (day: st
   )
   const tick = { fontSize: 10, fill: isDark ? '#71717a' : '#8E8E93' }
   return (
-    <F9PanelBlock className="px-5 pb-3 pt-[18px] text-[13px]">
+    <WorkspacePanelBlock className="px-5 pb-3 pt-[18px] text-[13px]">
       <div ref={hostRef} className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <div className="flex items-baseline gap-2">
           <p className="font-semibold">Articles per day</p>
@@ -442,7 +355,7 @@ function VolumeChartBlock({ day, onPickDay }: { day: string; onPickDay: (day: st
           </BarChart>
         </ResponsiveContainer>
       </div>
-    </F9PanelBlock>
+    </WorkspacePanelBlock>
   )
 }
 
@@ -622,7 +535,7 @@ function SourcesBlock() {
   })
 
   if (groups.length === 0 && aiGroups.length === 0) {
-    return <F9PanelBlock className="px-5 py-6 text-[13px] text-zinc-500 dark:text-zinc-400">No sources yet. Add feeds in Settings → RSS.</F9PanelBlock>
+    return <WorkspacePanelBlock className="px-5 py-6 text-[13px] text-zinc-500 dark:text-zinc-400">No sources yet. Add feeds in Settings → RSS.</WorkspacePanelBlock>
   }
 
   const sourceRow = (feed: (typeof groups)[number]['feeds'][number], indent: boolean) => {
@@ -659,7 +572,7 @@ function SourcesBlock() {
   return (
     <div className="flex flex-col gap-4">
       {attention.length > 0 && (
-        <F9PanelBlock className="overflow-hidden text-[13px]">
+        <WorkspacePanelBlock className="overflow-hidden text-[13px]">
           <div className="px-5 pb-1.5 pt-3 text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">Needs attention</div>
           {attention.map(({ feed, reason, detail, tone }) => (
             <div key={feed.id} className="flex items-center gap-4 border-t-[0.5px] border-[#EFEFF2] py-2 pl-5 pr-4 dark:border-zinc-800">
@@ -674,10 +587,10 @@ function SourcesBlock() {
               />
             </div>
           ))}
-        </F9PanelBlock>
+        </WorkspacePanelBlock>
       )}
 
-      <F9PanelBlock className="overflow-hidden text-[13px]">
+      <WorkspacePanelBlock className="overflow-hidden text-[13px]">
         <div className="flex items-center gap-4 px-5 pb-1.5 pt-3 text-[11px] text-zinc-500 dark:text-zinc-400">
           <span className="flex-1 font-semibold uppercase tracking-wide">Sources</span>
           <span>Readable this week</span>
@@ -726,7 +639,7 @@ function SourcesBlock() {
             </div>
           )
         })}
-      </F9PanelBlock>
+      </WorkspacePanelBlock>
 
       {aiGroups.length > 0 && <AiReadsPanelBlock groups={aiGroups} healthById={healthById} errorById={errorById} lastItemById={lastItemById} />}
     </div>
@@ -758,7 +671,7 @@ function AiReadsPanelBlock({ groups, healthById, errorById, lastItemById }: {
   })
   const silent = (id: string) => (errorById.get(id) && !healthById.get(id)?.total) || Date.now() - (lastItemById.get(id) ?? 0) > 14 * 86_400_000
   return (
-    <F9PanelBlock className="overflow-hidden text-[13px]">
+    <WorkspacePanelBlock className="overflow-hidden text-[13px]">
       <div className="px-5 pb-2 pt-3">
         <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">AI reads</div>
         <p className="mt-0.5 text-[12px] text-zinc-500 dark:text-zinc-400">
@@ -801,7 +714,7 @@ function AiReadsPanelBlock({ groups, healthById, errorById, lastItemById }: {
           </div>
         )
       })}
-    </F9PanelBlock>
+    </WorkspacePanelBlock>
   )
 }
 
@@ -811,6 +724,8 @@ export default function WebullFeedBlock({ companies = [] }: { companies?: Webull
   const { openFile } = useMarkdownViewer()
   const phone = layout.mode === 'phone'
   const [view, setView] = useState<FeedViewBlock>('overview')
+  // Desktop: the slot left of the list's card where Reading puts its sources as notebook tabs
+  const [sourceTabsHost, setSourceTabsHost] = useState<HTMLDivElement | null>(null)
   const [article, setArticle] = useState<OpenArticleBlock | null>(null)
   const [nav, setNav] = useState<RssArticleNavStateBlock | null>(null)
   const { feeds, preferences } = useRssFeedsBlock()
@@ -964,6 +879,7 @@ export default function WebullFeedBlock({ companies = [] }: { companies?: Webull
 
   const panel = (
     <RssFeedPanelBlock
+      sourceTabsHost={phone ? null : sourceTabsHost}
       appearance="native"
       onOpenArticle={openArticle}
       onNavStateChange={setNav}
@@ -984,14 +900,15 @@ export default function WebullFeedBlock({ companies = [] }: { companies?: Webull
         <div className="min-w-0">
           {/* "Feed" and the day it shows, as one title */}
           <h1 className={cn('font-bold leading-tight tracking-tight', compactHeader ? 'text-[20px]' : 'text-[26px]')}>
-            Feed{view !== 'sources' && <FeedDayTitleBlock day={feedDay} today={todayKey} onPick={pickDay} />}
+            Feed{view !== 'sources' && view !== 'calendar' && <FeedDayTitleBlock day={feedDay} today={todayKey} onPick={pickDay} />}
           </h1>
           {!compactHeader && <p className="mt-0.5 text-[13px] text-zinc-500 dark:text-zinc-400">Where things are first seen. Write down what you notice.</p>}
         </div>
-        <F9SegmentedBlock ariaLabel="Feed view" value={view} onChange={setView} options={[
+        <WorkspaceSegmentedBlock ariaLabel="Feed view" value={view} onChange={setView} options={[
           { value: 'overview', label: 'Overview' },
           { value: 'reading', label: 'Reading' },
           ...(FEED_DROPS_AVAILABLE ? [{ value: 'drops' as const, label: 'Drops' }] : []),
+          ...(PrivateEarningsCalendarViewBlock ? [{ value: 'calendar' as const, label: 'Calendar' }] : []),
           { value: 'sources', label: 'Sources' },
         ]} />
       </header>
@@ -1006,8 +923,17 @@ export default function WebullFeedBlock({ companies = [] }: { companies?: Webull
     )
   }
 
+  if (view === 'calendar' && PrivateEarningsCalendarViewBlock) {
+    return (
+      <div className="flex flex-col gap-4">
+        {header}
+        <Suspense fallback={null}><PrivateEarningsCalendarViewBlock groups={dropGroups} /></Suspense>
+      </div>
+    )
+  }
+
   if (view === 'overview') {
-    return <FeedOverviewBlock reader={aiReader} onOpenItem={openFromOverview} chart={<VolumeChartBlock day={feedDay} onPickDay={pickDay} />} header={header} day={feedDay} onPickDay={pickDay} />
+    return <FeedOverviewBlock reader={aiReader} onOpenItem={openFromOverview} chart={<VolumeChartBlock day={feedDay} onPickDay={pickDay} />} header={header} day={feedDay} onPickDay={pickDay} side={PrivateEarningsCalendarBlock && <Suspense fallback={null}><PrivateEarningsCalendarBlock groups={dropGroups} day={pickedDay} /></Suspense>} />
   }
 
   return (
@@ -1024,16 +950,20 @@ export default function WebullFeedBlock({ companies = [] }: { companies?: Webull
       ) : (
         // Desktop: the list beside the article. The pair is pinned to the window's
         // height so the list and the article each scroll on their own, not the page.
-        <div ref={readingSurfaceRef} className="grid h-[calc(100dvh-10rem)] min-h-[420px] grid-cols-[minmax(320px,400px)_minmax(0,1fr)] gap-3">
-          <F9PanelBlock className="flex min-h-0 flex-col overflow-hidden"><div className="h-full min-h-0 flex-1">{panel}</div></F9PanelBlock>
-          <F9PanelBlock className="flex min-h-0 flex-col overflow-hidden">
+        <div ref={readingSurfaceRef} className="grid h-[calc(100dvh-10rem)] min-h-[420px] grid-cols-[minmax(350px,430px)_minmax(0,1fr)] gap-3">
+          <div className="flex min-h-0">
+            {/* The sources as notebook tabs: their own narrow column, flush against the card's left edge */}
+            <div ref={setSourceTabsHost} className="relative z-10 w-[30px] shrink-0 pt-14" />
+            <WorkspacePanelBlock className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"><div className="h-full min-h-0 flex-1">{panel}</div></WorkspacePanelBlock>
+          </div>
+          <WorkspacePanelBlock className="flex min-h-0 flex-col overflow-hidden">
             {reader
               // The reader fills its pane, as it does in the Explorer
               ? <div className="h-full min-h-0 flex-1">{reader}</div>
               : digestView
                 ? <div className="h-full min-h-0 flex-1">{digestView}</div>
                 : <p className="flex h-full items-center justify-center p-8 text-[13px] text-zinc-500 dark:text-zinc-400">Pick an article on the left.</p>}
-          </F9PanelBlock>
+          </WorkspacePanelBlock>
         </div>
       )}
     </div>

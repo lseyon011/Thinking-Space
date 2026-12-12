@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react'
-import { TextLayer } from 'pdfjs-dist'
+import { AnnotationMode, TextLayer } from 'pdfjs-dist'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import type { PdfRasterPlanBlock } from '@/services/lego_blocks/units/pdfRasterBudgetBlock'
 import {
@@ -20,6 +20,8 @@ import PdfAnnotationOverlayBlock from '@/components/lego_blocks/units/PdfAnnotat
 import PdfPageLinkLayerBlock, { type PdfLinkPointerBlock } from '@/components/lego_blocks/units/PdfPageLinkLayerBlock'
 import { usePenInkCaptureBlock } from '@/components/lego_blocks/hooks/units/usePenInkCaptureBlock'
 import {
+  mergeSelectionRectsBlock,
+  screenPointToPdfBlock,
   strokeToSvgPathBlock,
   type PdfAnnotationDraftBlock,
   type PdfPageGeometryBlock,
@@ -67,14 +69,25 @@ interface PdfPageCanvasBlockProps {
   deferRaster?: boolean
   /** The page the reader is actually on. It skips the queue. */
   isPrimary?: boolean
-  penTool?: 'pen' | 'highlighter'
+  penTool?: 'pen' | 'highlighter' | 'eraser'
+  /** The eraser's path over this page, in PDF space. */
+  onErase?: (pageNumber: number, pdfPoints: PointBlock[]) => void
+  /** Eraser reach in CSS pixels; also the size of the ring drawn at the nib. */
+  eraserRadius?: number
   onCommitHighlight?: (pageNumber: number, rects: DOMRect[], text: string) => void
+  /** The colour the Pencil highlighter previews in while the pen is down. */
+  highlightColor?: [number, number, number]
   /** Uncropped page box in PDF units, for annotation coordinate conversion. */
   geometry?: PdfPageGeometryBlock
   annotations?: readonly PdfAnnotationDraftBlock[]
   inkColor?: [number, number, number]
   inkThickness?: number
-  onCommitInk?: (pageNumber: number, strokePdfPoints: PointBlock[]) => void
+  onCommitInk?: (pageNumber: number, strokePdfPoints: PointBlock[], quote: string) => void
+  /** Awaited before each raster. With it, the page is drawn without the marks
+   *  embedded in the file, because the overlay draws them from the store. */
+  beforeRender?: (pageNumber: number) => Promise<void>
+  /** A tap on the page that was not a link, a stroke or a selection. */
+  onTapPage?: (pageNumber: number, pdfPoint: PointBlock, client: PointBlock) => void
   /** Link hit targets; omitted, the page has no link layer. */
   linkHandlers?: PdfPageLinkHandlersBlock
 }
@@ -121,11 +134,16 @@ export default function PdfPageCanvasBlock({
   isPrimary = false,
   penTool = 'pen',
   onCommitHighlight,
+  highlightColor,
+  onErase,
+  eraserRadius = 9,
   geometry,
   annotations,
   inkColor = [250, 204, 21],
   inkThickness = 2,
   onCommitInk,
+  beforeRender,
+  onTapPage,
   linkHandlers,
 }: PdfPageCanvasBlockProps) {
   const livePathRef = useRef<SVGPathElement | null>(null)
@@ -143,13 +161,59 @@ export default function PdfPageCanvasBlock({
     path.setAttribute('d', strokeToSvgPathBlock(points))
   }, [])
 
+  /* The highlighter's band while the pen is still down. Written imperatively
+     for the same reason as the stroke: it follows the nib, not the render. */
+  const liveBandRef = useRef<HTMLDivElement | null>(null)
+  const paintLiveHighlightBlock = useCallback((rects: DOMRect[]) => {
+    const layer = liveBandRef.current
+    if (!layer) return
+    if (rects.length === 0) {
+      layer.replaceChildren()
+      return
+    }
+    const origin = layer.getBoundingClientRect()
+    /* Merged, or the overlapping rects of neighbouring runs multiply into
+       darker stripes where they cross. */
+    const merged = mergeSelectionRectsBlock(rects.map((rect) => ({
+      left: rect.left - origin.left,
+      top: rect.top - origin.top,
+      width: rect.width,
+      height: rect.height,
+    })))
+    const [r, g, b] = highlightColor ?? [250, 204, 21]
+    layer.replaceChildren(...merged.map((rect) => {
+      const band = document.createElement('div')
+      band.style.cssText = `position:absolute;left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px;background:rgb(${r} ${g} ${b} / 0.4);mix-blend-mode:multiply`
+      return band
+    }))
+  }, [highlightColor])
+
+  /* The eraser's reach, drawn at the nib: without it there is no telling what
+     the next movement will take. */
+  const eraserRingRef = useRef<HTMLDivElement | null>(null)
+  const handleEraseBlock = useCallback((pdfPoints: PointBlock[], client: PointBlock | null) => {
+    const ring = eraserRingRef.current
+    if (ring) {
+      const origin = ring.parentElement?.getBoundingClientRect()
+      if (client && origin) {
+        ring.style.display = 'block'
+        ring.style.transform = `translate(${client.x - origin.left - eraserRadius}px, ${client.y - origin.top - eraserRadius}px)`
+      } else {
+        ring.style.display = 'none'
+      }
+    }
+    if (pdfPoints.length > 0) onErase?.(pageNumber, pdfPoints)
+  }, [eraserRadius, onErase, pageNumber])
+
   const penHandlers = usePenInkCaptureBlock({
     geometry,
     enabled: Boolean(geometry && onCommitInk),
     tool: penTool,
     onPaint: paintLiveStrokeBlock,
-    onCommit: (points) => onCommitInk?.(pageNumber, points),
+    onCommit: (points, quote) => onCommitInk?.(pageNumber, points, quote),
     onCommitHighlight: (rects, text) => onCommitHighlight?.(pageNumber, rects, text),
+    onPaintHighlight: paintLiveHighlightBlock,
+    onErase: handleEraseBlock,
   })
 
   const canvasHostRef = useRef<HTMLDivElement | null>(null)
@@ -202,7 +266,19 @@ export default function PdfPageCanvasBlock({
       const context = canvas.getContext('2d', { alpha: false })
       if (!context) return
 
-      const task = page.render({ canvas, canvasContext: context, viewport })
+      if (beforeRender) {
+        await beforeRender(pageNumber)
+        if (cancelled) return
+      }
+
+      const task = page.render({
+        canvas,
+        canvasContext: context,
+        viewport,
+        /* ENABLE_STORAGE is what makes pdf.js honour the `noView` flags the
+           importer sets; plain ENABLE ignores annotation storage entirely. */
+        ...(beforeRender ? { annotationMode: AnnotationMode.ENABLE_STORAGE } : {}),
+      })
       renderTask = task
       await task.promise
       if (cancelled) return
@@ -336,6 +412,16 @@ export default function PdfPageCanvasBlock({
         touchAction: 'pan-x pan-y',
       }}
       {...penHandlers}
+      onClick={onTapPage && geometry ? (event) => {
+        const selection = window.getSelection()
+        if (selection && !selection.isCollapsed) return
+        const rect = event.currentTarget.getBoundingClientRect()
+        onTapPage(
+          pageNumber,
+          screenPointToPdfBlock({ x: event.clientX - rect.left, y: event.clientY - rect.top }, geometry),
+          { x: event.clientX, y: event.clientY },
+        )
+      } : undefined}
     >
       <div ref={canvasHostRef} className="h-full w-full" />
       {enableTextLayer && (
@@ -367,6 +453,14 @@ export default function PdfPageCanvasBlock({
           onActivate={linkHandlers.onActivate}
         />
       )}
+
+      <div ref={liveBandRef} aria-hidden="true" className="pointer-events-none absolute inset-0 z-10" />
+      <div
+        ref={eraserRingRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute left-0 top-0 z-20 rounded-full border border-foreground/60 bg-background/30"
+        style={{ display: 'none', width: eraserRadius * 2, height: eraserRadius * 2 }}
+      />
 
       {geometry && annotations && onCommitInk && (
         <PdfAnnotationOverlayBlock

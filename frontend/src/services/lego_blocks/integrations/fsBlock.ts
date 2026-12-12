@@ -13,7 +13,9 @@ import { getStoredVaultRoot, setStoredVaultRoot } from '@/services/lego_blocks/u
 import { notifyFileChanged } from '@/services/lego_blocks/units/crossWindowSyncBlock'
 import { atomicTempPathBlock } from '@/services/lego_blocks/units/atomicWriteNamingBlock'
 import { isExternalDocumentPathBlock } from '@/services/lego_blocks/units/externalDocumentPathBlock'
+import { isLinkedDocumentPathBlock, parseLinkedDocumentPathBlock, plainLinkedErrorBlock, type LinkedDocumentKindBlock } from '@/services/lego_blocks/units/linkedDocumentPathBlock'
 import { logDebug, logWarn } from '@/services/lego_blocks/units/debugLogBlock'
+import { IS_STATIC_WEB_BUILD_BLOCK } from '@/services/lego_blocks/units/staticWebBuildBlock'
 import {
   base64ToBytesBlock,
   bytesToBase64Block,
@@ -23,6 +25,31 @@ import {
 import { setBrowserVaultFolderNameBlock } from '@/services/lego_blocks/units/vaultNameBlock'
 
 // ── Types ──
+
+/** One 5-minute point of Minerva's GPU line (electron/src/lego_blocks/minervaGpuHistoryBlock.ts); "at" is UTC. */
+export interface MinervaGpuPointBlock {
+  at: string
+  busy_percent: number | null
+  wasted_gpus: number | null
+  held_gpus: number | null
+}
+
+/** Where fetching Minerva's GPU line stands; times in ms. */
+export interface MinervaGpuStateBlock {
+  user: string | null
+  through: number | null
+  lastAttemptAt: number | null
+  lastOkAt: number | null
+  failures: number
+  nextAllowedAt: number | null
+  lastError: string | null
+}
+
+export type MinervaGpuSyncResultBlock =
+  | { kind: 'fetched'; added: number; state: MinervaGpuStateBlock }
+  | { kind: 'not yet'; why: 'too soon' | 'backing off'; state: MinervaGpuStateBlock }
+  | { kind: 'failed'; error: string; state: MinervaGpuStateBlock }
+  | { kind: 'refused'; error: string }
 
 export interface ListedFiles {
   files: string[]    // filenames (not full paths)
@@ -56,6 +83,9 @@ function invalidVaultPathReasonBlock(path: string, options?: { allowEmpty?: bool
   const normalized = normalizeVaultPathForValidationBlock(path)
   if (!normalized) return options?.allowEmpty ? null : 'empty path'
   if (normalized === '.md') return `invalid normalized path "${normalized}"`
+  // A linked folder is never a vault path. Its reads are routed before this check, so whatever
+  // arrives here is a write, a listing or a platform with no linked folders, and is refused.
+  if (isLinkedDocumentPathBlock(normalized)) return 'linked folders are read-only and are not vault paths'
 
   const segments = normalized.split('/').filter(Boolean)
   if (segments.some(segment => segment.trim() === '' || segment.trim() === '.')) return 'contains invalid empty path segment'
@@ -129,9 +159,11 @@ function isAlreadyExistsFilesystemErrorBlock(error: unknown): boolean {
 
 // ── Electron API type declaration ──
 
+/** A linked GitHub repo as the desktop's main process is told of it: names only, never an address. */
+interface ElectronGithubRepoBlock { owner: string; repo: string; branch: string }
+
 interface ElectronAPI {
   isElectron: true
-  terminalSupported?: boolean
   windowGetContext?(): {
     browserWindowId: number | null
     sessionId: string
@@ -182,8 +214,15 @@ interface ElectronAPI {
   }): Promise<unknown>
   selectVaultFolder(): Promise<string | null>
   openExternal?(url: string): Promise<void>
-  fetchText?(url: string): Promise<{ status: number; body: string }>
-  fetchBytes?(url: string): Promise<{ status: number; bytesBase64: string; contentType: string | null }>
+  fetchText?(url: string, options?: { userAgent?: string }): Promise<{ status: number; body: string }>
+  tabSecretStatus?(tab: string, name: string): Promise<{ saved: boolean; hint: string; host: string }>
+  tabSecretSave?(tab: string, name: string, value: string, host: string): Promise<{ saved: boolean; hint: string; host: string }>
+  tabSecretClear?(tab: string, name: string): Promise<{ saved: boolean; hint: string; host: string }>
+  tabSecretRequest?(input: { tab: string; name: string; url: string; method?: string; headers?: Record<string, string>; body?: string }): Promise<{ status: number; body: string }>
+  runAfterDailyPassHook?(): Promise<{ ran: boolean; code: number | null; output: string }>
+  fetchBytes?(url: string, options?: { userAgent?: string }): Promise<{ status: number; bytesBase64: string; contentType: string | null }>
+  /** An SEC filing document (www.sec.gov only), rendered and printed to PDF in main */
+  secFilingPdf?(url: string, options?: { userAgent?: string }): Promise<{ bytesBase64: string }>
   /** Read-only native AI session metadata (locked to ~/.claude/projects + ~/.codex/sessions). */
   nativeAiSessionsList?(): Promise<Array<{
     source: 'claude' | 'codex'
@@ -192,6 +231,8 @@ interface ElectronAPI {
     size: number
   }>>
   nativeAiSessionRead?(source: 'claude' | 'codex', relPath: string): Promise<string>
+  nativeAiSessionReadSince?(source: 'claude' | 'codex', relPath: string, sinceMs: number): Promise<string>
+  nativeAiSessionReadBetween?(source: 'claude' | 'codex', relPath: string, startMs: number, endMs: number): Promise<string>
   googleOauthRequest?(payload: {
     method: 'GET' | 'POST' | 'PUT'
     url: string
@@ -254,12 +295,6 @@ interface ElectronAPI {
   sourceRebuildApply?(newAppPath: string): Promise<{ ok: boolean; error?: string }>
   onSourceRebuildProgress?(handler: (event: { step: string; message: string; type: string }) => void): () => void
   onSourceRebuildDone?(handler: (result: { ok: boolean; newAppPath?: string; error?: string }) => void): () => void
-  terminalCreate?(opts: { cwd?: string; cols: number; rows: number; env?: Record<string, string> }): Promise<{ id: string }>
-  terminalInput?(id: string, data: string): Promise<void>
-  terminalResize?(id: string, cols: number, rows: number): Promise<void>
-  terminalKill?(id: string): Promise<void>
-  terminalDetach?(id: string): Promise<void>
-  terminalReattach?(id: string): Promise<{ buffer: string } | null>
   debugPerformanceSnapshot?(): Promise<{
     appCpuPercent: number
     appMemoryWorkingSetBytes: number
@@ -329,8 +364,6 @@ interface ElectronAPI {
       error?: string
     }
   }>
-  onTerminalData?(id: string, handler: (data: string) => void): () => void
-  onTerminalExit?(id: string, handler: (exitCode: number) => void): () => void
   // Write-through of the open-source AI base URL into main-process persistence,
   // so setupContentSecurityPolicy can allow this origin in connect-src next launch.
   opensourceAiBaseUrlSetPersisted?(baseUrl: string | null): Promise<void>
@@ -368,59 +401,46 @@ interface ElectronAPI {
   copyPath?(vaultRoot: string, fromRelPath: string, toRelPath: string): Promise<void>
   revealPath?(vaultRoot: string, relPath: string): Promise<void>
   openPath?(vaultRoot: string, relPath: string): Promise<void>
+  linkedFoldersList?(): Promise<Array<{ id: string; path: string; kind: 'papers' | 'code'; available: boolean }>>
+  linkedFoldersAdd?(kind: 'papers' | 'code'): Promise<Array<{ id: string; path: string; kind: 'papers' | 'code'; available: boolean }>>
+  linkedFoldersRemove?(id: string): Promise<Array<{ id: string; path: string; kind: 'papers' | 'code'; available: boolean }>>
+  linkedFoldersListDir?(id: string, relPath: string): Promise<{ folders: string[]; files: string[] }>
+  linkedFoldersReadText?(id: string, relPath: string): Promise<string>
+  linkedFoldersCodeDescribe?(id: string, relPath: string): Promise<{ type: 'file'; size: number } | { type: 'folder'; folders: string[]; files: Array<{ name: string; size: number }> }>
+  linkedFoldersCodeWatch?(id: string, relPath: string): Promise<string>
+  linkedFoldersCodeUnwatch?(watchId: string): Promise<void>
+  onLinkedFoldersCodeChanged?(handler: (watchId: string) => void): () => void
+  linkedFoldersCodeRead?(id: string, relPath: string): Promise<string>
+  linkedFoldersCodeReadBytes?(id: string, relPath: string): Promise<string>
+  linkedFoldersCodeReadData?(id: string, relPath: string): Promise<string>
+  linkedFoldersCodeStat?(id: string, relPath: string): Promise<VaultStat>
+  linkedFoldersCodeRemotes?(): Promise<Array<{ owner: string; repo: string; branch: string }>>
+  /** The sfresearch sync (desktop only): the linked labbook clone and project clones, by id. */
+  sfresearchSyncFolders?(): Promise<{ labbook: string | null; repos: Array<{ id: string; repo: string }> }>
+  /** Run one of labbook's laptop.py commands; result is its JSON. */
+  sfresearchSyncRun?(request: { op: 'ssh' | 'queue-state' | 'pull' | 'pictures' | 'fetch-big'; folder?: string; runFolder?: string }): Promise<{ ok: boolean; result: Record<string, unknown> | null; error: string | null }>
+  /** Run cc-minerva's transcript copy; code 0 copied, 3 not reachable, 4 failed, 5 already running, -1 could not run. */
+  sfresearchSyncTranscripts?(): Promise<{ code: number; line: string }>
+  /** Minerva's GPU line (desktop only): ask for what is new, if 15 minutes have passed and no failure is being waited out. */
+  minervaGpuSync?(user: string): Promise<MinervaGpuSyncResultBlock>
+  /** Minerva's GPU line as stored on this Mac, for the last `days` days. */
+  minervaGpuRead?(user: string, days: number): Promise<{ points: MinervaGpuPointBlock[]; state: MinervaGpuStateBlock }>
+  githubSourceTokenStatus?(): Promise<{ saved: boolean; hint: string }>
+  githubSourceTokenSave?(token: string): Promise<{ saved: boolean; hint: string }>
+  githubSourceTokenClear?(): Promise<{ saved: boolean; hint: string }>
+  githubSourceResolve?(name: string, branch: string): Promise<ElectronGithubRepoBlock>
+  githubSourceKeepOnly?(repos: ElectronGithubRepoBlock[]): Promise<void>
+  githubSourceDescribe?(repo: ElectronGithubRepoBlock, relPath: string): Promise<{ type: 'file'; size: number } | { type: 'folder'; folders: string[]; files: Array<{ name: string; size: number }> }>
+  githubSourceReadText?(repo: ElectronGithubRepoBlock, relPath: string, kind: 'text' | 'data'): Promise<string>
+  githubSourceReadBytes?(repo: ElectronGithubRepoBlock, relPath: string): Promise<string>
+  githubSourceStat?(repo: ElectronGithubRepoBlock, relPath: string): Promise<{ mtime: number; ctime: number; size: number }>
+  githubSourceRefresh?(repo: ElectronGithubRepoBlock): Promise<{ commitSha: string | null; committedAt: number | null; problem: string | null }>
+  githubSourceStatus?(repo: ElectronGithubRepoBlock): Promise<{ commitSha: string | null; committedAt: number | null; problem: string | null }>
+  linkedFoldersDocRead?(id: string, relPath: string): Promise<string>
+  linkedFoldersDocReadBytes?(id: string, relPath: string): Promise<string>
+  linkedFoldersDocStat?(id: string, relPath: string): Promise<VaultStat>
+  linkedFoldersOpen?(id: string, relPath: string): Promise<void>
   git(vaultRoot: string, args: string[]): Promise<string>
-  excalidrawPluginStatus(vaultRoot: string): Promise<import('@/services/lego_blocks/units/typesBlock').ExcalidrawPluginStatus>
-  installLatestExcalidrawPlugin(vaultRoot: string): Promise<import('@/services/lego_blocks/units/typesBlock').ExcalidrawPluginStatus>
-  hierarchyDbStatus(vaultRoot: string): Promise<import('@/services/lego_blocks/units/typesBlock').HierarchyDbStatus>
-  initHierarchyDb(vaultRoot: string): Promise<import('@/services/lego_blocks/units/typesBlock').HierarchyDbStatus>
-  hierarchyListNodes(
-    vaultRoot: string,
-    params: { parent_id: string | null; type?: import('@/services/lego_blocks/units/typesBlock').HierarchyNodeType | null },
-  ): Promise<import('@/services/lego_blocks/units/typesBlock').HierarchyNode[]>
-  hierarchyGetNode(vaultRoot: string, nodeId: string): Promise<import('@/services/lego_blocks/units/typesBlock').HierarchyNode>
-  hierarchyCreateNode(
-    vaultRoot: string,
-    params: { type: import('@/services/lego_blocks/units/typesBlock').HierarchyNodeType; node_kind?: string | null; title: string; parent_id: string | null; slug?: string | null; sort_order: number },
-  ): Promise<import('@/services/lego_blocks/units/typesBlock').HierarchyNode>
-  hierarchyUpdateNode(
-    vaultRoot: string,
-    params: { node_id: string; type?: import('@/services/lego_blocks/units/typesBlock').HierarchyNodeType | null; node_kind?: string | null; title?: string | null; slug?: string | null; sort_order?: number | null },
-  ): Promise<import('@/services/lego_blocks/units/typesBlock').HierarchyNode>
-  hierarchyMoveNode(
-    vaultRoot: string,
-    params: { node_id: string; new_parent_id: string | null; sort_order?: number | null },
-  ): Promise<import('@/services/lego_blocks/units/typesBlock').HierarchyNode>
-  hierarchyDeleteNode(vaultRoot: string, nodeId: string): Promise<{ success: boolean }>
-  hierarchyUpsertThought(
-    vaultRoot: string,
-    params: { file_path: string; title?: string | null },
-  ): Promise<import('@/services/lego_blocks/units/typesBlock').HierarchyThought>
-  hierarchyListThoughts(
-    vaultRoot: string,
-    params: { unlinked_only: boolean; limit: number },
-  ): Promise<import('@/services/lego_blocks/units/typesBlock').HierarchyThought[]>
-  hierarchyListThoughtLinks(
-    vaultRoot: string,
-    params: { thought_id?: string | null; node_id?: string | null },
-  ): Promise<import('@/services/lego_blocks/units/typesBlock').HierarchyThoughtLink[]>
-  hierarchyCreateThoughtLink(
-    vaultRoot: string,
-    params: { thought_id: string; node_id: string; link_kind?: string | null },
-  ): Promise<import('@/services/lego_blocks/units/typesBlock').HierarchyThoughtLink>
-  hierarchyDeleteThoughtLink(vaultRoot: string, linkId: string): Promise<{ success: boolean }>
-  hierarchyListEdges(
-    vaultRoot: string,
-    params: { from_node_id?: string | null; to_node_id?: string | null },
-  ): Promise<import('@/services/lego_blocks/units/typesBlock').HierarchyEdge[]>
-  hierarchyCreateEdge(
-    vaultRoot: string,
-    params: { from_node_id: string; to_node_id: string; edge_kind?: string | null },
-  ): Promise<import('@/services/lego_blocks/units/typesBlock').HierarchyEdge>
-  hierarchyDeleteEdge(vaultRoot: string, edgeId: string): Promise<{ success: boolean }>
-  hierarchyResolvePath(
-    vaultRoot: string,
-    requestedPath: string,
-  ): Promise<import('@/services/lego_blocks/units/typesBlock').HierarchyPathResolution>
 
   // AI credential management
   aiGetClaudeCredentials(): Promise<{ accessToken: string; refreshToken: string; expiresAt: string } | null>
@@ -434,18 +454,6 @@ interface ElectronAPI {
     accountId?: string,
     model?: string,
   ): Promise<{ text: string; model: string; inputTokens?: number; outputTokens?: number; totalTokens?: number }>
-  webullGet?(payload: {
-    url: string
-    headers: Record<string, string>
-    method?: 'GET' | 'POST'
-    body?: string
-  }): Promise<{ status: number; body: string }>
-  webullAccountList?(payload: {
-    url: string
-    headers: Record<string, string>
-    method?: 'GET' | 'POST'
-    body?: string
-  }): Promise<{ status: number; body: string }>
   webullSignedRequest?(payload: {
     method: 'GET' | 'POST'
     url: string
@@ -561,8 +569,37 @@ export interface VaultFS {
 
 // ── WebVaultFS (calls Python backend) ──
 
+// A linked code folder can be a GitHub repo: always outside the desktop app, and in it when no
+// reachable folder has the repo's name. It is read through githubRepoSourceBlock under the
+// code-folder rules (docs/contracts/SECURITY.md).
+// These route the reads; every write is refused by the path check above.
+function remoteLinkedCodeTargetBlock(path: string): { folderId: string; relPath: string } | null {
+  if (!isLinkedDocumentPathBlock(path)) return null
+  const target = parseLinkedDocumentPathBlock(path)
+  if (!target || target.kind !== 'code' || IS_STATIC_WEB_BUILD_BLOCK) throw new Error('Linked folders open in the desktop app.')
+  return target
+}
+
+async function remoteLinkedCodeSourceBlock() {
+  const source = (await import('@/services/lego_blocks/integrations/githubRepoSourceBlock')).getGithubRepoSourceBlock()
+  if (!source) throw new Error('Linked folders open in the desktop app.')
+  return source
+}
+
+/** A linked code folder that is a GitHub repo, on any platform. In the desktop app main still does the reading. */
+const isGithubLinkedTargetBlock = (target: { folderId: string; kind: LinkedDocumentKindBlock }) => target.kind === 'code' && target.folderId.startsWith('github~')
+
+const remoteLinkedCodeReadBlock = async (target: { folderId: string; relPath: string }) =>
+  (await remoteLinkedCodeSourceBlock()).readText(target.folderId, target.relPath, 'text')
+const remoteLinkedCodeReadBytesBlock = async (target: { folderId: string; relPath: string }) =>
+  (await remoteLinkedCodeSourceBlock()).readBytes(target.folderId, target.relPath, 'image')
+const remoteLinkedCodeStatBlock = async (target: { folderId: string; relPath: string }): Promise<VaultStat> =>
+  (await remoteLinkedCodeSourceBlock()).stat(target.folderId, target.relPath)
+
 class WebVaultFS implements VaultFS {
   async read(path: string): Promise<string> {
+    const linked = remoteLinkedCodeTargetBlock(path)
+    if (linked) return remoteLinkedCodeReadBlock(linked)
     const safePath = assertValidVaultPathBlock('read', path)
     const res = await fetch(`/api/tools/file-content?path=${encodeURIComponent(safePath)}`)
     if (!res.ok) {
@@ -592,6 +629,8 @@ class WebVaultFS implements VaultFS {
   }
 
   async readBytes(path: string): Promise<Uint8Array> {
+    const linked = remoteLinkedCodeTargetBlock(path)
+    if (linked) return remoteLinkedCodeReadBytesBlock(linked)
     assertValidVaultPathBlock('readBytes', path)
     const res = await fetch(`/api/tools/vault/read-bytes?path=${encodeURIComponent(path)}`)
     if (!res.ok) {
@@ -658,6 +697,8 @@ class WebVaultFS implements VaultFS {
   }
 
   async stat(path: string): Promise<VaultStat> {
+    const linked = remoteLinkedCodeTargetBlock(path)
+    if (linked) return remoteLinkedCodeStatBlock(linked)
     assertValidVaultPathBlock('stat', path)
     const res = await fetch(`/api/tools/vault/stat?path=${encodeURIComponent(path)}`)
     if (!res.ok) throw new Error(`Failed to stat: ${path}`)
@@ -671,6 +712,7 @@ class WebVaultFS implements VaultFS {
   }
 
   async exists(path: string): Promise<boolean> {
+    if (isLinkedDocumentPathBlock(path)) return this.stat(path).then(() => true, () => false)
     if (!isValidVaultPathBlock(path)) return false
     try {
       await this.stat(path)
@@ -719,13 +761,32 @@ class ElectronVaultFS implements VaultFS {
     return window.electronAPI!
   }
 
+  /** A linked-folder path, or null. Every write below refuses one. */
+  private linkedTarget(path: string): { folderId: string; relPath: string; kind: LinkedDocumentKindBlock } | null {
+    if (!isLinkedDocumentPathBlock(path)) return null
+    const target = parseLinkedDocumentPathBlock(path)
+    if (!target) throw new Error('That linked path is not valid.')
+    return target
+  }
+
+  private refuseLinkedWrite(path: string): void {
+    if (isLinkedDocumentPathBlock(path)) throw new Error('Linked folders are read-only.')
+  }
+
   async read(path: string): Promise<string> {
+    const linked = this.linkedTarget(path)
+    if (linked && isGithubLinkedTargetBlock(linked)) return remoteLinkedCodeReadBlock(linked)
+    if (linked) {
+      const reader = linked.kind === 'code' ? this.api.linkedFoldersCodeRead : this.api.linkedFoldersDocRead
+      return reader!(linked.folderId, linked.relPath).catch((err) => { throw plainLinkedErrorBlock(err) })
+    }
     if (isExternalDocumentPathBlock(path) && this.api.externalFileRead) return this.api.externalFileRead(path)
     const safePath = assertValidVaultPathBlock('read', path)
     return this.api.read(this.vaultRoot, safePath)
   }
 
   async write(path: string, data: string): Promise<void> {
+    this.refuseLinkedWrite(path)
     if (isExternalDocumentPathBlock(path) && this.api.externalFileWrite) {
       await this.api.externalFileWrite(path, data)
       return
@@ -736,6 +797,12 @@ class ElectronVaultFS implements VaultFS {
   }
 
   async readBytes(path: string): Promise<Uint8Array> {
+    const linked = this.linkedTarget(path)
+    if (linked && isGithubLinkedTargetBlock(linked)) return remoteLinkedCodeReadBytesBlock(linked)
+    if (linked) {
+      const reader = linked.kind === 'code' ? this.api.linkedFoldersCodeReadBytes : this.api.linkedFoldersDocReadBytes
+      return base64ToBytesBlock(await reader!(linked.folderId, linked.relPath).catch((err) => { throw plainLinkedErrorBlock(err) }))
+    }
     const safePath = assertValidVaultPathBlock('readBytes', path)
     if (this.api.readBytesBase64) {
       const base64 = await this.api.readBytesBase64(this.vaultRoot, safePath)
@@ -746,6 +813,7 @@ class ElectronVaultFS implements VaultFS {
   }
 
   async writeBytes(path: string, data: Uint8Array): Promise<void> {
+    this.refuseLinkedWrite(path)
     const safePath = assertValidVaultPathBlock('writeBytes', path)
     if (this.api.writeBytesBase64) {
       await this.api.writeBytesBase64(this.vaultRoot, safePath, bytesToBase64Block(data))
@@ -776,12 +844,19 @@ class ElectronVaultFS implements VaultFS {
   }
 
   async stat(path: string): Promise<VaultStat> {
+    const linked = this.linkedTarget(path)
+    if (linked && isGithubLinkedTargetBlock(linked)) return remoteLinkedCodeStatBlock(linked)
+    if (linked) {
+      const reader = linked.kind === 'code' ? this.api.linkedFoldersCodeStat : this.api.linkedFoldersDocStat
+      return reader!(linked.folderId, linked.relPath).catch((err) => { throw plainLinkedErrorBlock(err) })
+    }
     if (isExternalDocumentPathBlock(path) && this.api.externalFileStat) return this.api.externalFileStat(path)
     const safePath = assertValidVaultPathBlock('stat', path)
     return this.api.stat(this.vaultRoot, safePath)
   }
 
   async exists(path: string): Promise<boolean> {
+    if (isLinkedDocumentPathBlock(path)) return this.stat(path).then(() => true, () => false)
     if (isExternalDocumentPathBlock(path) && this.api.externalFileStat) {
       return this.api.externalFileStat(path).then(() => true, () => false)
     }
@@ -791,11 +866,13 @@ class ElectronVaultFS implements VaultFS {
   }
 
   async mkdir(path: string): Promise<void> {
+    this.refuseLinkedWrite(path)
     const safePath = assertValidVaultPathBlock('mkdir', path, { allowEmpty: true })
     return this.api.mkdir(this.vaultRoot, safePath)
   }
 
   async delete(path: string): Promise<void> {
+    this.refuseLinkedWrite(path)
     const safePath = assertValidVaultPathBlock('delete', path)
     if (this.api.deletePath) {
       await this.api.deletePath(this.vaultRoot, safePath, false)
@@ -901,6 +978,8 @@ class CapacitorVaultFS implements VaultFS {
   }
 
   async read(path: string): Promise<string> {
+    const linked = remoteLinkedCodeTargetBlock(path)
+    if (linked) return remoteLinkedCodeReadBlock(linked)
     const safePath = assertValidVaultPathBlock('read', path)
     const { Filesystem, Encoding } = await import('@capacitor/filesystem')
     const opts = await this.fsOpts(safePath)
@@ -961,6 +1040,8 @@ class CapacitorVaultFS implements VaultFS {
   }
 
   async readBytes(path: string): Promise<Uint8Array> {
+    const linked = remoteLinkedCodeTargetBlock(path)
+    if (linked) return remoteLinkedCodeReadBytesBlock(linked)
     const safePath = assertValidVaultPathBlock('readBytes', path)
     const { Filesystem } = await import('@capacitor/filesystem')
     const opts = await this.fsOpts(safePath)
@@ -1120,6 +1201,8 @@ class CapacitorVaultFS implements VaultFS {
   }
 
   async stat(path: string): Promise<VaultStat> {
+    const linked = remoteLinkedCodeTargetBlock(path)
+    if (linked) return remoteLinkedCodeStatBlock(linked)
     const safePath = assertValidVaultPathBlock('stat', path)
     const { Filesystem } = await import('@capacitor/filesystem')
     const opts = await this.fsOpts(safePath)
@@ -1132,6 +1215,7 @@ class CapacitorVaultFS implements VaultFS {
   }
 
   async exists(path: string): Promise<boolean> {
+    if (isLinkedDocumentPathBlock(path)) return this.stat(path).then(() => true, () => false)
     const safePath = vaultPathOrNullBlock('exists', path, { allowEmpty: true })
     if (safePath === null) return false
     if (!safePath) return true
@@ -1256,6 +1340,8 @@ export class BrowserVaultFS implements VaultFS {
   }
 
   async read(filePath: string): Promise<string> {
+    const linked = remoteLinkedCodeTargetBlock(filePath)
+    if (linked) return remoteLinkedCodeReadBlock(linked)
     const handle = await this.resolveFile(filePath)
     const file = await handle.getFile()
     return file.text()
@@ -1270,6 +1356,8 @@ export class BrowserVaultFS implements VaultFS {
   }
 
   async readBytes(filePath: string): Promise<Uint8Array> {
+    const linked = remoteLinkedCodeTargetBlock(filePath)
+    if (linked) return remoteLinkedCodeReadBytesBlock(linked)
     const handle = await this.resolveFile(filePath)
     const file = await handle.getFile()
     const buffer = await file.arrayBuffer()
@@ -1349,6 +1437,8 @@ export class BrowserVaultFS implements VaultFS {
   }
 
   async stat(filePath: string): Promise<VaultStat> {
+    const linked = remoteLinkedCodeTargetBlock(filePath)
+    if (linked) return remoteLinkedCodeStatBlock(linked)
     assertValidVaultPathBlock('stat', filePath)
     // Try as file first, then as directory
     try {
@@ -1368,6 +1458,7 @@ export class BrowserVaultFS implements VaultFS {
   }
 
   async exists(filePath: string): Promise<boolean> {
+    if (isLinkedDocumentPathBlock(filePath)) return this.stat(filePath).then(() => true, () => false)
     if (!isValidVaultPathBlock(filePath, { allowEmpty: true })) return false
     try {
       await this.stat(filePath)
@@ -1483,11 +1574,6 @@ function createVaultFS(): VaultFS {
 export function isElectron(): boolean {
   if (typeof window === 'undefined') return false
   return !!window.electronAPI?.isElectron
-}
-
-export function isEmbeddedTerminalSupported(): boolean {
-  if (!isElectron()) return false
-  return window.electronAPI?.terminalSupported !== false
 }
 
 export function isCapacitorNative(): boolean {

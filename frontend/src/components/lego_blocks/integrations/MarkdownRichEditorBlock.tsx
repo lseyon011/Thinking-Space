@@ -31,10 +31,7 @@ import RelatedThoughtsPanelBlock from '@/components/lego_blocks/integrations/Rel
 import MarkdownTableOfContentsBlock from '@/components/lego_blocks/integrations/MarkdownTableOfContentsBlock'
 import { useAiAssistRuntimeBlock } from '@/components/lego_blocks/hooks/integrations/useAiAssistRuntimeBlock'
 import type { StewardMetadataSuggestion } from '@/services/orchestrators/stewardMetadataOrch'
-import {
-  getWikilinkSuggestionsOrch,
-  toObsidianWikilinkTargetOrch,
-} from '@/services/orchestrators/obsidianLinkOrch'
+import { getWikilinkSuggestionsOrch } from '@/services/orchestrators/obsidianLinkOrch'
 import { getVaultFS } from '@/services/lego_blocks/integrations/fsBlock'
 import ContextMenuBlock, { type ContextMenuEntryBlock } from '@/components/lego_blocks/units/ui/ContextMenuBlock'
 import {
@@ -58,6 +55,11 @@ import {
   FOCUS_KEYBOARD_INSET_VAR_BLOCK,
   type EditorTypographyProfileBlock,
 } from '@/components/lego_blocks/units/iaTypographyProfileBlock'
+import {
+  EDITOR_NATIVE_CARET_COLOR_BLOCK,
+  EDITOR_SELECTION_THEME_SPEC_BLOCK,
+  isIphoneEditorRuntimeBlock,
+} from '@/components/lego_blocks/units/editorCaretThemeBlock'
 import { createSelectionMatchLayerBlock } from '@/components/lego_blocks/units/selectionMatchLayerBlock'
 import EditorSlashCommandMenuBlock, {
   type EditorSlashMenuPositionBlock,
@@ -78,6 +80,7 @@ import { DOCUMENT_FONT_STACKS_BLOCK, readMarkdownEditorSettingsBlock } from '@/s
 import {
   deriveWikilinkLabelBlock,
   type WikilinkSuggestionBlock,
+  toObsidianWikilinkTargetBlock,
 } from '@/services/lego_blocks/integrations/obsidianWikilinkBlock'
 import {
   buildInlineTextDiffSessionBlock,
@@ -86,6 +89,7 @@ import {
   type InlineTextDiffRenderedHunkBlock,
   type InlineTextDiffSessionBlock,
 } from '@/services/lego_blocks/units/inlineTextDiffBlock'
+import { buildWordDiffOpsBlock, type WordDiffOpBlock } from '@/services/lego_blocks/units/lineDiffBlock'
 import { cn } from '@/lib/utils'
 
 interface MarkdownRichEditorBlockProps {
@@ -258,78 +262,9 @@ interface InlineDiffWidgetActionsBlock {
   onUpdateAfterLines: (hunkId: string, nextAfterLines: string[]) => void
 }
 
-type InlineDiffWordOpBlock = { kind: 'equal' | 'added' | 'removed'; text: string }
-
-function tokenizeInlineDiffWordOpsBlock(value: string): string[] {
-  if (!value) return []
-  return value.split(/(\s+)/).filter((token) => token.length > 0)
-}
-
-function buildInlineDiffWordOpsBlock(before: string, after: string): InlineDiffWordOpBlock[] {
-  const a = tokenizeInlineDiffWordOpsBlock(before)
-  const b = tokenizeInlineDiffWordOpsBlock(after)
-  const n = a.length
-  const m = b.length
-  if (n === 0 && m === 0) return []
-
-  const matrixCellLimit = 12_000
-  if (n * m > matrixCellLimit) {
-    return [
-      ...(before ? [{ kind: 'removed' as const, text: before }] : []),
-      ...(after ? [{ kind: 'added' as const, text: after }] : []),
-    ]
-  }
-
-  const width = m + 1
-  const lcs = new Uint16Array((n + 1) * (m + 1))
-  const idx = (i: number, j: number) => i * width + j
-
-  for (let i = n - 1; i >= 0; i -= 1) {
-    for (let j = m - 1; j >= 0; j -= 1) {
-      if (a[i] === b[j]) {
-        lcs[idx(i, j)] = lcs[idx(i + 1, j + 1)] + 1
-      } else {
-        const down = lcs[idx(i + 1, j)]
-        const right = lcs[idx(i, j + 1)]
-        lcs[idx(i, j)] = down >= right ? down : right
-      }
-    }
-  }
-
-  const ops: InlineDiffWordOpBlock[] = []
-  let i = 0
-  let j = 0
-  while (i < n && j < m) {
-    if (a[i] === b[j]) {
-      ops.push({ kind: 'equal', text: a[i] })
-      i += 1
-      j += 1
-      continue
-    }
-    const down = lcs[idx(i + 1, j)]
-    const right = lcs[idx(i, j + 1)]
-    if (down >= right) {
-      ops.push({ kind: 'removed', text: a[i] })
-      i += 1
-    } else {
-      ops.push({ kind: 'added', text: b[j] })
-      j += 1
-    }
-  }
-  while (i < n) {
-    ops.push({ kind: 'removed', text: a[i] })
-    i += 1
-  }
-  while (j < m) {
-    ops.push({ kind: 'added', text: b[j] })
-    j += 1
-  }
-  return ops
-}
-
 function appendInlineDiffWordPreviewBlock(
   container: HTMLElement,
-  ops: InlineDiffWordOpBlock[],
+  ops: WordDiffOpBlock[],
   side: 'before' | 'after',
 ): void {
   const visible = ops.filter((op) => (
@@ -409,7 +344,7 @@ class InlineDiffWidgetBlock extends WidgetType {
         beforeWordLine.className = 'ts-ai-inline-diff-widget-word-before'
         const afterWordLine = document.createElement('div')
         afterWordLine.className = 'ts-ai-inline-diff-widget-word-after'
-        const wordOps = buildInlineDiffWordOpsBlock(this.hunk.beforeLines[0], this.hunk.afterLines[0])
+        const wordOps = buildWordDiffOpsBlock(this.hunk.beforeLines[0], this.hunk.afterLines[0])
         appendInlineDiffWordPreviewBlock(beforeWordLine, wordOps, 'before')
         appendInlineDiffWordPreviewBlock(afterWordLine, wordOps, 'after')
         wordDiffPreview.append(beforeWordLine, afterWordLine)
@@ -542,12 +477,10 @@ const MarkdownRichEditorBlockInner = forwardRef<MarkdownRichEditorBlockHandle, M
   const { layout } = useUILayoutBlock()
   const { resolvedColorMode } = useUIThemeBlock()
   const editorCanvasClassName = resolvedColorMode === 'dark' ? 'bg-background' : 'bg-white'
-  const isIphoneRuntime = useMemo(() => {
-    const isIosPhoneSurface = layout.surface === 'capacitor-ios' && layout.mode === 'phone'
-    if (isIosPhoneSurface) return true
-    if (typeof navigator === 'undefined') return false
-    return /iPhone/i.test(navigator.userAgent)
-  }, [layout.mode, layout.surface])
+  const isIphoneRuntime = useMemo(
+    () => isIphoneEditorRuntimeBlock(layout),
+    [layout.mode, layout.surface],
+  )
   const editorViewRef = useRef<EditorView | null>(null)
   const findEnabled = findQuery !== undefined
   const onFindMatchesRef = useRef(onFindMatches)
@@ -839,7 +772,7 @@ const MarkdownRichEditorBlockInner = forwardRef<MarkdownRichEditorBlockHandle, M
     const query = getWikilinkCompletionQueryFromState(view.state)
     if (!query) return
 
-    const target = toObsidianWikilinkTargetOrch(suggestion.target) || suggestion.target
+    const target = toObsidianWikilinkTargetBlock(suggestion.target) || suggestion.target
     const hasClosingBrackets = view.state.sliceDoc(query.to, query.to + 2) === ']]'
     const insertValue = hasClosingBrackets ? target : `${target}]]`
 
@@ -998,7 +931,7 @@ const MarkdownRichEditorBlockInner = forwardRef<MarkdownRichEditorBlockHandle, M
         // the native caret behind its own, and re-colouring it there would
         // paint two.
         ...(isIphoneRuntime
-          ? { caretColor: 'var(--ltm-explorer-selected-color, hsl(var(--primary)))' }
+          ? { caretColor: EDITOR_NATIVE_CARET_COLOR_BLOCK }
           : {}),
         // Padding too — the focus profile's measure only reads right with its
         // own generous top/bottom, and this rule was silently winning.
@@ -1025,40 +958,9 @@ const MarkdownRichEditorBlockInner = forwardRef<MarkdownRichEditorBlockHandle, M
       '.cm-lineNumbers .cm-gutterElement': {
         padding: '0 0.35rem 0 0',
       },
-      // Selection tint rides the user's accent (see `--ltm-editor-selection` in
-      // index.css), so it belongs to the same family as the focus caret rather
-      // than being a second, unrelated colour.
-      //
-      // The `.cm-editor` in these selectors is load-bearing, not decoration.
-      // The rule this replaced was `'.cm-selectionBackground, ::selection'`,
-      // and it never applied to a focused editor at all — every selection you
-      // have ever seen here was CodeMirror's stock `#d7d4f0` lavender
-      // (2026-08-22). `EditorView.theme()` prefixes a rule with ONE generated
-      // class, and `@codemirror/view`'s base theme ships
-      // `&light.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground`
-      // where `&light` also resolves to one class — five classes against our
-      // two, so the vendor default won on specificity no matter what order the
-      // stylesheets mounted in. Matching its shape only ties at five (and a tie
-      // is decided by StyleModule mount order, which is exactly the coin-flip
-      // the `&` comment above warns about); adding `.cm-editor` — a class the
-      // editor root already carries — makes it six and settles it.
-      //
-      // Focused and idle are split for the same reason CM6 splits them: a
-      // fully-saturated block sitting in a pane you have clicked away from
-      // competes with whatever you moved to.
-      '&.cm-editor .cm-selectionLayer .cm-selectionBackground': {
-        backgroundColor: 'var(--ltm-editor-selection-idle)',
-        borderRadius: '2px',
-      },
-      '&.cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': {
-        backgroundColor: 'var(--ltm-editor-selection)',
-      },
-      // iPhone runs without `drawSelection`, so there is no selection layer
-      // there and the native selection is what shows — same tint, different
-      // mechanism. Nothing in CM6 styles this, so it needs no specificity war.
-      '&.cm-editor ::selection': {
-        backgroundColor: 'var(--ltm-editor-selection)',
-      },
+      // Selection tint: shared with every writing surface — see
+      // editorCaretThemeBlock for why the selectors are shaped this way.
+      ...EDITOR_SELECTION_THEME_SPEC_BLOCK,
       '.cm-focused': {
         outline: 'none',
       },

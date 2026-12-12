@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { getVaultFS } from '@/services/lego_blocks/integrations/fsBlock'
+import { getJsonStorageItem, setJsonStorageItem, STORAGE_KEYS } from '@/services/lego_blocks/units/storageKeyBlock'
 import {
   getCachedSnapshot,
   loadAiActivity,
@@ -21,6 +22,7 @@ import { addGlobalSyncRefreshListenerBlock } from '@/services/lego_blocks/units/
 import { loadProjectRegistryBlock } from '@/services/lego_blocks/integrations/projectRegistryLoaderBlock'
 import { mergedDurationMsBlock } from '@/services/lego_blocks/units/aiActivityStatsBlock'
 import { registerProjectColors } from '@/components/lego_blocks/units/aiActivityColorsBlock'
+import { isoDayLocalBlock } from '@/services/lego_blocks/units/localDateBlock'
 // Local preset list — the shared DashboardRangePreset is tuned for the file
 // dashboard above and doesn't include the 6m midpoint that's useful for
 // month-over-month evolution watching.
@@ -70,6 +72,21 @@ export interface ActivityProject {
 }
 
 export type AiSourceFilter = 'all' | 'claude-code' | 'codex' | 'chatgpt' | 'grok' | 'reading'
+
+/** Whose time is on screen. `me` (default) is the person's own sittings — what
+ *  they typed and the work it asked for. `agents` is work other sessions or
+ *  launchers asked for. `both` shows them together, always drawn apart. */
+export type AiActorView = 'me' | 'agents' | 'both'
+export const AI_ACTOR_VIEWS: ReadonlyArray<{ id: AiActorView; label: string }> = [
+  { id: 'me', label: 'Me' },
+  { id: 'agents', label: 'Agents' },
+  { id: 'both', label: 'Me + agents' },
+]
+
+function readStoredActorView(): AiActorView {
+  const v = getJsonStorageItem<unknown>(STORAGE_KEYS.aiActivityActorView, 'me')
+  return v === 'agents' || v === 'both' ? v : 'me'
+}
 
 /** Sub-source filter shown only when the "Reading" source pill is active. Acts
  *  as a second filter dimension within reading — the way the project chips
@@ -129,6 +146,15 @@ export interface UseAiActivityResult {
    *  just narrows which sessions feed every downstream aggregation. */
   sourceFilter: AiSourceFilter
   setSourceFilter: (filter: AiSourceFilter) => void
+  /** Whose time feeds every aggregation: the person's, the agents', or both. */
+  actorView: AiActorView
+  setActorView: (view: AiActorView) => void
+  /** Sessions in the range per actor, ignoring the actor view — labels the menu. */
+  actorCounts: { me: number; agents: number }
+  /** Every permission approval (a "touch") in the visible range, from any
+   *  session — the person's presence inside agent work, shown even when agent
+   *  rows are hidden, never turned into duration. */
+  touchIsos: string[]
   /** Sub-source filter within the "Reading" pill (Memorize /
    *  Markdown / Drawing). Only meaningful while sourceFilter === 'reading'. */
   readingSource: ReadingSourceFilter
@@ -144,29 +170,22 @@ export interface UseAiActivityResult {
   refresh: () => void
 }
 
-function isoDayLocal(d: Date): string {
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  return `${y}-${m}-${day}`
-}
-
 function rangeFromPreset(
   preset: AiActivityPreset,
   earliestSessionIso: string | null,
 ): { startIso: string; endIso: string } {
   const cfg = AI_ACTIVITY_PRESETS.find(p => p.id === preset) ?? AI_ACTIVITY_PRESETS[2]
   const end = new Date()
-  const endIso = isoDayLocal(end)
+  const endIso = isoDayLocalBlock(end)
   if (cfg.days == null) {
     return {
-      startIso: earliestSessionIso ?? isoDayLocal(new Date(end.getTime() - 365 * 86_400_000)),
+      startIso: earliestSessionIso ?? isoDayLocalBlock(new Date(end.getTime() - 365 * 86_400_000)),
       endIso,
     }
   }
   const start = new Date()
   start.setDate(end.getDate() - (cfg.days - 1))
-  return { startIso: isoDayLocal(start), endIso }
+  return { startIso: isoDayLocalBlock(start), endIso }
 }
 
 function isoDaysBetween(startIso: string, endIso: string): string[] {
@@ -174,7 +193,7 @@ function isoDaysBetween(startIso: string, endIso: string): string[] {
   const cur = new Date(startIso + 'T00:00:00')
   const end = new Date(endIso + 'T00:00:00')
   while (cur <= end) {
-    out.push(isoDayLocal(cur))
+    out.push(isoDayLocalBlock(cur))
     cur.setDate(cur.getDate() + 1)
   }
   return out
@@ -300,6 +319,11 @@ export function useAiActivityBlock(
     writeStoredSourceFilter(next)
     setSourceFilterState(next)
   }, [])
+  const [actorView, setActorViewState] = useState<AiActorView>(readStoredActorView)
+  const setActorView = useCallback((next: AiActorView) => {
+    setJsonStorageItem(STORAGE_KEYS.aiActivityActorView, next)
+    setActorViewState(next)
+  }, [])
   const [readingSource, setReadingSourceState] = useState<ReadingSourceFilter>(
     () => readStoredReadingSource() ?? 'all',
   )
@@ -347,7 +371,7 @@ export function useAiActivityBlock(
       if (t < minMs) minMs = t
     }
     if (!Number.isFinite(minMs)) return null
-    return isoDayLocal(new Date(minMs))
+    return isoDayLocalBlock(new Date(minMs))
   }, [allSessions])
 
   useEffect(() => {
@@ -413,7 +437,7 @@ export function useAiActivityBlock(
   // Apply the AI-source filter before the range overlap step so 'codex'/'claude
   // only' views drive every downstream aggregation (heatmap, area chart,
   // project chips, day timeline, today's chains) consistently.
-  const sourceFilteredSessions = useMemo(() => {
+  const sourceOnlySessions = useMemo(() => {
     if (sourceFilter === 'all') return mappedSessions
     if (sourceFilter === 'reading') {
       // Umbrella: every reading-family source, optionally narrowed to one
@@ -425,6 +449,34 @@ export function useAiActivityBlock(
     }
     return mappedSessions.filter(s => s.source === sourceFilter)
   }, [mappedSessions, sourceFilter, readingSource])
+  // The actor view narrows the same way, before the range step, so every
+  // aggregation follows it. Rows without `actor` are the person's.
+  const sourceFilteredSessions = useMemo(() => {
+    if (actorView === 'both') return sourceOnlySessions
+    const wantAgent = actorView === 'agents'
+    return sourceOnlySessions.filter(s => (s.actor === 'agent') === wantAgent)
+  }, [sourceOnlySessions, actorView])
+  const { actorCounts, touchIsos } = useMemo(() => {
+    const startMs = Date.parse(startIso + 'T00:00:00')
+    const endMs = Date.parse(endIso + 'T23:59:59')
+    let me = 0
+    let agents = 0
+    const touches: string[] = []
+    for (const s of sourceOnlySessions) {
+      const sStart = Date.parse(s.startedIso)
+      const sEnd = Date.parse(s.endedIso ?? s.startedIso)
+      if (sEnd >= startMs && sStart <= endMs) {
+        if (s.actor === 'agent') agents++
+        else me++
+      }
+      for (const t of s.touchIsos ?? []) {
+        const ms = Date.parse(t)
+        if (ms >= startMs && ms <= endMs) touches.push(t)
+      }
+    }
+    touches.sort()
+    return { actorCounts: { me, agents }, touchIsos: touches }
+  }, [sourceOnlySessions, startIso, endIso])
 
   // Sessions whose activity window OVERLAPS the visible range. A long-running
   // session (e.g. an 8-day Claude chat started a week ago but still active
@@ -479,14 +531,14 @@ export function useAiActivityBlock(
 
   const chains = useMemo(() => buildChains(sessions), [sessions])
 
-  const todayIso = useMemo(() => isoDayLocal(new Date()), [])
+  const todayIso = useMemo(() => isoDayLocalBlock(new Date()), [])
   const todayChains = useMemo(() => {
     // Today's chains are most useful when computed across ALL sessions (not just
     // the visible range), so a 7d-preset doesn't trim mid-chain sessions away.
     // Source filter still applies — a "Codex only" view's auto-post-it should
     // reflect Codex activity, not the merged today list.
     const todaySessions = sourceFilteredSessions.filter(
-      s => isoDayLocal(new Date(s.startedIso)) === todayIso,
+      s => isoDayLocalBlock(new Date(s.startedIso)) === todayIso,
     )
     return buildChains(todaySessions)
   }, [sourceFilteredSessions, todayIso])
@@ -510,7 +562,7 @@ export function useAiActivityBlock(
     // a late-night chain in CT lands in tomorrow UTC, the heatmap tints the
     // wrong cell, and clicking it shows zero matching chains.
     for (const s of sessions) {
-      const date = isoDayLocal(new Date(s.startedIso))
+      const date = isoDayLocalBlock(new Date(s.startedIso))
       const day = map.get(date)
       if (!day) continue
       day.totalMsgs += s.userMsgCount
@@ -518,7 +570,7 @@ export function useAiActivityBlock(
     }
     // Chain counts per day (a chain belongs to its start day).
     for (const c of chains) {
-      const date = isoDayLocal(new Date(c.startedIso))
+      const date = isoDayLocalBlock(new Date(c.startedIso))
       const day = map.get(date)
       if (day) {
         day.totalChains += 1
@@ -572,7 +624,7 @@ export function useAiActivityBlock(
       const p = ensureProject(c.project)
       p.totalMsgs += c.msgCount
       p.totalChains += 1
-      const idx = dayIndex.get(isoDayLocal(new Date(c.startedIso)))
+      const idx = dayIndex.get(isoDayLocalBlock(new Date(c.startedIso)))
       if (idx != null) p.sparkline[idx] += c.msgCount
       const list = chainsByProject.get(c.project)
       if (list) list.push(c)
@@ -613,6 +665,10 @@ export function useAiActivityBlock(
     customRange,
     setCustomRange,
     sourceFilter,
+    actorView,
+    setActorView,
+    actorCounts,
+    touchIsos,
     setSourceFilter,
     readingSource,
     setReadingSource,

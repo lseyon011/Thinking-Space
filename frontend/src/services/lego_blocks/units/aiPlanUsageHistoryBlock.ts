@@ -16,6 +16,7 @@ import {
   type AiLimitsProviderBlock,
   type AiLimitsProviderIdBlock,
 } from '@/services/lego_blocks/units/aiLimitsModelBlock'
+import { isoDayLocalBlock } from '@/services/lego_blocks/units/localDateBlock'
 
 /** One movement of a provider's weekly meter. */
 export interface PlanUsageMoveBlock {
@@ -31,8 +32,11 @@ export interface PlanUsageMoveBlock {
 export interface PlanUsageDayBlock {
   /** Local calendar day, YYYY-MM-DD. */
   date: string
-  /** Points of the weekly limit, by project. */
+  /** Points of the weekly limit, by project — the person's and the agents'
+   *  together, because they draw on one shared limit. */
   byProject: Record<string, number>
+  /** The agents' part of each `byProject` figure (a subset, never extra). */
+  agentByProject: Record<string, number>
   /**
    * Points no known session accounts for: usage on claude.ai, on a machine
    * whose sessions never reached this vault, or a session with no project.
@@ -40,14 +44,6 @@ export interface PlanUsageDayBlock {
    * running — absence is not evidence (DERIVATION.md).
    */
   unattributed: number
-}
-
-function isoDayLocalBlock(epochSeconds: number): string {
-  const d = new Date(epochSeconds * 1000)
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  return `${y}-${m}-${day}`
 }
 
 /**
@@ -62,17 +58,24 @@ export function buildPlanUsageDaysBlock(
   projectByBaseSid: ReadonlyMap<string, string>,
   dates: readonly string[],
   provider: AiLimitsProviderIdBlock,
+  /** Whose spend a move was: the window of its session running at that
+   *  moment. Absent → everything reads as the person's, as before. */
+  actorOfMove?: (move: PlanUsageMoveBlock) => 'me' | 'agent',
 ): PlanUsageDayBlock[] {
   const rows = new Map<string, PlanUsageDayBlock>()
-  for (const date of dates) rows.set(date, { date, byProject: {}, unattributed: 0 })
+  for (const date of dates) rows.set(date, { date, byProject: {}, agentByProject: {}, unattributed: 0 })
 
   for (const move of moves) {
     if (move.provider !== provider || !(move.pct > 0)) continue
-    const row = rows.get(isoDayLocalBlock(move.t))
+    const row = rows.get(isoDayLocalBlock(move.t * 1000))
     if (!row) continue
     const project = move.baseSid ? projectByBaseSid.get(move.baseSid) : undefined
-    if (project) row.byProject[project] = (row.byProject[project] ?? 0) + move.pct
-    else row.unattributed += move.pct
+    if (project) {
+      row.byProject[project] = (row.byProject[project] ?? 0) + move.pct
+      if (actorOfMove?.(move) === 'agent') {
+        row.agentByProject[project] = (row.agentByProject[project] ?? 0) + move.pct
+      }
+    } else row.unattributed += move.pct
   }
   return dates.map((date) => rows.get(date) as PlanUsageDayBlock)
 }

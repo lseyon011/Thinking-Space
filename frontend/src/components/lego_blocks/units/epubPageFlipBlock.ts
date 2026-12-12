@@ -30,10 +30,33 @@ export interface EpubPageFlipRendererBlock extends HTMLElement {
 }
 
 const FLIP_DURATION_MS_BLOCK = 620
+/* A single page's leaf goes a quarter turn, not a half. */
+const SINGLE_FLIP_DURATION_MS_BLOCK = 460
 /* Leaves the page promptly: a slow start left it hanging a few degrees off
    flat, which read as the page warping rather than turning. */
 const FLIP_EASING_BLOCK = 'cubic-bezier(0.3, 0.15, 0.2, 1)'
 const GHOST_LOAD_TIMEOUT_MS_BLOCK = 400
+
+/** The binding's fold shadow, drawn across a band centred on the spine. */
+export function epubSpineGradientBlock(night: boolean): string {
+  return night
+    ? 'linear-gradient(to right, transparent, rgba(0,0,0,0.25) 42%, rgba(0,0,0,0.5) 50%, rgba(0,0,0,0.25) 58%, transparent)'
+    : 'linear-gradient(to right, transparent, rgba(60,45,20,0.03) 30%, rgba(60,45,20,0.08) 42%, rgba(60,45,20,0.16) 49%, rgba(60,45,20,0.16) 51%, rgba(60,45,20,0.08) 58%, rgba(60,45,20,0.03) 70%, transparent)'
+}
+export const EPUB_SPINE_BAND_PX_BLOCK = 128
+/** Marks the book's own spine layers; a single-page turn hides them while it
+    carries the spine across the page itself. */
+export const EPUB_SPINE_ATTR_BLOCK = 'data-epub-spine'
+/** Marks layers the reader draws over the page (live slots); every turn hides
+    them, since they are not part of the copies that turn. */
+export const EPUB_TURN_HIDDEN_ATTR_BLOCK = 'data-epub-turn-hidden'
+
+/** Shown one at a time, a book's pages still face each other: odd pages are
+    left-hand pages (spine on their right), even pages right-hand ones — the
+    same pairing the two-page spread shows. */
+export function epubSinglePageSideBlock(page: number): 'left' | 'right' {
+  return page % 2 === 1 ? 'left' : 'right'
+}
 
 let activeFlipCleanupBlock: (() => void) | null = null
 
@@ -187,81 +210,177 @@ export async function flipEpubPageBlock(params: {
     const pageStart = sheetLeft < spine ? viewLeft : viewLeft + size / 2
     return { left: pageStart - sheetLeft, width: size / 2 }
   }
-  const leaf = document.createElement('div')
-  Object.assign(leaf.style, {
-    position: 'absolute',
-    left: `${leafLeft}px`,
-    top: '0',
-    width: `${leafWidth}px`,
-    height: `${sheetHeight}px`,
-    transformStyle: 'preserve-3d',
-    transformOrigin: direction > 0 ? 'left center' : 'right center',
-    pointerEvents: 'none',
-    zIndex: '3',
-    visibility: 'hidden',
-  })
-  stage.append(leaf)
-  created.push(leaf)
-  /* From the book's larger side: scaled to width alone, a tall narrow book
-     put the eye so close that a turning page ballooned toward it. */
-  stage.style.perspective = `${Math.round(Math.max(stageRect.width, stageRect.height) * (spread ? 2.4 : 3))}px`
-
-  const faceBlock = (spec: GhostSpecBlock | null, back: boolean): HTMLElement => {
-    const face = spec
-      ? makeGhostBlock({ ...spec, left: 0 }, leaf)
-      : (() => {
-        const blank = document.createElement('div')
-        Object.assign(blank.style, { position: 'absolute', left: '0', top: '0', width: `${leafWidth}px`, height: `${sheetHeight}px`, background: paper })
-        leaf.append(blank)
-        return blank
-      })()
-    face.style.backfaceVisibility = 'hidden'
-    if (back) face.style.transform = 'rotateY(180deg)'
-    /* Shading, played with the turn: the lifted part of the page darkens,
-       the way light falls across a curving sheet. */
-    const shade = document.createElement('div')
-    Object.assign(shade.style, {
+  const buildSpreadBlock = () => {
+    const leaf = document.createElement('div')
+    Object.assign(leaf.style, {
       position: 'absolute',
-      inset: '0',
+      left: `${leafLeft}px`,
+      top: '0',
+      width: `${leafWidth}px`,
+      height: `${sheetHeight}px`,
+      transformStyle: 'preserve-3d',
+      transformOrigin: direction > 0 ? 'left center' : 'right center',
       pointerEvents: 'none',
-      opacity: '0',
-      /* Darkest at the page's outer edge, the part lifting off the book.
-         Darkened at the binding instead, the shade faded out as the page
-         landed and the spine read as going light at the end of a turn; the
-         binding's shadow is the book's own spine layer, which never changes. */
-      background: `linear-gradient(to ${(direction > 0) !== back ? 'right' : 'left'}, rgba(0,0,0,0) 40%, rgba(0,0,0,${night ? 0.5 : 0.22}))`,
+      zIndex: '3',
+      visibility: 'hidden',
     })
-    face.append(shade)
-    return shade
-  }
+    stage.append(leaf)
+    created.push(leaf)
+    /* From the book's larger side: scaled to width alone, a tall narrow book
+       put the eye so close that a turning page ballooned toward it. */
+    stage.style.perspective = `${Math.round(Math.max(stageRect.width, stageRect.height) * 2.4)}px`
 
-  let frontShade: HTMLElement
-  let backShade: HTMLElement
-  if (direction > 0) {
-    if (spread) {
+    const faceBlock = (spec: GhostSpecBlock | null, back: boolean): HTMLElement => {
+      const face = spec
+        ? makeGhostBlock({ ...spec, left: 0 }, leaf)
+        : (() => {
+          const blank = document.createElement('div')
+          Object.assign(blank.style, { position: 'absolute', left: '0', top: '0', width: `${leafWidth}px`, height: `${sheetHeight}px`, background: paper })
+          leaf.append(blank)
+          return blank
+        })()
+      face.style.backfaceVisibility = 'hidden'
+      if (back) face.style.transform = 'rotateY(180deg)'
+      /* Shading, played with the turn: the lifted part of the page darkens,
+         the way light falls across a curving sheet. */
+      const shade = document.createElement('div')
+      Object.assign(shade.style, {
+        position: 'absolute',
+        inset: '0',
+        pointerEvents: 'none',
+        opacity: '0',
+        /* Darkest at the page's outer edge, the part lifting off the book.
+           Darkened at the binding instead, the shade faded out as the page
+           landed and the spine read as going light at the end of a turn; the
+           binding's shadow is the book's own spine layer, which never changes. */
+        background: `linear-gradient(to ${(direction > 0) !== back ? 'right' : 'left'}, rgba(0,0,0,0) 40%, rgba(0,0,0,${night ? 0.5 : 0.22}))`,
+      })
+      face.append(shade)
+      return shade
+    }
+
+    if (direction > 0) {
       /* The current left page stays; the live view behind it has moved on. */
       makeGhostBlock({ left: 0, width: sheetWidth, offset: docAtBlock(0, 0), window: windowForBlock(0) })
-      frontShade = faceBlock({ left: 0, width: sheetWidth, offset: docAtBlock(spine, 0), window: windowForBlock(spine) }, false)
-      backShade = faceBlock({ left: 0, width: sheetWidth, offset: docAtBlock(0, size), window: windowForBlock(0) }, true)
-    } else {
-      frontShade = faceBlock({ left: 0, width: sheetWidth, offset: docAtBlock(0, 0), window: windowForBlock(0) }, false)
-      backShade = faceBlock(null, true)
+      const frontShade = faceBlock({ left: 0, width: sheetWidth, offset: docAtBlock(spine, 0), window: windowForBlock(spine) }, false)
+      const backShade = faceBlock({ left: 0, width: sheetWidth, offset: docAtBlock(0, size), window: windowForBlock(0) }, true)
+      return { leaf, frontShade, backShade }
     }
-  } else if (spread) {
     makeGhostBlock({ left: spine, width: sheetWidth, offset: docAtBlock(spine, 0), window: windowForBlock(spine) })
-    frontShade = faceBlock({ left: 0, width: sheetWidth, offset: docAtBlock(0, 0), window: windowForBlock(0) }, false)
-    backShade = faceBlock({ left: 0, width: sheetWidth, offset: docAtBlock(spine, -size), window: windowForBlock(spine) }, true)
-  } else {
-    /* Going back a single page: the previous page comes back over the
-       current one, from edge-on to flat. */
-    makeGhostBlock({ left: 0, width: sheetWidth, offset: docAtBlock(0, 0), window: windowForBlock(0) })
-    frontShade = faceBlock({ left: 0, width: sheetWidth, offset: docAtBlock(0, -size), window: windowForBlock(0) }, false)
-    backShade = faceBlock(null, true)
-    leaf.style.transformOrigin = 'left center'
+    const frontShade = faceBlock({ left: 0, width: sheetWidth, offset: docAtBlock(0, 0), window: windowForBlock(0) }, false)
+    const backShade = faceBlock({ left: 0, width: sheetWidth, offset: docAtBlock(spine, -size), window: windowForBlock(spine) }, true)
+    return { leaf, frontShade, backShade }
   }
+
+  const timing = { duration: FLIP_DURATION_MS_BLOCK, easing: FLIP_EASING_BLOCK }
+  /* After a fold the book's spine fades in on its new edge; after a slide it
+     is already where the moving spine stopped. */
+  let spineReturnsFaded = true
+  const hiddenSpines: HTMLElement[] = [...stage.querySelectorAll<HTMLElement>(`[${EPUB_TURN_HIDDEN_ATTR_BLOCK}]`)]
+
+  /* One page at a time. The page is still one side of a spread, with its
+     spine on its inner edge, so there are two moves, as with a book held
+     half open:
+     - over the leaf (on from a right-hand page, back from a left-hand one):
+       the page showing folds away into its spine, the next under it;
+     - to the facing page (on from a left-hand page, back from a right-hand
+       one): no leaf turns; the view slides across the spine.
+
+     The fold is drawn flat (no perspective): a leaf as wide as the whole
+     book, swung in perspective, grew toward the reader and was cut off at
+     the book's top and bottom. History, all 2026-11-27: the slide was first
+     paired with a leaf carried across the view in perspective and thrown
+     out with it; the replacements (the facing page unfolding out of the
+     spine; a hinge fixed on the left) each put a leaf where a book has none,
+     and the reader asked for the slide back. */
+  const buildSingleBlock = (): (() => Animation) => {
+    const width = stageRect.width
+    const pageSpec = (shift: number, left = 0): GhostSpecBlock => (
+      { left, width, offset: docAtBlock(0, shift), window: windowForBlock(0) }
+    )
+    const boxBlock = (parent: HTMLElement, style: Partial<CSSStyleDeclaration>): HTMLElement => {
+      const box = document.createElement('div')
+      Object.assign(box.style, { position: 'absolute', top: '0', height: `${sheetHeight}px`, pointerEvents: 'none' }, style)
+      parent.append(box)
+      return box
+    }
+    hiddenSpines.push(...stage.querySelectorAll<HTMLElement>(`[${EPUB_SPINE_ATTR_BLOCK}]`))
+    const spineLeft = epubSinglePageSideBlock(renderer.page) === 'right'
+    const foldsAway = spineLeft === (direction > 0)
+
+    const singleTiming = { duration: SINGLE_FLIP_DURATION_MS_BLOCK, easing: 'cubic-bezier(0.4, 0, 0.2, 1)', fill: 'forwards' as const }
+
+    if (!foldsAway) {
+      /* To the facing page (on from a left-hand page, back from a right-hand
+         one): no leaf turns in a book here — the eye crosses the spine. The
+         pair lies side by side with the spine between, and the view moves
+         one page-width along it. */
+      spineReturnsFaded = false
+      const strip = boxBlock(stage, { left: '0', width: `${width * 2}px`, zIndex: '3', visibility: 'hidden' })
+      created.push(strip)
+      makeGhostBlock(pageSpec(direction > 0 ? 0 : -size), strip)
+      makeGhostBlock(pageSpec(direction > 0 ? size : 0, width), strip)
+      boxBlock(strip, {
+        left: `${width - EPUB_SPINE_BAND_PX_BLOCK / 2}px`,
+        width: `${EPUB_SPINE_BAND_PX_BLOCK}px`,
+        background: epubSpineGradientBlock(night),
+      })
+      const showing = (page: 'left' | 'right') => `translateX(${page === 'left' ? 0 : -width}px)`
+      const start = showing(direction > 0 ? 'left' : 'right')
+      strip.style.transform = start
+      return () => strip.animate([{ transform: start }, { transform: showing(direction > 0 ? 'right' : 'left') }], singleTiming)
+    }
+
+    /* Over the leaf (on from a right-hand page, back from a left-hand one):
+       the page showing folds away into its spine; the live view, already
+       turned, is under it. */
+    const leaf = boxBlock(stage, {
+      left: '0',
+      width: `${width}px`,
+      transformOrigin: spineLeft ? 'left center' : 'right center',
+      zIndex: '3',
+      visibility: 'hidden',
+    })
+    created.push(leaf)
+    const face = makeGhostBlock(pageSpec(0), leaf)
+    /* Darkest at the free edge, the part lifted highest off the book. */
+    const shade = boxBlock(face, {
+      left: '0',
+      width: `${width}px`,
+      opacity: '0',
+      background: `linear-gradient(to ${spineLeft ? 'right' : 'left'}, rgba(0,0,0,${night ? 0.25 : 0.08}), rgba(0,0,0,${night ? 0.6 : 0.3}))`,
+    })
+    /* The spine stays where the page showing has it for the whole turn; the
+       book's own layer, already on the other edge, fades in after. */
+    const turnSpine = boxBlock(stage, {
+      left: `${(spineLeft ? 0 : width) - EPUB_SPINE_BAND_PX_BLOCK / 2}px`,
+      width: `${EPUB_SPINE_BAND_PX_BLOCK}px`,
+      background: epubSpineGradientBlock(night),
+      zIndex: '4',
+      visibility: 'hidden',
+    })
+    created.push(turnSpine)
+
+    const edgeOn = `rotateY(${spineLeft ? -90 : 90}deg)`
+    const flat = 'rotateY(0deg)'
+    leaf.style.transform = flat
+    return () => {
+      shade.animate([{ opacity: 0 }, { opacity: 1 }], singleTiming)
+      turnSpine.animate([{ opacity: 1 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }], singleTiming)
+      return leaf.animate([{ transform: flat }, { transform: edgeOn }], singleTiming)
+    }
+  }
+
+  const spreadParts = spread ? buildSpreadBlock() : null
+  const playSingle = spread ? null : buildSingleBlock()
 
   const cleanupBlock = () => {
     for (const element of created) element.remove()
+    for (const element of hiddenSpines) {
+      element.style.visibility = ''
+      /* The book's spine comes back on the edge the new page binds at. */
+      if (spineReturnsFaded && element.hasAttribute(EPUB_SPINE_ATTR_BLOCK)) element.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' })
+    }
     URL.revokeObjectURL(url)
     stage.style.perspective = ''
   }
@@ -280,6 +399,7 @@ export async function flipEpubPageBlock(params: {
   /* Reveal every copy in one frame — over the live page they are
      indistinguishable from it — and only then turn the live view beneath. */
   for (const element of created) element.style.visibility = ''
+  for (const element of hiddenSpines) element.style.visibility = 'hidden'
   await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)))
   if (activeFlipCleanupBlock !== cleanupBlock) return
 
@@ -293,21 +413,15 @@ export async function flipEpubPageBlock(params: {
     return
   }
 
-  /* A single page lifts away to edge-on and stops there (and comes back
-     from edge-on): it has no facing page to land on. Swung the full 180° a
-     page-wide leaf came at the viewer and sprawled across the next page. */
-  const singleBack = direction < 0 && !spread
-  const single = !spread
-  const from = singleBack ? 'rotateY(-90deg)' : 'rotateY(0deg)'
-  const to = single
-    ? (singleBack ? 'rotateY(0deg)' : 'rotateY(-90deg)')
-    : `rotateY(${direction > 0 ? -180 : 180}deg)`
-  const timing = { duration: FLIP_DURATION_MS_BLOCK, easing: FLIP_EASING_BLOCK }
-  const motion = leaf.animate([{ transform: from }, { transform: to }], timing)
-  frontShade.animate(single
-    ? [{ opacity: singleBack ? 1 : 0 }, { opacity: singleBack ? 0 : 1 }]
-    : [{ opacity: 0 }, { opacity: 1, offset: 0.5 }, { opacity: 1 }], timing)
-  backShade.animate([{ opacity: 1 }, { opacity: 1, offset: 0.5 }, { opacity: 0 }], timing)
+  let motion: Animation
+  if (playSingle) {
+    motion = playSingle()
+  } else {
+    const { leaf, frontShade, backShade } = spreadParts!
+    motion = leaf.animate([{ transform: 'rotateY(0deg)' }, { transform: `rotateY(${direction > 0 ? -180 : 180}deg)` }], timing)
+    frontShade.animate([{ opacity: 0 }, { opacity: 1, offset: 0.5 }, { opacity: 1 }], timing)
+    backShade.animate([{ opacity: 1 }, { opacity: 1, offset: 0.5 }, { opacity: 0 }], timing)
+  }
 
   await motion.finished.catch(() => undefined)
   if (activeFlipCleanupBlock === cleanupBlock) finishActiveEpubFlipBlock()

@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { InlineEditorBlock } from '@/components/lego_blocks/units/ui/InlineEditorBlock'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { PanelLeftClose, FileText } from 'lucide-react'
 import VaultExplorerBlock, { type VaultExplorerHandle } from '@/components/lego_blocks/integrations/VaultExplorerBlock'
@@ -56,6 +57,8 @@ import type {
   RssFeedItemBlock,
 } from '@/services/lego_blocks/units/rssFeedBlock'
 import type { UILayoutState } from '@/services/lego_blocks/units/uiLayoutBlock'
+import { vaultNameFromRootBlock } from '@/services/lego_blocks/units/vaultNameBlock'
+import { normalizeVaultRelPathBlock, remapPathAfterMoveBlock } from '@/services/lego_blocks/units/vaultRelPathBlock'
 import NotebookViewOrch from '@/components/orchestrators/NotebookViewOrch'
 import type { PathGraphTarget } from '@/components/lego_blocks/integrations/PathGraphSlideOverBlock'
 
@@ -90,13 +93,6 @@ const IPHONE_EXPLORER_RIGHT_GUTTER_PX = 36
 function leafNameOf(path: string): string {
   const idx = path.lastIndexOf('/')
   return idx < 0 ? path : path.slice(idx + 1)
-}
-
-function remapPathAfterMove(path: string, sourcePath: string, targetPath: string): string {
-  if (path === sourcePath) return targetPath
-  if (!path.startsWith(`${sourcePath}/`)) return path
-  const suffix = path.slice(sourcePath.length + 1)
-  return suffix ? `${targetPath}/${suffix}` : targetPath
 }
 
 function isSameOrChildPath(path: string, candidateParent: string): boolean {
@@ -142,12 +138,6 @@ interface ThinkingSpaceOrchProps {
   routeOverride?: string
 }
 
-/** The last path segment of an absolute vault root, for the vault footer label. */
-function getVaultDisplayName(root: string): string {
-  const segments = root.replace(/[\\/]+$/, '').split(/[\\/]+/)
-  return segments[segments.length - 1] || root
-}
-
 /**
  * The bottom bar under the explorer tree. Shows the current vault's name (no
  * icon); hovering reveals the full path + hint, clicking collapses the whole
@@ -162,7 +152,7 @@ function VaultFooterBar({ vaultRoot, onCollapse }: { vaultRoot: string | null; o
       </div>
     )
   }
-  const name = getVaultDisplayName(vaultRoot)
+  const name = vaultNameFromRootBlock(vaultRoot) ?? vaultRoot
   return (
     <TooltipProvider delayDuration={200}>
       <Tooltip>
@@ -643,7 +633,7 @@ export default function ThinkingSpaceOrch({ routeOverride }: ThinkingSpaceOrchPr
   }, [navigate, rssPanelFromRoute])
 
   const handleExplorerShowInGraph = useCallback((path: string, kind: 'file' | 'folder') => {
-    const normalized = path.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+    const normalized = normalizeVaultRelPathBlock(path)
     setGraphPeekTarget({ path: normalized, kind })
   }, [])
 
@@ -743,7 +733,7 @@ export default function ThinkingSpaceOrch({ routeOverride }: ThinkingSpaceOrchPr
     if (nextPath === sourcePath) return sourcePath
 
     setMountedInlinePaths((prev) => {
-      const remapped = prev.map(path => remapPathAfterMove(path, sourcePath, nextPath))
+      const remapped = prev.map(path => remapPathAfterMoveBlock(path, sourcePath, nextPath))
       const deduped: string[] = []
       for (const path of remapped) {
         if (!deduped.includes(path)) deduped.push(path)
@@ -753,14 +743,14 @@ export default function ThinkingSpaceOrch({ routeOverride }: ThinkingSpaceOrchPr
     setInlineInitialModeByPath((prev) => {
       const next: Record<string, MarkdownViewerMode> = {}
       for (const [path, mode] of Object.entries(prev)) {
-        const remappedPath = remapPathAfterMove(path, sourcePath, nextPath)
+        const remappedPath = remapPathAfterMoveBlock(path, sourcePath, nextPath)
         if (!(remappedPath in next)) next[remappedPath] = mode
       }
       return next
     })
 
     if (inlinePath) {
-      const remappedInlinePath = remapPathAfterMove(inlinePath, sourcePath, nextPath)
+      const remappedInlinePath = remapPathAfterMoveBlock(inlinePath, sourcePath, nextPath)
       if (remappedInlinePath !== inlinePath) {
         setInlinePathAndSyncUrl(remappedInlinePath)
       }
@@ -1345,12 +1335,6 @@ function LinkUrlPromptOverlay({
   onCancel: () => void
 }) {
   const [value, setValue] = useState('')
-  const inputRef = useRef<HTMLInputElement | null>(null)
-
-  useEffect(() => {
-    inputRef.current?.focus()
-    inputRef.current?.select()
-  }, [])
 
   const handleSubmit = () => {
     const trimmed = value.trim()
@@ -1368,18 +1352,20 @@ function LinkUrlPromptOverlay({
         onClick={(e) => e.stopPropagation()}
       >
         <p className="mb-3 text-sm font-medium">Add Link</p>
-        <input
-          ref={inputRef}
-          type="url"
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') { e.preventDefault(); handleSubmit() }
-            if (e.key === 'Escape') { e.preventDefault(); onCancel() }
-          }}
-          placeholder="https://example.com"
-          className="mb-3 h-9 w-full rounded-md border border-input bg-muted/40 px-3 text-sm outline-none focus:border-ring"
-        />
+        <div className="mb-3 flex h-9 w-full items-center rounded-md border border-input bg-muted/40 px-3 text-sm focus-within:border-ring">
+          <InlineEditorBlock
+            className="min-w-0 flex-1 overflow-hidden"
+            value={value}
+            onChange={setValue}
+            onCommit={handleSubmit}
+            onCancel={onCancel}
+            autoFocus
+            markdown={false}
+            inputMode="url"
+            placeholder="https://example.com"
+            ariaLabel="Link URL"
+          />
+        </div>
         <div className="flex justify-end gap-2">
           <button
             type="button"

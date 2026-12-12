@@ -43,6 +43,27 @@ Code architecture follows lego blocks + orchestrators: reusable primitives in co
 - If an exception is unavoidable, document it in `CLAUDE.md` and in this file in the same change.
 - Caution: keep UI orchestrators thin. Extract reusable logic and heavy transformations into lego blocks/hooks/services before orchestrator complexity grows.
 
+## Workspace Tabs and the Kit
+
+- F9 and every personal tab are drawn from the same general pieces: the frame
+  (`WorkspaceShellBlock`, `useWorkspaceShellBlock`), the sidebar (`WorkspaceSidebarBlock`) and
+  the visual parts (`frontend/src/components/lego_blocks/units/ui/WorkspacePartsBlock.tsx`).
+  A piece that more than one tab could use is written once, under a general name, in the
+  shared folders. If it exists under a feature's name (`F9…`, `Webull…`), move it and rename
+  it; do not write a second one, and do not leave the old name behind as a re-export: change
+  every importer, the private folder's included (it has a branch beside each public one).
+- `frontend/src/components/kit/index.ts` is the one barrel file in the app (the exception to
+  "no barrels"). It is the only app import a personal tab may use. Everything it exports has
+  an entry in `docs/personal-tabs/KIT.md`; `frontend/tests/kitCatalog.test.ts` keeps the two
+  the same list.
+- A personal tab (`frontend/src/personal_extension/my-tabs/<id>/`, `starter-tabs/<id>/`) is one
+  folder, found on disk (`personalTabsBlock.ts`). Adding one edits no file outside its folder.
+  It imports only the kit, `react`, `lucide-react` and its own files, and keeps data only
+  through the kit's data hooks. `npm run tabs:check` (`frontend/scripts/personal-tabs-check.mjs`)
+  enforces this.
+- Inside a tab's folder the same naming holds: the frame is `…TabOrch.tsx`, everything else
+  `…Block.ts(x)` or `use….ts`.
+
 ## Service Architecture Contract
 
 - Low-level reusable service primitives must live in `frontend/src/services/lego_blocks/units/*`.
@@ -54,7 +75,12 @@ Code architecture follows lego blocks + orchestrators: reusable primitives in co
 - Naming is mandatory:
   - Service primitive and integration files use `*Block` suffix.
   - Service workflow files use `*Orch` suffix.
-- UI code should consume service orchestrators by default, not low-level service primitives. Direct imports from `services/lego_blocks/{units,integrations}` in UI are only allowed for shared type-only usage.
+- A component may import a service block directly, values as well as types, when one call to one block is all it needs.
+  Example: `ScheduleFormBlock.tsx` saves with `saveScheduleBlock(spec)` from `schedulesBlock.ts`.
+- An orchestrator is for a real workflow: it combines blocks, holds state across calls, sequences reads and writes, or owns error handling. UI that needs a workflow calls the orchestrator; it does not rebuild the steps in a component.
+  Example: `fireScheduleNowOrch` subscribes to a run's output, fires the schedule, and unsubscribes even when the run fails.
+- Do not write a function that only forwards its arguments to one block and returns the result (`export function saveXOrch(x) { return saveXBlock(x) }`), nor a second name for a block (`export const xOrch = xBlock`). Import the block. If the call later gains a second step, write the orchestrator then.
+- A direct import must not pull a heavy library into startup or into opening a note ([STARTUP-PERFORMANCE.md](STARTUP-PERFORMANCE.md)).
 - Caution: keep service orchestrators thin. Move shared algorithms, scanners, adapters, and transformation logic into service lego blocks.
 
 ## Orchestrator Template Rule

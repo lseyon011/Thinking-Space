@@ -8,13 +8,14 @@ import {
   Landmark,
   MoreHorizontal,
   Compass,
-  FileText,
   Loader2,
   Mail,
   Menu,
   Settings as SettingsIcon,
   Sparkles,
   Waypoints,
+  LibraryBig,
+  FlaskConical,
   X,
 } from 'lucide-react'
 import {
@@ -23,17 +24,22 @@ import {
   type Icon as PhosphorIcon,
 } from '@phosphor-icons/react'
 import treeOfLifeLogo from './assets/tree-of-life-logo.jpg'
-import excalidrawLogo from './assets/excalidraw-logo.svg'
-// Core pages — eagerly loaded (used on every session)
+// The two homes are the first screen, so they are the only pages in the entry.
 import Home from './pages/Home'
 import HomeCanvas from './pages/HomeCanvas'
-import NewThought from './pages/NewThought'
-import ThinkingSpace from './pages/ThinkingSpace'
-import ThinkingOrganizer from './pages/ThinkingOrganizer'
-import Chat from './pages/Chat'
-import Schedules from './pages/Schedules'
-import Web from './pages/Web'
-import Settings from './pages/Settings'
+import { preloadableComponentBlock, preloadWhenIdleBlock } from './components/lego_blocks/units/PreloadableComponentBlock'
+
+// Everyday pages the first screen never shows. Out of the startup bundle (see
+// docs/contracts/STARTUP-PERFORMANCE.md), and fetched as soon as the app is
+// idle after first paint, so opening one is still immediate.
+const ThinkingSpace = preloadableComponentBlock(() => import('./pages/ThinkingSpace'))
+const NewThought = preloadableComponentBlock(() => import('./pages/NewThought'))
+const ThinkingOrganizer = preloadableComponentBlock(() => import('./pages/ThinkingOrganizer'))
+const Chat = preloadableComponentBlock(() => import('./pages/Chat'))
+const Settings = preloadableComponentBlock(() => import('./pages/Settings'))
+const Web = preloadableComponentBlock(() => import('./pages/Web'))
+const Schedules = preloadableComponentBlock(() => import('./pages/Schedules'))
+const PRELOADED_PAGES = [ThinkingSpace, NewThought, ThinkingOrganizer, Chat, Settings, Web, Schedules]
 
 // The assignment queue's entry point, next to the organizer's sidebar toggle.
 // Lazy without exception: it reaches chain derivation and the markdown
@@ -44,29 +50,19 @@ const AssignmentQueueDockBlock = lazy(
 )
 
 // Heavy / rarely-used pages — lazy loaded (code-split into separate chunks)
-const ExcalidrawPlus = lazy(() => import('./pages/ExcalidrawPlus'))
-const FormatExcalidraw = lazy(() => import('./pages/FormatExcalidraw'))
-const ExcalidrawPlugin = lazy(() => import('./pages/ExcalidrawPlugin'))
-const MindmapBuilder = lazy(() => import('./pages/MindmapBuilder'))
-const PdfToMarkdown = lazy(() => import('./pages/PdfToMarkdown'))
-const GitInsights = lazy(() => import('./pages/GitInsights'))
+const ReadingPage = lazy(() => import('./components/orchestrators/ReadingOrch'))
 const VaultGraph = lazy(() => import('./pages/VaultGraph'))
 const HomeSection = lazy(() => import('./pages/HomeSection'))
-const TranscriptCleaner = lazy(() => import('./pages/TranscriptCleaner'))
-const CapabilityDiscovery = lazy(() => import('./pages/CapabilityDiscovery'))
-const ExtensionBuilder = lazy(() => import('./pages/ExtensionBuilder'))
-const PasswordManager = lazy(() => import('./pages/PasswordManager'))
-const TerminalPage = lazy(() => import('./pages/TerminalPage'))
 const WebullPage = lazy(() => import('./personal_extension/pages/WebullPage'))
-const PersonalToolsPage = lazy(() => import('./personal_extension/pages/PersonalToolsPage'))
 import { PrivateRealEstateBlock, REAL_ESTATE_TAB_AVAILABLE } from './personal_extension/components/lego_blocks/units/privateRealEstateBlock'
 import { PrivateOutlookBlock, OUTLOOK_TAB_AVAILABLE } from './personal_extension/components/lego_blocks/units/privateOutlookBlock'
 import { PrivateRenovationBlock, RENOVATION_TAB_AVAILABLE } from './personal_extension/components/lego_blocks/units/privateRenovationBlock'
 import { PrivateHomeFinanceBlock, HOME_FINANCE_TAB_AVAILABLE } from './personal_extension/components/lego_blocks/units/privateHomeFinanceBlock'
-const StewardQueueOrch = lazy(() => import('./components/orchestrators/StewardQueueOrch'))
-const OrganizerIntegrityOrch = lazy(() => import('./components/orchestrators/OrganizerIntegrityOrch'))
 import ToolsShellBlock, { isToolsShellRoute } from './components/lego_blocks/integrations/ToolsShellBlock'
 import ToolsLandingBlock from './components/lego_blocks/units/ui/ToolsLandingBlock'
+import PersonalTabHostBlock from './components/lego_blocks/integrations/PersonalTabHostBlock'
+import { isPersonalTabRouteBlock, personalTabRouteBlock } from './components/lego_blocks/units/personalTabManifestBlock'
+import { PERSONAL_TABS_BLOCK } from './components/lego_blocks/units/personalTabsBlock'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './components/lego_blocks/units/ui/tooltip'
 import { FrozenRouteBlock } from './components/lego_blocks/units/FrozenRouteBlock'
 import RouteActivityProviderBlock from './components/lego_blocks/units/RouteActivityProviderBlock'
@@ -89,6 +85,8 @@ import { useAiEngineStatusBlock } from './components/lego_blocks/hooks/shared/us
 import { describeEngineStateBlock, ENGINE_DOT_CLASS } from './services/lego_blocks/units/intelligence/engineStatusBlock'
 import BackgroundActivityBannerBlock from './components/lego_blocks/integrations/BackgroundActivityBannerBlock'
 import SyncRefreshButtonBlock from './components/lego_blocks/units/SyncRefreshButtonBlock'
+import NavigationHistoryButtonsBlock from './components/lego_blocks/units/ui/NavigationHistoryButtonsBlock'
+import { useWorkspaceTabHistoryBlock } from './components/lego_blocks/hooks/useWorkspaceTabHistoryBlock'
 import { useAmbientSyncActivityBlock } from './components/lego_blocks/hooks/useAmbientSyncActivityBlock'
 import { startStallDetector } from './services/lego_blocks/units/mainThreadStallBlock'
 import DebugToastBlock from './components/lego_blocks/units/DebugToastBlock'
@@ -98,12 +96,8 @@ import {
   installConsoleInterceptBlock,
   type DebugLogEntryBlock,
 } from './services/lego_blocks/units/debugLogBlock'
-import {
-  EXCALIDRAW_PLUS_ROOT_ROUTE,
-  EXCALIDRAW_PLUS_TOOL_ROUTES,
-} from './components/lego_blocks/units/ExcalidrawPlusRoutesBlock'
-import UniversalSearchBlock from './components/lego_blocks/integrations/UniversalSearchBlock'
-import { UNIVERSAL_SEARCH_COMMAND_MODAL_PRESET_BLOCK } from './components/lego_blocks/integrations/universalSearchPresetBlock'
+import CommandPaletteOrch, { type CommandItem } from './components/orchestrators/CommandPaletteOrch'
+import { isNavItemActiveBlock } from './services/lego_blocks/units/navItemActiveBlock'
 import { useUILayoutBlock } from './components/lego_blocks/hooks/shared/useUILayoutBlock'
 import { useWorkspaceProfileBlock } from './components/lego_blocks/hooks/useWorkspaceProfileBlock'
 import { ProfileSwitcherBlock } from './components/lego_blocks/integrations/ProfileSwitcherBlock'
@@ -116,19 +110,20 @@ import {
   setNavRailHomePositionBlock,
   type NavRailPrefsBlock,
 } from './services/lego_blocks/units/navRailPrefsBlock'
+import { REFRESH_ALL_EVENT_BLOCK } from './services/lego_blocks/units/refreshAllEventBlock'
 import { useChromeStateEventBlock } from './components/lego_blocks/hooks/shared/useChromeStateEventBlock'
 import { useNativeTopChromeBlock } from './components/lego_blocks/hooks/shared/useNativeTopChromeBlock'
+import { useF9AppSyncBlock } from './personal_extension/components/lego_blocks/hooks/useF9AppSyncBlock'
+import { useAppFrontTriggerBlock } from './personal_extension/components/lego_blocks/hooks/useAppFrontTriggerBlock'
+import { privateResearchSyncDueBlock } from './personal_extension/components/lego_blocks/units/privatePersonalBlock'
+import { PrivateSiResearchBlock, PrivateTextbooksBlock } from './personal_extension/components/lego_blocks/units/privatePersonalBlock'
 import { useNativePushNavigationBlock } from './components/lego_blocks/hooks/shared/useNativePushNavigationBlock'
-import { deriveAdaptiveShellStateOrch } from './services/orchestrators/uiNavigationOrch'
-import { isElectron, isEmbeddedTerminalSupported, setVaultRoot } from './services/orchestrators/runtimeOrch'
+import { deriveAdaptiveShellStateBlock } from './services/lego_blocks/integrations/uiNavigationBlock'
+import { isElectron, setVaultRoot } from './services/orchestrators/runtimeOrch'
 import { fullSync, getLastSyncTimestamp, setLastSyncTimestamp, smartSync, type SyncResult } from './services/orchestrators/vaultSyncOrch'
 import { startVaultLiveRefresh } from './services/orchestrators/vaultLiveRefreshOrch'
 import { startProjectsMirrorOrch } from './services/orchestrators/projectsMirrorOrch'
 import { isHiddenInStaticWebBuildBlock } from '@/services/lego_blocks/units/staticWebBuildBlock'
-import { listRecentVaultFilesOrch } from './services/orchestrators/vaultSearchOrch'
-import { rankVaultSearchBlock, type VaultSearchDoc, type VaultSearchHit } from './services/lego_blocks/units/vaultSearchRankBlock'
-import { useVaultSearchBlock } from './components/lego_blocks/hooks/units/useVaultSearchBlock'
-import { setSearchHighlightQueryBlock } from './services/lego_blocks/units/searchHighlightTermsBlock'
 import { dispatchGlobalSyncRefreshBlock } from '@/services/lego_blocks/units/globalSyncRefreshBlock'
 import {
   gitCommitAllOrch,
@@ -150,17 +145,18 @@ import {
   type WindowContextBlock,
 } from './services/lego_blocks/units/windowContextBlock'
 import {
-  readScheduledTaskLastAttemptByIdOrch,
-  readSchedulerSettingsOrch,
-  sanitizeSchedulerSettingsOrch,
-  writeScheduledTaskLastAttemptAtOrch,
-  writeSchedulerSettingsOrch,
   getNextScheduledTaskRunAtOrch,
   getPreviousScheduledTaskRunAtOrch,
   type SchedulerSettingsBlock,
   type ScheduledTaskBlock,
 } from './services/orchestrators/schedulerSettingsOrch'
-import { getCapabilityFeatureFlags } from './services/orchestrators/capabilityFeatureFlagsOrch'
+import {
+  readScheduledTaskLastAttemptByIdBlock,
+  readSchedulerSettingsBlock,
+  sanitizeSchedulerSettingsBlock,
+  writeScheduledTaskLastAttemptAtBlock,
+  writeSchedulerSettingsBlock,
+} from './services/lego_blocks/integrations/schedulerSettingsBlock'
 import { writeFileActivityIgnoredPaths } from './services/orchestrators/fileActivityOrch'
 import {
   BROWSER_VAULT_ROOT_BLOCK,
@@ -223,9 +219,21 @@ import {
   type WebullSidebarChromeStateBlock,
 } from '@/personal_extension/services/lego_blocks/units/webullSidebarChromeBlock'
 import {
+  siResearchSidebarChromeBlock,
+  type SiResearchSidebarChromeStateBlock,
+} from '@/personal_extension/services/lego_blocks/units/siResearchSidebarChromeBlock'
+import {
+  workspaceTabSidebarChromeBlock,
+  type WorkspaceTabSidebarChromeStateBlock,
+} from '@/services/lego_blocks/units/workspaceTabSidebarChromeBlock'
+import {
   toolsSidebarChromeBlock,
   type ToolsSidebarChromeStateBlock,
 } from '@/services/lego_blocks/units/toolsSidebarChromeBlock'
+import {
+  readingSidebarChromeBlock,
+  type ReadingSidebarChromeStateBlock,
+} from '@/services/lego_blocks/units/readingSidebarChromeBlock'
 import {
   settingsSidebarChromeBlock,
   type SettingsSidebarChromeStateBlock,
@@ -289,15 +297,6 @@ interface NavItem {
 
 const RAIL_ICON_CLASS = 'h-[17px] w-[17px]'
 
-interface CommandItem {
-  to: string
-  label: string
-  group: 'Core' | 'Workspace' | 'Tools' | 'Files'
-  activePaths?: string[]
-  keywords?: string
-  description?: string
-}
-
 interface SyncRunSummary {
   mode: 'sync' | 'rebuild'
   finishedAt: number
@@ -348,31 +347,13 @@ function formatSyncTimestamp(value: number | null): string {
 }
 
 
+// AI chat and Web are reached from ⌘K, not the Tools list, but they still
+// light the Tools rail item so the rail never shows nothing selected.
 const TOOLS_NAV_ACTIVE_PATHS: readonly string[] = [
   '/tools',
   '/ai/chat',
   '/ai/schedules',
   '/web',
-  '/git-insights',
-  '/excalidraw-plus',
-  '/excalidraw-plus/plugin',
-  '/excalidraw-plus/format',
-  '/excalidraw-plus/mindmap',
-  '/excalidraw-plus/pdf',
-  '/excalidraw-plus/transcript',
-  '/excalidraw-plugin',
-  '/format-excalidraw',
-  '/mindmap-builder',
-  '/pdf-to-markdown',
-  '/transcript-cleaner',
-  '/capabilities',
-  '/extension-builder',
-  '/terminal',
-  '/password-manager',
-  '/personal-tools',
-  '/personal-extension',
-  '/ai-steward',
-  '/ai-integrity',
 ]
 
 const PRIMARY_NAV_ITEMS: NavItem[] = [
@@ -393,7 +374,21 @@ const PRIMARY_NAV_ITEMS: NavItem[] = [
     icon: OrganizerNavIcon,
     activePaths: ['/file-organizer'],
   },
+  // Reading holds the highlights and their review; AI Textbooks is one of its
+  // views when the private folder provides it (privatePersonalBlock), and
+  // keeps its own address.
+  { to: '/reading', label: 'Reading', icon: LibraryBig, activePaths: ['/textbooks'] },
+  ...(PrivateSiResearchBlock ? [{ to: '/si-research', label: 'si-research', icon: FlaskConical }] : []),
+  // The person's own tabs, found on disk (personalTabsBlock.ts): one rail item each, never listed by hand.
+  ...PERSONAL_TABS_BLOCK.map(tab => ({ to: personalTabRouteBlock(tab.id), label: tab.label, icon: tab.icon })),
 ].filter(item => !isHiddenInStaticWebBuildBlock(item.to))
+
+// The native iOS rail is a fixed list (RailView.swift); these two rows show
+// there only when this build has the tab, so it is told which ones exist.
+const NATIVE_OPTIONAL_NAV_ITEM_IDS = PRIMARY_NAV_ITEMS
+  .map(item => item.to)
+  .filter(to => to === '/si-research')
+  .join(',')
 
 const TOOLS_NAV_ITEM: NavItem = {
   to: '/tools',
@@ -408,26 +403,6 @@ const VAULT_GRAPH_NAV_ITEM: NavItem = {
   to: '/vault-graph',
   label: 'Thinking Space Graph',
   icon: Waypoints,
-}
-
-function ExcalidrawPlusIcon({ className = 'h-4 w-4' }: { className?: string }) {
-  return (
-    <span
-      aria-hidden="true"
-      className={`${className} inline-block`}
-      style={{
-        backgroundColor: 'currentColor',
-        maskImage: `url(${excalidrawLogo})`,
-        maskRepeat: 'no-repeat',
-        maskPosition: 'center',
-        maskSize: 'contain',
-        WebkitMaskImage: `url(${excalidrawLogo})`,
-        WebkitMaskRepeat: 'no-repeat',
-        WebkitMaskPosition: 'center',
-        WebkitMaskSize: 'contain',
-      }}
-    />
-  )
 }
 
 // Custom Shapes glyph for Tools — lucide's Shapes layout (triangle top,
@@ -467,53 +442,6 @@ function WebullTextNavIcon({ text, className = 'h-4 w-4' }: { text: string; clas
       {text}
     </span>
   )
-}
-
-const EXCALIDRAW_NAV_ITEM: NavItem = {
-  to: EXCALIDRAW_PLUS_ROOT_ROUTE,
-  label: 'Excalidraw++',
-  icon: ExcalidrawPlusIcon,
-  activePaths: EXCALIDRAW_PLUS_TOOL_ROUTES.flatMap(tool => [tool.route, tool.legacyRoute]),
-}
-
-function isNavItemActive(pathname: string, item: NavItem): boolean {
-  if (pathname === item.to) return true
-  const activePaths = item.activePaths ?? []
-  return activePaths.some((path) => pathname === path || pathname.startsWith(`${path}/`))
-}
-
-function buildThinkingSpaceFileRoute(path: string): string {
-  return `/thinking-space?file=${encodeURIComponent(path)}`
-}
-
-const COMMAND_PALETTE_FILE_LIMIT = 40
-const COMMAND_PALETTE_RECENT_FILES = 30
-
-/** A palette command as a search doc: label is its name, keywords its tags. */
-function commandItemSearchDocBlock(item: CommandItem): VaultSearchDoc {
-  return {
-    path: item.to,
-    kind: 'file',
-    name: item.label.toLowerCase(),
-    title: '',
-    tags: (item.keywords ?? '').toLowerCase(),
-    folder: '',
-    content: `${item.description ?? ''} ${item.group}`.toLowerCase(),
-    mtime: 0,
-  }
-}
-
-/** A vault file as a palette row: its name, and the folder it lives in. */
-function fileCommandItemBlock(hit: Pick<VaultSearchHit, 'path'> & Partial<VaultSearchHit>): CommandItem {
-  const cut = hit.path.lastIndexOf('/')
-  const folder = cut > 0 ? hit.path.slice(0, cut) : ''
-  const where = folder || 'Vault root'
-  return {
-    to: buildThinkingSpaceFileRoute(hit.path),
-    label: hit.path.slice(cut + 1).replace(/\.md$/i, ''),
-    description: hit.reason === 'content' ? `${where} · matched inside the note` : where,
-    group: 'Files',
-  }
 }
 
 function escapeCssAttrValueBlock(value: string): string {
@@ -567,7 +495,6 @@ function App() {
   }, [location.pathname, navigate])
   const { layout } = useUILayoutBlock()
   const currentRoute = `${location.pathname}${location.search}${location.hash}`
-  const terminalSupported = isEmbeddedTerminalSupported()
   // Applies this window's profile accent to the shell (CSS var + data attr).
   useWorkspaceProfileBlock()
 
@@ -575,6 +502,16 @@ function App() {
   // mode: press-and-hold a rail icon to enter, drag to reorder, x to hide,
   // Escape / click-away to finish.
   const [navRailPrefs, setNavRailPrefs] = useState<NavRailPrefsBlock>(() => getNavRailPrefsBlock())
+  // Right-click menu on a rail icon (today: Refresh everything on the Webull icon).
+  const [railMenu, setRailMenu] = useState<{ x: number; y: number } | null>(null)
+  useEffect(() => {
+    if (!railMenu) return
+    const close = () => setRailMenu(null)
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') close() }
+    window.addEventListener('pointerdown', close)
+    window.addEventListener('keydown', onKey)
+    return () => { window.removeEventListener('pointerdown', close); window.removeEventListener('keydown', onKey) }
+  }, [railMenu])
   const [railEditMode, setRailEditMode] = useState(false)
   const railLongPressTimerRef = useRef<number | null>(null)
   const railDraggedIdRef = useRef<string | null>(null)
@@ -583,6 +520,7 @@ function App() {
   const suppressRailExitClickRef = useRef(false)
 
   useEffect(() => startStallDetector(), [])
+  useEffect(() => preloadWhenIdleBlock(PRELOADED_PAGES), [])
 
   useEffect(() => {
     const listener = () => setNavRailPrefs(getNavRailPrefsBlock())
@@ -643,14 +581,12 @@ function App() {
   )
   const clearRailDraggedId = useCallback(() => { railDraggedIdRef.current = null }, [])
 
-  const featureFlags = getCapabilityFeatureFlags()
-  const extensionBuilderEnabled = featureFlags.extension_host_enabled && featureFlags.extension_builder_enabled
   const gitSyncToolsSupported = useMemo(() => isGitSyncToolsSupportedOrch(), [])
 
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
-  const [commandQuery, setCommandQuery] = useState('')
-  const [recentCommandFileItems, setRecentCommandFileItems] = useState<CommandItem[]>([])
+  // Counts every ask to open ⌘K; asking while it is open clears what was typed.
+  const [commandPaletteOpenCount, setCommandPaletteOpenCount] = useState(0)
   const [explorerIconStyle, setExplorerIconStyle] = useState<ExplorerIconStyleBlock>('outline')
   const [explorerFolderColorRules, setExplorerFolderColorRules] = useState<ExplorerFolderColorPreferenceBlock[]>([])
   const [explorerSelectedColor, setExplorerSelectedColor] = useState<string>(DEFAULT_EXPLORER_SELECTED_COLOR_BLOCK)
@@ -690,10 +626,24 @@ function App() {
     collapsed: false,
     label: 'webull',
   })
+  const [siResearchSidebarChromeState, setSiResearchSidebarChromeState] = useState<SiResearchSidebarChromeStateBlock>({
+    enabled: false,
+    collapsed: false,
+    label: 'si-research',
+  })
+  const [workspaceTabSidebarChromeState, setWorkspaceTabSidebarChromeState] = useState<WorkspaceTabSidebarChromeStateBlock>({
+    enabled: false,
+    collapsed: false,
+  })
   const [toolsSidebarChromeState, setToolsSidebarChromeState] = useState<ToolsSidebarChromeStateBlock>({
     enabled: false,
     collapsed: false,
     label: 'Tools',
+  })
+  const [readingSidebarChromeState, setReadingSidebarChromeState] = useState<ReadingSidebarChromeStateBlock>({
+    enabled: false,
+    collapsed: false,
+    label: 'Reading',
   })
   const [settingsSidebarChromeState, setSettingsSidebarChromeState] = useState<SettingsSidebarChromeStateBlock>({
     enabled: false,
@@ -704,10 +654,12 @@ function App() {
   const [syncActionRunning, setSyncActionRunning] = useState<'sync' | 'rebuild' | null>(null)
   const [gitActionRunning, setGitActionRunning] = useState<'commit' | 'push' | null>(null)
   const [schedulerSettings, setSchedulerSettings] = useState<SchedulerSettingsBlock>(
-    () => readSchedulerSettingsOrch(),
+    () => readSchedulerSettingsBlock(),
   )
   const [syncToolsWidth, setSyncToolsWidth] = useState(96)
   const [topChromeMenuWidth, setTopChromeMenuWidth] = useState(0)
+  const [topChromeLeftContentWidth, setTopChromeLeftContentWidth] = useState(0)
+  const topChromeLeftContentRef = useRef<HTMLDivElement | null>(null)
   const [syncPanelAnchor, setSyncPanelAnchor] = useState<SyncPanelAnchor>({ top: 52, right: 12 })
   const [lastSyncedAt, setLastSyncedAt] = useState(() => getLastSyncTimestamp())
   const [lastSyncAttemptAt, setLastSyncAttemptAt] = useState<number | null>(null)
@@ -774,7 +726,6 @@ function App() {
   }, [])
   const pageWantsPaperTopInset = pageTopInsetMode === 'paper'
   const debugToastTimerRef = useRef<number | null>(null)
-  const commandInputRef = useRef<HTMLInputElement | null>(null)
   const gitCommitMessageInputRef = useRef<HTMLInputElement | null>(null)
   const schedulerTimeoutRef = useRef<number | null>(null)
   const syncToolsRef = useRef<HTMLDivElement | null>(null)
@@ -815,8 +766,12 @@ function App() {
     && organizerSidebarChromeState.enabled
   const showOrganizerHeaderToggle = showOrganizerSidebarChromeControl && organizerSidebarChromeState.showHeaderToggle
   const showWebullSidebarChromeControl = location.pathname === '/webull' && webullSidebarChromeState.enabled
+  const showSiResearchSidebarChromeControl = location.pathname === '/si-research' && siResearchSidebarChromeState.enabled
+  const showWorkspaceTabSidebarChromeControl = isPersonalTabRouteBlock(location.pathname) && workspaceTabSidebarChromeState.enabled
   const showToolsSidebarChromeControl = toolsSidebarChromeState.enabled && TOOLS_NAV_ACTIVE_PATHS.includes(location.pathname)
   const showSettingsSidebarChromeControl = location.pathname === '/settings' && settingsSidebarChromeState.enabled
+  // Reading and AI Textbooks share one side menu, so they share its button.
+  const showReadingSidebarChromeControl = readingSidebarChromeState.enabled && (location.pathname === '/reading' || location.pathname === '/textbooks')
   // On Capacitor, each of these tabs owns its own edge-swipe gesture.
   // Suppress the global nav-drawer swipe so they don't conflict.
   const tabOwnsSidebarSwipe = showGoogleWorkspaceChromeControls
@@ -824,6 +779,8 @@ function App() {
     || showWebSidebarChromeControl
     || showOrganizerSidebarChromeControl
     || showWebullSidebarChromeControl
+    || showSiResearchSidebarChromeControl
+    || showWorkspaceTabSidebarChromeControl
     || showToolsSidebarChromeControl
     || showSettingsSidebarChromeControl
   const isElectronDesktopSurface = layout.surface === 'electron' && layout.mode === 'desktop'
@@ -920,44 +877,10 @@ function App() {
       group: 'Tools' as const,
       activePaths: TOOLS_NAV_ITEM.activePaths,
     },
-    {
-      to: EXCALIDRAW_NAV_ITEM.to,
-      label: EXCALIDRAW_NAV_ITEM.label,
-      group: 'Tools' as const,
-      activePaths: EXCALIDRAW_NAV_ITEM.activePaths,
-    },
-    ...EXCALIDRAW_PLUS_TOOL_ROUTES.map(tool => ({
-      to: tool.route,
-      label: tool.label,
-      group: 'Tools' as const,
-      activePaths: [tool.legacyRoute],
-    })),
-    { to: '/capabilities', label: 'AI Capabilities', group: 'Tools' as const },
-    ...(terminalSupported ? [{ to: '/terminal', label: 'Terminal', group: 'Tools' as const }] : []),
-    { to: '/password-manager', label: 'Passwords', group: 'Tools' as const },
-    { to: '/personal-tools', label: 'Heading Assignments', group: 'Tools' as const },
-    ...(extensionBuilderEnabled ? [{ to: '/extension-builder', label: 'Extension Builder', group: 'Tools' as const }] : []),
-  ] satisfies CommandItem[]).filter(item => !isHiddenInStaticWebBuildBlock(item.to)), [extensionBuilderEnabled, primaryNavItems, terminalSupported, utilityNavItems])
-
-  // ⌘K asks the shared vault search engine for files, and ranks its own
-  // commands with the same scorer, so pages and files sort on one scale.
-  const commandFileRanking = useVaultSearchBlock(commandPaletteOpen ? commandQuery : '', {
-    kind: 'file',
-    limit: COMMAND_PALETTE_FILE_LIMIT,
-  })
-  const commandDocs = useMemo(() => baseCommandItems.map(commandItemSearchDocBlock), [baseCommandItems])
-  const paletteItems = useMemo<CommandItem[]>(() => {
-    const query = commandQuery.trim()
-    if (!query) return [...baseCommandItems, ...recentCommandFileItems]
-    const commandByKey = new Map(baseCommandItems.map(item => [item.to, item]))
-    const scored = [
-      ...rankVaultSearchBlock(commandDocs, query).hits
-        .map(hit => ({ score: hit.score, item: commandByKey.get(hit.path)! })),
-      ...(commandFileRanking?.hits ?? [])
-        .map(hit => ({ score: hit.score, item: fileCommandItemBlock(hit) })),
-    ]
-    return scored.sort((a, b) => b.score - a.score).map(entry => entry.item)
-  }, [baseCommandItems, commandDocs, commandFileRanking, commandQuery, recentCommandFileItems])
+    // AI chat and Web left the Tools list; ⌘K is their door.
+    { to: '/ai/chat', label: 'AI Chat', group: 'Tools' as const, keywords: 'ai assistant chat', activePaths: ['/ai/schedules'] },
+    { to: '/web', label: 'Web', group: 'Tools' as const, keywords: 'browser site' },
+  ] satisfies CommandItem[]).filter(item => !isHiddenInStaticWebBuildBlock(item.to)), [primaryNavItems, utilityNavItems])
 
   const routeLabelByPath = useMemo(() => {
     const entries = new Map<string, string>()
@@ -1020,6 +943,15 @@ function App() {
     webChromeSiteLabels: webSidebarChromeState.siteLabels,
     webullTabLabel,
   })
+  // Back / forward through the active tab's own history (⌘[ / ⌘], mouse side buttons, the ‹ › pair).
+  const workspaceTabIds = useMemo(() => workspaceTabs.map(tab => tab.id), [workspaceTabs])
+  const navigationHistory = useWorkspaceTabHistoryBlock({
+    activeTabId: activeWorkspaceTabId,
+    currentRoute,
+    tabIds: workspaceTabIds,
+    pendingNavigationRef: pendingWorkspaceTabNavigationRef,
+  })
+  const getRecentNavigationVisits = navigationHistory.getRecentVisits
   const organizerNavRoute = activeOrganizerRoute ?? '/thinking-organizer'
   void derivedActiveWorkspaceTabLabel
   void activeWorkspaceTab
@@ -1042,10 +974,13 @@ function App() {
       case '/renovation':
       case '/home-finance':
       case '/outlook':
+      case '/reading':
+      case '/si-research':
       case '/settings':
         return location.pathname
+      case '/textbooks':
+        return '/reading'
       case '/tools':
-      case '/git-insights':
       case '/ai/chat':
       case '/ai/schedules':
       case '/web':
@@ -1079,7 +1014,7 @@ function App() {
     [activeWorkspaceTabId, workspaceTabItems],
   )
 
-  const shell = useMemo(() => deriveAdaptiveShellStateOrch(layout), [layout])
+  const shell = useMemo(() => deriveAdaptiveShellStateBlock(layout), [layout])
   const keyboardVisible = layout.keyboardVisible
   const forceCompactNavForIosKeyboard = layout.surface === 'capacitor-ios' && keyboardVisible
   const compactNav = shell.compactNav || forceCompactNavForIosKeyboard
@@ -1173,10 +1108,31 @@ function App() {
       toggleLabels: { show: 'Show sidebar', hide: 'Hide sidebar' },
     },
     {
+      id: 'si-research',
+      show: showSiResearchSidebarChromeControl,
+      block: siResearchSidebarChromeBlock,
+      collapsed: siResearchSidebarChromeState.collapsed,
+      toggleLabels: { show: 'Show sidebar', hide: 'Hide sidebar' },
+    },
+    {
+      id: 'workspace-tab',
+      show: showWorkspaceTabSidebarChromeControl,
+      block: workspaceTabSidebarChromeBlock,
+      collapsed: Boolean(workspaceTabSidebarChromeState.collapsed),
+      toggleLabels: { show: 'Show sidebar', hide: 'Hide sidebar' },
+    },
+    {
       id: 'tools',
       show: showToolsSidebarChromeControl,
       block: toolsSidebarChromeBlock,
       collapsed: toolsSidebarChromeState.collapsed,
+      toggleLabels: { show: 'Show sidebar', hide: 'Hide sidebar' },
+    },
+    {
+      id: 'reading',
+      show: showReadingSidebarChromeControl,
+      block: readingSidebarChromeBlock,
+      collapsed: Boolean(readingSidebarChromeState.collapsed),
       toggleLabels: { show: 'Show sidebar', hide: 'Hide sidebar' },
     },
     {
@@ -1198,6 +1154,10 @@ function App() {
   const inlineSidebarChromeButtons = sidebarChromeButtons.filter(cfg => cfg.position === 'inline')
   const capacitorMenuSidebarChromeButtons = sidebarChromeButtons.filter(cfg => cfg.position === 'capacitor-menu')
   const leftAlignedSidebarChromeButtons = sidebarChromeButtons.filter(cfg => cfg.position === 'left-aligned')
+  // The Back/Forward pair comes first and never moves: it takes the margin that clears the
+  // macOS window controls. A page's sidebar toggles appear and go after it, at an ordinary
+  // gap. On a phone there is no pair, so a toggle keeps the margin itself.
+  const sidebarToggleLeftMarginPx = phoneMode ? googleWorkspaceChromeLeftOffsetPx : 8
   const leftGoogleWorkspaceChromeControlsWidthPx = showLeftAlignedGoogleWorkspaceChromeControls
     ? googleWorkspaceChromeLeftOffsetPx + 76
     : 0
@@ -1205,7 +1165,8 @@ function App() {
     ? Math.max(phoneMode ? 42 : 96, topChromeMenuWidth)
     : leftGoogleWorkspaceChromeControlsWidthPx
   const topChromeRightWidth = Math.max(phoneMode ? 86 : 120, syncToolsWidth)
-  const topChromeBalancedWidth = Math.max(120, topChromeLeftWidth, topChromeRightWidth)
+  // The left side's measured content (sidebar toggles + the ‹ › pair) counts too, so the tab strip never slides under it.
+  const topChromeBalancedWidth = Math.max(120, topChromeLeftWidth, topChromeRightWidth, topChromeLeftContentWidth + 4)
   const topChromeRightAnchorInset = iPhoneMode ? 4 : 32
   const topChromePaddingLeft = phoneMode ? topChromeLeftWidth : topChromeBalancedWidth
   const topChromePaddingRight = (phoneMode ? topChromeRightWidth : topChromeBalancedWidth) + topChromeRightAnchorInset
@@ -1312,6 +1273,22 @@ function App() {
         label: webullSidebarChromeState.collapsed ? 'Show side panel' : 'Hide side panel',
       }
     }
+    if (showSiResearchSidebarChromeControl) {
+      return {
+        kind: 'si-research-sidebar',
+        enabled: layout.mode !== 'phone',
+        active: !siResearchSidebarChromeState.collapsed,
+        label: siResearchSidebarChromeState.collapsed ? 'Show side panel' : 'Hide side panel',
+      }
+    }
+    if (showWorkspaceTabSidebarChromeControl) {
+      return {
+        kind: 'workspace-tab-sidebar',
+        enabled: layout.mode !== 'phone',
+        active: !workspaceTabSidebarChromeState.collapsed,
+        label: workspaceTabSidebarChromeState.collapsed ? 'Show side panel' : 'Hide side panel',
+      }
+    }
     if (showSettingsSidebarChromeControl) {
       return {
         kind: 'settings-sidebar',
@@ -1349,6 +1326,10 @@ function App() {
     showSettingsSidebarChromeControl,
     showWebSidebarChromeControl,
     showWebullSidebarChromeControl,
+    showSiResearchSidebarChromeControl,
+    siResearchSidebarChromeState.collapsed,
+    showWorkspaceTabSidebarChromeControl,
+    workspaceTabSidebarChromeState.collapsed,
     settingsSidebarChromeState.collapsed,
     thinkingSpaceGoogleWorkspaceChromeState.explorerCollapsed,
     webSidebarChromeState.collapsed,
@@ -1576,19 +1557,13 @@ function App() {
   }, [])
 
   const openCommandPalette = useCallback(() => {
-    setCommandQuery('')
+    setCommandPaletteOpenCount(count => count + 1)
     setCommandPaletteOpen(true)
   }, [])
 
   const closeCommandPalette = useCallback(() => {
     setCommandPaletteOpen(false)
   }, [])
-
-  const loadRecentCommandFiles = useCallback(async () => {
-    if (needsVaultSetup) return
-    const recent = await listRecentVaultFilesOrch(COMMAND_PALETTE_RECENT_FILES)
-    setRecentCommandFileItems(recent.map(file => fileCommandItemBlock({ path: file.path })))
-  }, [needsVaultSetup])
 
   const handleExplorerIconStyleChange = useCallback((nextStyle: ExplorerIconStyleBlock) => {
     setExplorerIconStyle(nextStyle)
@@ -1688,6 +1663,16 @@ function App() {
   }, [])
 
   useEffect(() => {
+    const leftNode = topChromeLeftContentRef.current
+    if (!leftNode || typeof ResizeObserver === 'undefined') return
+    const update = () => setTopChromeLeftContentWidth(Math.ceil(leftNode.getBoundingClientRect().width))
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(leftNode)
+    return () => observer.disconnect()
+  }, [useNativeTopChrome, needsVaultSetup])
+
+  useEffect(() => {
     const syncToolsNode = syncToolsRef.current
     if (!syncToolsNode) return
 
@@ -1782,14 +1767,14 @@ function App() {
   }, [needsVaultSetup, syncActionRunning])
 
   const handleSchedulerSettingsChange = useCallback((nextSettings: SchedulerSettingsBlock) => {
-    const saved = writeSchedulerSettingsOrch(nextSettings)
+    const saved = writeSchedulerSettingsBlock(nextSettings)
     setSchedulerSettings(saved)
     // Persist to vault for cross-device sync
     void setSchedulerTasksPreferenceOrch(saved.tasks)
   }, [])
 
   const runScheduledTask = useCallback((task: ScheduledTaskBlock) => {
-    writeScheduledTaskLastAttemptAtOrch(task.id, Date.now())
+    writeScheduledTaskLastAttemptAtBlock(task.id, Date.now())
     if (task.action === 'vault_sync') {
       void runSyncAction('sync', { source: 'background' })
     }
@@ -1882,14 +1867,6 @@ function App() {
     void runGitAction('push')
   }, [runGitAction])
 
-  const runCommandItem = useCallback((item: CommandItem) => {
-    // A file opened from a search shows where the words are inside it.
-    if (item.group === 'Files' && commandQuery.trim()) setSearchHighlightQueryBlock(commandQuery)
-    setCommandPaletteOpen(false)
-    setCommandQuery('')
-    navigate(resolveWorkspaceNavigationRoute(item.to))
-  }, [commandQuery, navigate, resolveWorkspaceNavigationRoute])
-
   const openNativeCreateSurface = useCallback(() => {
     handleCreateWorkspaceTab()
     // iPhone dock: the + means "create note". iPad pill: the + sits beside
@@ -1904,7 +1881,6 @@ function App() {
       case '/':
       case '/thinking-space':
       case '/new-thought':
-      case '/git-insights':
       case '/ai/chat':
       case '/web':
       case '/webull':
@@ -1913,11 +1889,12 @@ function App() {
       case '/home-finance':
       case '/outlook':
       case '/thinking-organizer':
-      case '/terminal':
       case '/settings':
       case '/tools':
-      case '/personal-tools':
       case '/vault-graph':
+      case '/reading':
+      case '/textbooks':
+      case '/si-research':
         navigate(resolveWorkspaceNavigationRoute(navItemId))
         return
       case 'search':
@@ -1944,6 +1921,12 @@ function App() {
         return
       case 'webull-sidebar':
         webullSidebarChromeBlock.dispatchToggle()
+        return
+      case 'si-research-sidebar':
+        siResearchSidebarChromeBlock.dispatchToggle()
+        return
+      case 'workspace-tab-sidebar':
+        workspaceTabSidebarChromeBlock.dispatchToggle()
         return
       case 'settings-sidebar':
         settingsSidebarChromeBlock.dispatchToggle()
@@ -2170,37 +2153,15 @@ function App() {
 
 
   useEffect(() => {
-    if (!commandPaletteOpen) return
-    setDrawerOpen(false)
-    const handle = window.setTimeout(() => {
-      commandInputRef.current?.focus()
-      commandInputRef.current?.select()
-    }, 0)
-    return () => window.clearTimeout(handle)
+    if (commandPaletteOpen) setDrawerOpen(false)
   }, [commandPaletteOpen])
-
-  useEffect(() => {
-    if (!commandPaletteOpen) return
-    if (needsVaultSetup) return
-    let cancelled = false
-    void loadRecentCommandFiles()
-      .catch((error) => {
-        if (!cancelled) {
-          console.warn('[App] Failed to load command palette files:', error)
-        }
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [commandPaletteOpen, loadRecentCommandFiles, needsVaultSetup])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const withMeta = event.metaKey || event.ctrlKey
       if (withMeta && event.key.toLowerCase() === 'k') {
         event.preventDefault()
-        setCommandQuery('')
-        setCommandPaletteOpen(true)
+        openCommandPalette()
         return
       }
       if (withMeta && event.key.toLowerCase() === 't') {
@@ -2265,13 +2226,18 @@ function App() {
 
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [activeHeaderChromeBlock, activeSidebarChromeBlock, activeWorkspaceTab, compactNav, handleCloseWorkspaceTab, handleCreateWorkspaceTab, handleGlobalRefresh, navigate, primaryNavItems, toolsNavItems])
+  }, [activeHeaderChromeBlock, activeSidebarChromeBlock, activeWorkspaceTab, compactNav, handleCloseWorkspaceTab, handleCreateWorkspaceTab, handleGlobalRefresh, navigate, openCommandPalette, primaryNavItems, toolsNavItems])
 
   const {
     running: ambientSyncRunning,
     completedCount: ambientSyncCompleted,
     totalCount: ambientSyncTotal,
   } = useAmbientSyncActivityBlock()
+
+  // F9 sync, app-wide: what is due runs when the app comes to the front (lazy, idle, never on a timer)
+  useF9AppSyncBlock()
+  // The research tab's cluster sync, the same way (private folder; nothing without it)
+  useAppFrontTriggerBlock(privateResearchSyncDueBlock)
 
   useNativeTopChromeBlock({
     enabled: useNativeTopChrome && !needsVaultSetup,
@@ -2306,6 +2272,7 @@ function App() {
     canGitPush: !syncActionRunning && !gitActionRunning && !needsVaultSetup && gitSyncToolsSupported,
     webullTabLabel,
     webullTabIconText,
+    optionalNavItemIds: NATIVE_OPTIONAL_NAV_ITEM_IDS,
     onMenuTap: () => {
       // The mobile drawer is intentionally disabled on iPhone; iPad still
       // opens it from the native menu button. iPhone uses the bottom tab
@@ -2416,7 +2383,7 @@ function App() {
     if (enabledTasks.length === 0) return
 
     const nowMs = Date.now()
-    const lastAttemptById = readScheduledTaskLastAttemptByIdOrch()
+    const lastAttemptById = readScheduledTaskLastAttemptByIdBlock()
     let overdueTask: ScheduledTaskBlock | null = null
     let overdueRunAt = Number.POSITIVE_INFINITY
     let nextTask: ScheduledTaskBlock | null = null
@@ -2502,11 +2469,11 @@ function App() {
         setWebullTabIconText(preferences.webullTabIconText || '')
         // Sync scheduler tasks from vault (overrides localStorage)
         if (preferences.schedulerTasks.length > 0) {
-          const vaultSchedulerSettings = sanitizeSchedulerSettingsOrch({
+          const vaultSchedulerSettings = sanitizeSchedulerSettingsBlock({
             tasks: preferences.schedulerTasks as unknown as ScheduledTaskBlock[],
           })
           setSchedulerSettings(vaultSchedulerSettings)
-          writeSchedulerSettingsOrch(vaultSchedulerSettings)
+          writeSchedulerSettingsBlock(vaultSchedulerSettings)
         }
         // Sync file activity ignored paths from vault
         if (preferences.fileActivityIgnoredPaths.length > 0) {
@@ -2589,6 +2556,38 @@ function App() {
         enabled: Boolean(detail.enabled),
         collapsed: Boolean(detail.collapsed),
         label: typeof detail.label === 'string' ? detail.label : 'webull',
+      })
+    },
+  )
+
+  useChromeStateEventBlock<SiResearchSidebarChromeStateBlock>(
+    siResearchSidebarChromeBlock.stateEvent,
+    (detail) => {
+      setSiResearchSidebarChromeState({
+        enabled: Boolean(detail.enabled),
+        collapsed: Boolean(detail.collapsed),
+        label: typeof detail.label === 'string' ? detail.label : 'si-research',
+      })
+    },
+  )
+
+  useChromeStateEventBlock<WorkspaceTabSidebarChromeStateBlock>(
+    workspaceTabSidebarChromeBlock.stateEvent,
+    (detail) => {
+      setWorkspaceTabSidebarChromeState({
+        enabled: Boolean(detail.enabled),
+        collapsed: Boolean(detail.collapsed),
+      })
+    },
+  )
+
+  useChromeStateEventBlock<ReadingSidebarChromeStateBlock>(
+    readingSidebarChromeBlock.stateEvent,
+    (detail) => {
+      setReadingSidebarChromeState({
+        enabled: Boolean(detail.enabled),
+        collapsed: Boolean(detail.collapsed),
+        label: typeof detail.label === 'string' ? detail.label : 'Reading',
       })
     },
   )
@@ -2734,6 +2733,7 @@ function App() {
               }`}
               style={{ width: `${phoneMode ? topChromeLeftWidth : topChromeBalancedWidth}px` }}
             >
+              <div ref={topChromeLeftContentRef} className="inline-flex shrink-0 items-center">
               {showCapacitorTopChromeMenu && (
                 <div ref={topChromeMenuRef} className="inline-flex items-center gap-2">
                   <button
@@ -2766,11 +2766,23 @@ function App() {
                 </div>
               )}
 
+              {!phoneMode && (
+                <div className="inline-flex items-center" style={{ marginLeft: `${googleWorkspaceChromeLeftOffsetPx}px` }}>
+                  <NavigationHistoryButtonsBlock
+                    canGoBack={navigationHistory.canGoBack}
+                    canGoForward={navigationHistory.canGoForward}
+                    onBack={navigationHistory.goBack}
+                    onForward={navigationHistory.goForward}
+                    isMac={isMacPlatform}
+                  />
+                </div>
+              )}
+
               {inlineSidebarChromeButtons.map(cfg => cfg.show && (
                 <div
                   key={cfg.id}
                   className="inline-flex items-center gap-2"
-                  style={{ marginLeft: `${googleWorkspaceChromeLeftOffsetPx}px` }}
+                  style={{ marginLeft: `${sidebarToggleLeftMarginPx}px` }}
                 >
                   <SidebarChromeButtonBlock
                     block={cfg.block}
@@ -2802,7 +2814,7 @@ function App() {
                 <div
                   key={cfg.id}
                   className="inline-flex items-center gap-2"
-                  style={{ marginLeft: `${googleWorkspaceChromeLeftOffsetPx}px` }}
+                  style={{ marginLeft: `${sidebarToggleLeftMarginPx}px` }}
                 >
                   <SidebarChromeButtonBlock
                     block={cfg.block}
@@ -2818,6 +2830,7 @@ function App() {
                   />
                 </div>
               ))}
+              </div>
             </div>
 
             <div
@@ -2915,7 +2928,7 @@ function App() {
                     {navRailPrefs.homePosition !== 'bottom' && renderHomeRailItem()}
                     {primaryNavItems.map((item, index) => {
                       const Icon = item.icon
-                      const active = isNavItemActive(location.pathname, item)
+                      const active = isNavItemActiveBlock(location.pathname, item)
                       return (
                         <Tooltip key={item.to}>
                           <TooltipTrigger asChild>
@@ -2926,6 +2939,7 @@ function App() {
                               onPointerUp={cancelRailLongPress}
                               onPointerLeave={cancelRailLongPress}
                               onClick={(event) => { if (railEditMode) event.preventDefault() }}
+                              onContextMenu={item.to === '/webull' ? (event) => { event.preventDefault(); setRailMenu({ x: event.clientX, y: event.clientY }) } : undefined}
                               onDragStart={() => { railDraggedIdRef.current = item.to }}
                               onDragEnd={clearRailDraggedId}
                               onDragOver={(event) => { if (railEditMode) event.preventDefault() }}
@@ -2966,7 +2980,7 @@ function App() {
                   <div className="ltm-sidebar-nav-group space-y-1">
                     {toolsNavItems.map((item, index) => {
                       const Icon = item.icon
-                      const active = isNavItemActive(location.pathname, item)
+                      const active = isNavItemActiveBlock(location.pathname, item)
                       return (
                         <Tooltip key={item.to}>
                           <TooltipTrigger asChild>
@@ -3023,7 +3037,7 @@ function App() {
                   <div className="ltm-sidebar-actions-group space-y-1">
                     {utilityNavItems.map((item) => {
                       const Icon = item.icon
-                      const active = isNavItemActive(location.pathname, item)
+                      const active = isNavItemActiveBlock(location.pathname, item)
                       return (
                         <Tooltip key={item.to}>
                           <TooltipTrigger asChild>
@@ -3044,6 +3058,23 @@ function App() {
                       <ProfileSwitcherBlock />
                     </div>
                     {navRailPrefs.homePosition === 'bottom' && renderHomeRailItem()}
+                    {railMenu && (
+                      <div
+                        role="menu"
+                        style={{ left: railMenu.x, top: railMenu.y }}
+                        className="fixed z-50 min-w-[180px] rounded-md border border-border bg-popover p-1 text-sm text-popover-foreground shadow-md"
+                        onPointerDown={(event) => event.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="w-full rounded px-2 py-1.5 text-left hover:bg-accent"
+                          onClick={() => { window.dispatchEvent(new CustomEvent(REFRESH_ALL_EVENT_BLOCK)); setRailMenu(null) }}
+                        >
+                          Refresh everything
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
                 </div>
@@ -3069,7 +3100,9 @@ function App() {
                   >
                     <RouteActivityProviderBlock active={chatSurfaceActive}>
                       <FrozenRouteBlock active={chatSurfaceActive}>
-                        <Chat active={chatSurfaceActive} />
+                        <Suspense fallback={null}>
+                          <Chat active={chatSurfaceActive} />
+                        </Suspense>
                       </FrozenRouteBlock>
                     </RouteActivityProviderBlock>
                   </div>
@@ -3091,11 +3124,13 @@ function App() {
                   >
                     <RouteActivityProviderBlock active={webSurfaceActive}>
                       <FrozenRouteBlock active={webSurfaceActive}>
-                        <Web
-                          active={webSurfaceActive}
-                          selectedSiteId={persistentWebSiteIdByTabId[tabId] ?? null}
-                          onSelectSiteId={getWebSiteSelectCallback(tabId)}
-                        />
+                        <Suspense fallback={null}>
+                          <Web
+                            active={webSurfaceActive}
+                            selectedSiteId={persistentWebSiteIdByTabId[tabId] ?? null}
+                            onSelectSiteId={getWebSiteSelectCallback(tabId)}
+                          />
+                        </Suspense>
                       </FrozenRouteBlock>
                     </RouteActivityProviderBlock>
                   </div>
@@ -3109,7 +3144,9 @@ function App() {
                 >
                   <RouteActivityProviderBlock active={isOrganizerRoute}>
                     <FrozenRouteBlock active={isOrganizerRoute}>
-                      <ThinkingOrganizer active={isOrganizerRoute} />
+                      <Suspense fallback={null}>
+                        <ThinkingOrganizer active={isOrganizerRoute} />
+                      </Suspense>
                     </FrozenRouteBlock>
                   </RouteActivityProviderBlock>
                 </div>
@@ -3126,7 +3163,9 @@ function App() {
                 >
                   <RouteActivityProviderBlock active={isNewThoughtRoute}>
                     <FrozenRouteBlock active={isNewThoughtRoute}>
-                      <NewThought />
+                      <Suspense fallback={null}>
+                        <NewThought />
+                      </Suspense>
                     </FrozenRouteBlock>
                   </RouteActivityProviderBlock>
                 </div>
@@ -3145,7 +3184,9 @@ function App() {
                   >
                     <RouteActivityProviderBlock active={thinkingSpaceSurfaceActive}>
                       <FrozenRouteBlock active={thinkingSpaceSurfaceActive}>
-                        <ThinkingSpace active={thinkingSpaceSurfaceActive} routeOverride={thinkingSpaceTabRoute} />
+                        <Suspense fallback={null}>
+                          <ThinkingSpace active={thinkingSpaceSurfaceActive} routeOverride={thinkingSpaceTabRoute} />
+                        </Suspense>
                       </FrozenRouteBlock>
                     </RouteActivityProviderBlock>
                   </div>
@@ -3159,7 +3200,9 @@ function App() {
                 >
                   <RouteActivityProviderBlock active={isWebullRoute}>
                     <FrozenRouteBlock active={isWebullRoute}>
-                      <WebullPage pageLabel={webullTabLabel} />
+                      <Suspense fallback={null}>
+                        <WebullPage pageLabel={webullTabLabel} />
+                      </Suspense>
                     </FrozenRouteBlock>
                   </RouteActivityProviderBlock>
                 </div>
@@ -3180,63 +3223,18 @@ function App() {
                   {/* Vault Graph is a top-level rail destination — standalone,
                       outside the Tools shell so it carries no tools subtab bar. */}
                   <Route path="/vault-graph" element={<VaultGraph />} />
+                  <Route path="/reading" element={<div className="ltm-page absolute inset-0 !min-h-0 overflow-hidden"><ReadingPage textbooksAvailable={Boolean(PrivateTextbooksBlock)} /></div>} />
+                  {PrivateTextbooksBlock && <Route path="/textbooks" element={<div className="ltm-page absolute inset-0 !min-h-0 overflow-hidden"><ReadingPage textbooksAvailable><div className="ltm-page"><PrivateTextbooksBlock /></div></ReadingPage></div>} />}
+                  {PERSONAL_TABS_BLOCK.map(tab => (
+                    <Route key={tab.id} path={personalTabRouteBlock(tab.id)} element={<div className="ltm-page absolute inset-0 !min-h-0 overflow-hidden"><PersonalTabHostBlock tab={tab} /></div>} />
+                  ))}
+                  {PrivateSiResearchBlock && <Route path="/si-research" element={<div className="ltm-page absolute inset-0 !min-h-0 overflow-hidden"><PrivateSiResearchBlock /></div>} />}
                   <Route path="/ai-activity" element={<HomeSection section="ai-activity" />} />
                   <Route path="/worked-on" element={<HomeSection section="worked-on" />} />
                   <Route path="/board" element={<HomeSection section="board" />} />
                   <Route element={<ToolsShellBlock />}>
                     <Route path="/tools" element={<ToolsLandingBlock />} />
-                    <Route path="/excalidraw-plus" element={<ExcalidrawPlus />}>
-                      <Route index element={<Navigate to="plugin" replace />} />
-                      <Route path="plugin" element={<ExcalidrawPlugin />} />
-                      <Route path="format" element={<FormatExcalidraw />} />
-                      <Route path="mindmap" element={<MindmapBuilder />} />
-                      <Route path="pdf" element={<PdfToMarkdown />} />
-                      <Route path="transcript" element={<TranscriptCleaner />} />
-                    </Route>
-                    <Route path="/terminal" element={terminalSupported ? <TerminalPage /> : <Navigate to="/settings?tab=developer" replace />} />
-                    <Route path="/password-manager" element={<PasswordManager />} />
-                    <Route path="/personal-tools" element={<PersonalToolsPage />} />
-                    <Route path="/personal-extension" element={<Navigate to="/personal-tools" replace />} />
-                    <Route path="/git-insights" element={<GitInsights />} />
-                    <Route path="/capabilities" element={<CapabilityDiscovery />} />
-                    <Route
-                      path="/extension-builder"
-                      element={extensionBuilderEnabled ? <ExtensionBuilder /> : <Navigate to="/capabilities" replace />}
-                    />
-                    <Route
-                      path="/ai-steward"
-                      element={
-                        <div className="ltm-page">
-                          <div className="ltm-page-shell ltm-shell-wide">
-                            <header className="mb-6">
-                              <h1 className="text-2xl font-semibold tracking-tight">AI Steward</h1>
-                              <p className="text-muted-foreground">Review and act on steward proposals across the vault.</p>
-                            </header>
-                            <StewardQueueOrch />
-                          </div>
-                        </div>
-                      }
-                    />
-                    <Route
-                      path="/ai-integrity"
-                      element={
-                        <div className="ltm-page">
-                          <div className="ltm-page-shell ltm-shell-wide">
-                            <header className="mb-6">
-                              <h1 className="text-2xl font-semibold tracking-tight">AI Integrity Fix</h1>
-                              <p className="text-muted-foreground">Detect and repair organizer integrity issues.</p>
-                            </header>
-                            <OrganizerIntegrityOrch />
-                          </div>
-                        </div>
-                      }
-                    />
                   </Route>
-                  <Route path="/excalidraw-plugin" element={<Navigate to="/excalidraw-plus/plugin" replace />} />
-                  <Route path="/format-excalidraw" element={<Navigate to="/excalidraw-plus/format" replace />} />
-                  <Route path="/mindmap-builder" element={<Navigate to="/excalidraw-plus/mindmap" replace />} />
-                  <Route path="/pdf-to-markdown" element={<Navigate to="/excalidraw-plus/pdf" replace />} />
-                  <Route path="/transcript-cleaner" element={<Navigate to="/excalidraw-plus/transcript" replace />} />
                   <Route path="/webull" element={<WebullPage pageLabel={webullTabLabel} />} />
                   {PrivateRealEstateBlock && (
                     <Route path="/real-estate" element={<div className="ltm-page h-full min-h-0"><PrivateRealEstateBlock /></div>} />
@@ -3337,7 +3335,7 @@ function App() {
                   </div>
                   {primaryNavItems.map((item) => {
                     const Icon = item.icon
-                    const active = isNavItemActive(location.pathname, item)
+                    const active = isNavItemActiveBlock(location.pathname, item)
                     return (
                       <Link
                         key={item.to}
@@ -3357,7 +3355,7 @@ function App() {
                 <div className="mt-5 space-y-1 border-t border-border/60 pt-3">
                   {(() => {
                     const Icon = TOOLS_NAV_ITEM.icon
-                    const active = isNavItemActive(location.pathname, TOOLS_NAV_ITEM)
+                    const active = isNavItemActiveBlock(location.pathname, TOOLS_NAV_ITEM)
                     return (
                       <Link
                         to={TOOLS_NAV_ITEM.to}
@@ -3373,7 +3371,7 @@ function App() {
                   })()}
                   {(() => {
                     const Icon = VAULT_GRAPH_NAV_ITEM.icon
-                    const active = isNavItemActive(location.pathname, VAULT_GRAPH_NAV_ITEM)
+                    const active = isNavItemActiveBlock(location.pathname, VAULT_GRAPH_NAV_ITEM)
                     return (
                       <Link
                         to={VAULT_GRAPH_NAV_ITEM.to}
@@ -3395,7 +3393,7 @@ function App() {
                   </div>
                   {utilityNavItems.map((item) => {
                     const Icon = item.icon
-                    const active = isNavItemActive(location.pathname, item)
+                    const active = isNavItemActiveBlock(location.pathname, item)
                     return (
                       <Link
                         key={item.to}
@@ -3671,81 +3669,19 @@ function App() {
         document.body,
       )}
 
-      {commandPaletteOpen && (
-        <>
-          <div
-            className="ltm-cmd-overlay ltm-shell-motion-overlay fixed inset-0 z-50 bg-background/70"
-            onClick={closeCommandPalette}
-          />
-          <div
-            className="fixed inset-0 z-[60] flex items-start justify-center p-3 sm:p-4"
-            data-ltm-shell-region="command-stage"
-            style={{ paddingTop: `${commandPaletteTopPadding}px`, paddingBottom: `${commandPaletteBottomPadding}px` }}
-            onClick={closeCommandPalette}
-          >
-            <div
-              className={`ltm-cmd-card ltm-shell-command-card ltm-shell-command-surface ltm-shell-motion-modal w-full max-w-3xl overflow-hidden rounded-2xl ${iPhoneMode ? 'max-h-[55vh]' : 'max-h-full'}`}
-              onClick={e => e.stopPropagation()}
-            >
-              <div className="p-3">
-                <UniversalSearchBlock
-                  {...UNIVERSAL_SEARCH_COMMAND_MODAL_PRESET_BLOCK}
-                  items={iPhoneMode && !commandQuery.trim() ? [] : paletteItems}
-                  preRanked
-                  query={commandQuery}
-                  onQueryChange={setCommandQuery}
-                  onSelect={runCommandItem}
-                  getItemKey={item => `${item.group}:${item.to}`}
-                  getItemLabel={item => item.label}
-                  getItemDescription={item => item.description}
-                  placeholder="Jump to a page or file..."
-                  open
-                  onEscapeKeyDown={closeCommandPalette}
-                  inputRef={commandInputRef}
-                  itemClassName={(item) => {
-                    const active = isNavItemActive(location.pathname, {
-                      to: item.to,
-                      label: item.label,
-                      icon: Sparkles,
-                      activePaths: item.activePaths,
-                    })
-                    return active
-                      ? 'rounded-lg !bg-foreground !text-background'
-                      : 'rounded-lg hover:bg-muted'
-                  }}
-                  renderItem={(item) => {
-                    const active = isNavItemActive(location.pathname, {
-                      to: item.to,
-                      label: item.label,
-                      icon: Sparkles,
-                      activePaths: item.activePaths,
-                    })
-                    return (
-                      <div className="ltm-motion-fast ltm-touch-row flex w-full items-center justify-between rounded-lg px-0 py-0 text-left text-sm transition-colors">
-                        <div className="min-w-0">
-                          <div className="truncate">{item.label}</div>
-                          {item.description && (
-                            <div className={`mt-0.5 truncate text-[11px] ${active ? 'text-background/80' : 'text-muted-foreground'}`}>
-                              {item.description}
-                            </div>
-                          )}
-                        </div>
-                        <div className={`ml-3 inline-flex items-center gap-1.5 text-[10px] uppercase tracking-[0.14em] ${active ? 'text-background/80' : 'text-muted-foreground'}`}>
-                          {item.group === 'Files' ? <FileText className="h-3 w-3" /> : null}
-                          <span>{item.group}</span>
-                        </div>
-                      </div>
-                    )
-                  }}
-                />
-              </div>
-              <div className="ltm-shell-segment-footer px-3 py-2 text-[11px] text-muted-foreground">
-                Enter to open first result · Esc to close · Cmd/Ctrl+K to reopen
-              </div>
-            </div>
-          </div>
-        </>
-      )}
+      <CommandPaletteOrch
+        open={commandPaletteOpen}
+        openCount={commandPaletteOpenCount}
+        onClose={closeCommandPalette}
+        commands={baseCommandItems}
+        currentRoute={currentRoute}
+        getRecentVisits={getRecentNavigationVisits}
+        resolveRoute={resolveWorkspaceNavigationRoute}
+        vaultReady={!needsVaultSetup}
+        topPadding={commandPaletteTopPadding}
+        bottomPadding={commandPaletteBottomPadding}
+        phone={iPhoneMode}
+      />
 
       {gitCommitDialogOpen && (
         <>
