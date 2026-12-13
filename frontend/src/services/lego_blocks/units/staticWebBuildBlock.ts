@@ -18,7 +18,7 @@ const STATIC_WEB_HIDDEN_ROUTES_BLOCK = new Set([
   '/real-estate',
   '/renovation',
   '/home-finance',
-  '/outlook',
+  '/wh-work',
   '/password-manager',
   '/personal-tools',
   '/personal-extension',

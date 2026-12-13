@@ -4,12 +4,12 @@ import { createPortal } from 'react-dom'
 import {
   Bug,
   Building2,
+  Warehouse,
   Hammer,
   Landmark,
   MoreHorizontal,
   Compass,
   Loader2,
-  Mail,
   Menu,
   Settings as SettingsIcon,
   Sparkles,
@@ -366,8 +366,8 @@ const PRIMARY_NAV_ITEMS: NavItem[] = [
   ...(RENOVATION_TAB_AVAILABLE ? [{ to: '/renovation', label: 'Renovation', icon: Hammer }] : []),
   // Private, same folder: the Trophy Cove long-term money plan.
   ...(HOME_FINANCE_TAB_AVAILABLE ? [{ to: '/home-finance', label: 'Home Finance', icon: Landmark }] : []),
-  // Private, same folder: the CUC email watch.
-  ...(OUTLOOK_TAB_AVAILABLE ? [{ to: '/outlook', label: 'Outlook', icon: Mail }] : []),
+  // Private, same folder: CUC warehouse work (Outlook email watch, CAMIT dashboard).
+  ...(OUTLOOK_TAB_AVAILABLE ? [{ to: '/wh-work', label: 'WH Work', icon: Warehouse }] : []),
   {
     to: '/thinking-organizer',
     label: 'Thinking Organizer',
@@ -973,7 +973,7 @@ function App() {
       case '/real-estate':
       case '/renovation':
       case '/home-finance':
-      case '/outlook':
+      case '/wh-work':
       case '/reading':
       case '/si-research':
       case '/settings':
@@ -1887,7 +1887,7 @@ function App() {
       case '/real-estate':
       case '/renovation':
       case '/home-finance':
-      case '/outlook':
+      case '/wh-work':
       case '/thinking-organizer':
       case '/settings':
       case '/tools':
@@ -3246,7 +3246,7 @@ function App() {
                     <Route path="/home-finance" element={<div className="ltm-page h-full min-h-0"><PrivateHomeFinanceBlock /></div>} />
                   )}
                   {PrivateOutlookBlock && (
-                    <Route path="/outlook" element={<div className="ltm-page h-full min-h-0"><PrivateOutlookBlock /></div>} />
+                    <Route path="/wh-work" element={<div className="ltm-page h-full min-h-0"><PrivateOutlookBlock /></div>} />
                   )}
                   <Route
                     path="/settings"
