@@ -26,29 +26,29 @@ const QUADRANTS_BLOCK: {
     color: 'Red',
     energy: 'High energy',
     pleasantness: 'Unpleasant',
-    dot: 'bg-red-400',
-    row: 'bg-red-400/15',
+    dot: 'bg-destructive-vivid',
+    row: 'bg-destructive-vivid/15',
   },
   {
     color: 'Yellow',
     energy: 'High energy',
     pleasantness: 'Pleasant',
-    dot: 'bg-amber-400',
-    row: 'bg-amber-400/15',
+    dot: 'bg-warning-vivid',
+    row: 'bg-warning-vivid/15',
   },
   {
     color: 'Blue',
     energy: 'Low energy',
     pleasantness: 'Unpleasant',
-    dot: 'bg-blue-400',
-    row: 'bg-blue-400/15',
+    dot: 'bg-tone-blue-vivid',
+    row: 'bg-tone-blue-vivid/15',
   },
   {
     color: 'Green',
     energy: 'Low energy',
     pleasantness: 'Pleasant',
-    dot: 'bg-emerald-400',
-    row: 'bg-emerald-400/15',
+    dot: 'bg-success-vivid',
+    row: 'bg-success-vivid/15',
   },
 ]
 
@@ -203,7 +203,7 @@ export default function MoodPickerBlock({
               />
               <span
                 className={cn(
-                  'truncate text-[11px] transition-colors',
+                  'truncate text-caption transition-colors',
                   active ? 'font-medium text-foreground' : 'text-muted-foreground',
                 )}
               >
@@ -261,7 +261,7 @@ export default function MoodPickerBlock({
               {/* The definition is the reason this is a list rather than a grid
                   of identical circles — dimmed so it reads as support, never
                   competing with the word itself. */}
-              <span className="truncate text-[11px] text-muted-foreground/70">
+              <span className="truncate text-caption text-muted-foreground/70">
                 {item.definition}
               </span>
               {isSelected

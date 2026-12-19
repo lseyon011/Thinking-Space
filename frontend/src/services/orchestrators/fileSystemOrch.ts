@@ -21,7 +21,6 @@ import {
   isLikelyYamlPathScalarBlock,
   findYamlCommentStartIndexBlock,
 } from '@/services/lego_blocks/units/linkIndexBlock'
-import { resolveFrontmatterDatesBlock } from '@/services/lego_blocks/units/frontmatterDatesBlock'
 import {
   getBacklinksForPathPrefix,
   getAllFilePaths,
@@ -53,7 +52,6 @@ export interface FolderEntries {
 export interface FolderEntriesMapEntry {
   /** Actual file basename in the folder (with extension), or the raw wikilink key if missing. */
   file: string
-  description: string
   missing?: boolean
   duplicate?: boolean
 }
@@ -67,8 +65,6 @@ export interface FolderEntriesMap {
   sections: FolderEntriesMapSection[]
   /** Unmapped file basenames (with extension), alphabetical. */
   unmapped: string[]
-  /** Filename → description, for tooltip lookup. Excludes missing entries. */
-  descriptions: Record<string, string>
 }
 
 const FOLDER_MAP_FILENAME = '_map.md'
@@ -104,7 +100,6 @@ function resolveFolderMapAgainstFiles(
       }
       return {
         file: file ?? entry.key,
-        description: entry.description,
         ...(entry.missing ? { missing: true as const } : {}),
         ...(entry.duplicate ? { duplicate: true as const } : {}),
       }
@@ -121,14 +116,7 @@ function resolveFolderMapAgainstFiles(
     }
   }
 
-  const descriptions: Record<string, string> = {}
-  for (const section of sections) {
-    for (const entry of section.entries) {
-      if (!entry.missing && entry.description) descriptions[entry.file] = entry.description
-    }
-  }
-
-  return { orderedFiles, map: { sections, unmapped, descriptions } }
+  return { orderedFiles, map: { sections, unmapped } }
 }
 
 export type VaultPathKind = 'file' | 'folder' | 'missing'
@@ -651,23 +639,9 @@ function resolveAbsoluteVaultRoot(rawRoot: string | null): string | null {
   return null
 }
 
-async function postVaultApi<T = unknown>(path: string, payload: Record<string, unknown>): Promise<T> {
-  const response = await fetch(path, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  })
-  if (!response.ok) {
-    let detail = ''
-    try {
-      const body = await response.json()
-      detail = typeof body?.detail === 'string' ? body.detail : ''
-    } catch {
-      detail = ''
-    }
-    throw new Error(detail || `Request failed (${response.status})`)
-  }
-  return response.json() as Promise<T>
+/** Rename, move, delete and copy run in the desktop app. Elsewhere they went to the Python backend, removed 2026-12-18. */
+function desktopOnlyBlock(action: string): never {
+  throw new Error(`${action} works in the desktop app.`)
 }
 
 async function nextAvailableSiblingName(parentPath: string, preferredName: string): Promise<string> {
@@ -774,29 +748,6 @@ export async function listFolderEntries(path: string): Promise<FolderEntries> {
   }
 }
 
-/** Frontmatter facts surfaced in the explorer's hover tooltip. */
-export interface FileTooltipMetaBlock {
-  /** Frontmatter `summary:` — what the page is about. */
-  summary?: string
-  /** Frontmatter `created_at:` (ISO string as written). */
-  createdAt?: string
-  /** Frontmatter `updated_at:` (ISO string as written). */
-  updatedAt?: string
-}
-
-/**
- * Read a file's frontmatter facts for the explorer hover tooltip: `summary:` plus
- * `created_at:` / `updated_at:` for recency context.
- *
- * Per the map-files spec (revised 2026-07-10), the tooltip shows what a page is
- * *about* — a property of the page itself — not the `_map.md` line, which says why
- * the page sits at its position. Reading from frontmatter also gives tooltips to
- * unmapped files and files in folders without any `_map.md`.
- *
- * Returns null when the file isn't markdown, can't be read, or carries none of these
- * fields — callers show no tooltip then. Intentionally lazy: read one file on hover
- * rather than every file on folder expand.
- */
 // Read a top-level scalar (e.g. `summary`) from raw frontmatter text. Handles
 // quoted and unquoted values; skips YAML block scalars (`|`/`>`).
 function readFrontmatterScalarBlock(frontmatter: string, key: string): string | undefined {
@@ -808,34 +759,13 @@ function readFrontmatterScalarBlock(frontmatter: string, key: string): string | 
   return unquoted || undefined
 }
 
-export async function readFileTooltipMeta(path: string): Promise<FileTooltipMetaBlock | null> {
+/** A note's own frontmatter `summary:`, for the graph's detail card. Null when it
+ *  has none, is not markdown or cannot be read. Reads one file, on demand. */
+export async function readFileSummaryOrch(path: string): Promise<string | null> {
   if (!/\.md$/i.test(path)) return null
-  const fs = getVaultFS()
   try {
-    const content = await fs.read(path)
-    const { frontmatter } = splitFrontmatterDocumentBlock(content)
-    const summary = frontmatter ? readFrontmatterScalarBlock(frontmatter, 'summary') : undefined
-
-    // Prefer frontmatter created_at/updated_at; fall back to filesystem
-    // ctime (birthtime on desktop) / mtime so every file gets dates, even
-    // loose markdown authored outside the app.
-    let ctimeSeconds: number | null = null
-    let mtimeSeconds: number | null = null
-    try {
-      const stat = await fs.stat(path)
-      ctimeSeconds = stat.ctime ?? null
-      mtimeSeconds = stat.mtime ?? null
-    } catch {
-      // stat is best-effort; frontmatter dates alone are still useful.
-    }
-
-    const { created, updated } = resolveFrontmatterDatesBlock(content, { ctimeSeconds, mtimeSeconds })
-    const meta: FileTooltipMetaBlock = {
-      summary,
-      createdAt: created ? created.toISOString() : undefined,
-      updatedAt: updated ? updated.toISOString() : undefined,
-    }
-    return meta.summary || meta.createdAt || meta.updatedAt ? meta : null
+    const { frontmatter } = splitFrontmatterDocumentBlock(await getVaultFS().read(path))
+    return (frontmatter && readFrontmatterScalarBlock(frontmatter, 'summary')) || null
   } catch {
     return null
   }
@@ -1029,7 +959,7 @@ export async function renameVaultPathOrch(path: string, nextName: string): Promi
     return targetPath
   }
 
-  await postVaultApi('/api/tools/vault/rename', { from_path: currentPath, to_path: targetPath })
+  desktopOnlyBlock('Rename')
   // Link rewriting is best-effort and expensive — run in background, don't block rename
   rewriteMovedPathReferencesOrch(currentPath, targetPath)
     .catch(err => console.error('[rename] link rewrite failed (non-fatal):', err))
@@ -1068,7 +998,7 @@ export async function moveVaultPathOrch(sourcePath: string, targetFolderPath: st
     return targetPath
   }
 
-  await postVaultApi('/api/tools/vault/rename', { from_path: currentPath, to_path: targetPath })
+  desktopOnlyBlock('Move')
   await rewriteMovedPathReferencesOrch(currentPath, targetPath)
   return targetPath
 }
@@ -1084,7 +1014,7 @@ export async function deleteVaultPathOrch(path: string): Promise<void> {
     return
   }
 
-  await postVaultApi('/api/tools/vault/delete', { path: targetPath, recursive: true })
+  desktopOnlyBlock('Delete')
 }
 
 export async function copyVaultPathOrch(sourcePath: string, targetPath: string): Promise<void> {
@@ -1099,7 +1029,7 @@ export async function copyVaultPathOrch(sourcePath: string, targetPath: string):
     return
   }
 
-  await postVaultApi('/api/tools/vault/copy', { from_path: fromPath, to_path: toPath })
+  desktopOnlyBlock('Copy')
 }
 
 export async function duplicateFileOrch(filePath: string): Promise<string> {

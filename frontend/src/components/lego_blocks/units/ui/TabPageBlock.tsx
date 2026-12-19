@@ -2,6 +2,7 @@ import { useEffect, useSyncExternalStore, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { WorkspaceSectionLabelBlock } from '@/components/lego_blocks/units/ui/WorkspacePartsBlock'
+import WorkspacePaneFillBlock from '@/components/lego_blocks/units/ui/WorkspacePaneFillBlock'
 import { ActionBarBlock, type TabActionBlock } from '@/components/lego_blocks/units/ui/TabActionsBlock'
 import { useTabLayoutBlock } from '@/components/lego_blocks/hooks/useTabLayoutBlock'
 import {
@@ -27,6 +28,7 @@ export function TabPageBlock({
   actions = [],
   toolbar,
   aside,
+  onSheet = false,
   children,
 }: {
   title: string
@@ -43,18 +45,20 @@ export function TabPageBlock({
    * (SummaryPanelBlocks). On a narrow window it moves above the content.
    */
   aside?: ReactNode
+  /** The page is one white sheet, edge to edge, for content that brings no panels of its own (a board of tiles). */
+  onSheet?: boolean
   children: ReactNode
 }) {
   const { isPhone } = useTabLayoutBlock()
-  return (
-    <div className={cn('mx-auto flex w-full max-w-[1480px] flex-col gap-4 text-[13px] text-zinc-900 dark:text-zinc-100', isPhone && 'pb-[calc(var(--ltm-safe-bottom,0px)+5.5rem)]')}>
+  const page = (
+    <div className={cn('mx-auto flex w-full max-w-[1480px] flex-col gap-4 text-body text-foreground', isPhone && 'pb-[calc(var(--ltm-safe-bottom,0px)+5.5rem)]')}>
       <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
         <div className="min-w-0">
-          <h1 className="text-[24px] font-bold leading-tight tracking-tight">{title}</h1>
-          {description && <p className="mt-0.5 text-[13px] text-zinc-500 dark:text-zinc-400">{description}</p>}
+          <h1 className="text-page font-bold leading-tight tracking-tight">{title}</h1>
+          {description && <p className="mt-0.5 text-body text-muted-foreground">{description}</p>}
         </div>
         <div className="flex items-center gap-3 pt-1">
-          {meta && <div className="text-[11px] text-zinc-500 dark:text-zinc-400">{meta}</div>}
+          {meta && <div className="text-label tabular-nums text-muted-foreground">{meta}</div>}
           <ActionBarBlock actions={actions} />
         </div>
       </header>
@@ -69,9 +73,10 @@ export function TabPageBlock({
       )}
     </div>
   )
+  return onSheet ? <WorkspacePaneFillBlock className="block overflow-y-auto px-8 py-5">{page}</WorkspacePaneFillBlock> : page
 }
 
-/** A titled part of a page: a small grey label, then its content. Do not nest them. */
+/** A titled part of a page: its title, then its content. Do not nest them. */
 export function TabSectionBlock({
   title,
   trailing,
@@ -86,7 +91,7 @@ export function TabSectionBlock({
 }) {
   return (
     <section className={className}>
-      <WorkspaceSectionLabelBlock trailing={trailing}>{title}</WorkspaceSectionLabelBlock>
+      <WorkspaceSectionLabelBlock large trailing={trailing}>{title}</WorkspaceSectionLabelBlock>
       <div className="flex flex-col gap-3">{children}</div>
     </section>
   )
@@ -94,8 +99,8 @@ export function TabSectionBlock({
 
 const NOTICE_TONE_CLASS: Record<TabNoticeBlock['tone'], string> = {
   plain: 'border-border/70 bg-card text-foreground',
-  good: 'border-emerald-500/30 bg-card text-foreground',
-  bad: 'border-red-500/40 bg-card text-foreground',
+  good: 'border-success-vivid/30 bg-card text-foreground',
+  bad: 'border-destructive-vivid/40 bg-card text-foreground',
 }
 
 function TabNoticeItem({ notice }: { notice: TabNoticeBlock }) {
@@ -107,21 +112,21 @@ function TabNoticeItem({ notice }: { notice: TabNoticeBlock }) {
     <div
       role={notice.tone === 'bad' ? 'alert' : 'status'}
       className={cn(
-        'pointer-events-auto flex max-w-[min(92vw,520px)] items-center gap-3 rounded-xl border px-3.5 py-2.5 text-[13px] shadow-[0_8px_30px_rgba(20,20,24,0.16)] ltm-animate-fade-in',
+        'pointer-events-auto flex max-w-[min(92vw,520px)] items-center gap-3 rounded-panel border px-3.5 py-2.5 text-body shadow-float ltm-animate-fade-in',
         NOTICE_TONE_CLASS[notice.tone],
       )}
     >
       <span
         className={cn(
           'h-1.5 w-1.5 shrink-0 rounded-full',
-          notice.tone === 'good' ? 'bg-emerald-500' : notice.tone === 'bad' ? 'bg-red-500' : 'bg-muted-foreground/50',
+          notice.tone === 'good' ? 'bg-success-vivid' : notice.tone === 'bad' ? 'bg-destructive-vivid' : 'bg-muted-foreground/50',
         )}
       />
       <span className="min-w-0 flex-1 leading-snug">{notice.text}</span>
       {notice.action && (
         <button
           type="button"
-          className="shrink-0 rounded-md px-2 py-1 text-[13px] font-semibold text-foreground underline-offset-2 hover:underline"
+          className="shrink-0 rounded-control px-2 py-1 text-body font-semibold text-foreground underline-offset-2 hover:underline"
           onClick={() => {
             void notice.action?.run()
             dismissTabNoticeBlock(notice.id)
@@ -133,7 +138,7 @@ function TabNoticeItem({ notice }: { notice: TabNoticeBlock }) {
       <button
         type="button"
         aria-label="Dismiss"
-        className="shrink-0 rounded-md p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+        className="shrink-0 rounded-control p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
         onClick={() => dismissTabNoticeBlock(notice.id)}
       >
         <X className="h-3.5 w-3.5" />

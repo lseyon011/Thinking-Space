@@ -52,11 +52,11 @@ function Counts({ view, compact = false }: { view: SessionTelemetryView; compact
       title={`${view.createdCount} created · ${view.editedCount} edited`}
     >
       <span className="flex items-center gap-0.5">
-        <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+        <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-success-vivid" />
         {view.createdCount}
       </span>
       <span className="flex items-center gap-0.5">
-        <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+        <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-warning-vivid" />
         {view.editedCount}
       </span>
     </span>
@@ -97,10 +97,10 @@ export default function SessionTelemetryStripBlock({
         className={cn(
           /* A quiet status line, not a boxed control: it is read at a
              glance far more often than it is clicked. */
-          'ltm-explorer-session-strip flex w-full items-center rounded-md text-[12px] transition-colors',
+          'ltm-explorer-session-strip flex w-full items-center rounded-md text-label transition-colors',
           /* Selected: a soft tinted chip the exact size of the line, so the
              tree being filtered is obvious and nothing shifts. */
-          filterOn ? 'bg-emerald-500/10 text-foreground' : 'text-muted-foreground',
+          filterOn ? 'bg-success-vivid/10 text-foreground' : 'text-muted-foreground',
         )}
       >
         <button
@@ -111,15 +111,15 @@ export default function SessionTelemetryStripBlock({
             /* Focus ring for the keyboard only; a click left a ring around the
                whole line. */
             'flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring',
-            filterOn ? 'hover:bg-emerald-500/10' : 'hover:bg-muted/50',
+            filterOn ? 'hover:bg-success-vivid/10' : 'hover:bg-muted/50',
           )}
         >
           {filterOn
-            ? <Check aria-hidden="true" className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" strokeWidth={2.5} />
+            ? <Check aria-hidden="true" className="h-3 w-3 shrink-0 text-success" strokeWidth={2.5} />
             : (
               <span
                 aria-hidden="true"
-                className={cn('h-1.5 w-1.5 shrink-0 rounded-full', !(projectColor && label === projectLabel) && 'bg-emerald-500')}
+                className={cn('h-1.5 w-1.5 shrink-0 rounded-full', !(projectColor && label === projectLabel) && 'bg-success-vivid')}
                 style={projectColor && label === projectLabel ? { background: projectColor } : undefined}
               />
             )}
@@ -131,7 +131,7 @@ export default function SessionTelemetryStripBlock({
           </span>
           <Counts view={view} />
           {filterOn && (
-            <span className="ml-auto shrink-0 pl-2 font-medium text-emerald-700 dark:text-emerald-400">Show all</span>
+            <span className="ml-auto shrink-0 pl-2 font-medium text-success">Show all</span>
           )}
         </button>
         {multiple && (
@@ -149,7 +149,7 @@ export default function SessionTelemetryStripBlock({
       </div>
 
       {multiple && listOpen && (
-        <div role="listbox" className="mt-1 overflow-hidden rounded-md border border-border/60 bg-background text-[11px]">
+        <div role="listbox" className="mt-1 overflow-hidden rounded-md border border-border/60 bg-background text-caption">
           {[null, ...sessions].map(session => {
             const isSelected = session ? selected?.sessionKey === session.sessionKey : selected === null
             const rowView = session ?? telemetry.all

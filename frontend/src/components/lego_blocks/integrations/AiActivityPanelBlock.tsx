@@ -49,7 +49,12 @@ import {
 } from '@/services/lego_blocks/units/aiActivityStatsBlock'
 import type { ActivityChain } from '@/services/lego_blocks/units/aiActivityParserBlock'
 import { getVaultWriteAiActivityAnyEnabled } from '@/services/lego_blocks/units/vaultWritePrefsBlock'
-import { isoDayLocalBlock, mondayOfBlock, MONTH_SHORT_BLOCK } from '@/services/lego_blocks/units/localDateBlock'
+import { isoDayLocalBlock, MONTH_SHORT_BLOCK } from '@/services/lego_blocks/units/localDateBlock'
+import {
+  anchorDayBlock,
+  calendarRangeBlock,
+  dayAfterRolloverBlock,
+} from '@/services/lego_blocks/units/aiActivityRangeBlock'
 
 /** Which view produced the current drill selection. The detail (table + summary,
  *  plus the day timeline for the heatmap) docks under the section that owns the
@@ -222,11 +227,28 @@ export default function AiActivityPanelBlock({
     // Default the heatmap drill-down to today so the panel opens already
     // showing "what I did with AI today" instead of an empty drill area. The
     // graph opts out (initialDrillToday=false) so it starts as a plain graph.
-    initialDrillToday ? isoDayLocalBlock(new Date()) : null,
+    initialDrillToday ? activity.todayIso : null,
   )
   const [selectedRange, setSelectedRange] = useState<{ startIso: string; endIso: string } | null>(
     null,
   )
+
+  // The card stays open overnight: when the date changes, a card that was on
+  // today follows it. The graph opts out, as it does of the initial drill.
+  const { todayIso, startIso: rangeStartIso, endIso: rangeEndIso } = activity
+  const lastTodayRef = useRef(todayIso)
+  useEffect(() => {
+    const previous = lastTodayRef.current
+    if (previous === todayIso) return
+    lastTodayRef.current = todayIso
+    if (!initialDrillToday) return
+    setSelectedDate(selected =>
+      dayAfterRolloverBlock(selected, previous, todayIso, {
+        startIso: rangeStartIso,
+        endIso: rangeEndIso,
+      }),
+    )
+  }, [todayIso, rangeStartIso, rangeEndIso, initialDrillToday])
 
   const drillChains = useMemo(() => {
     let base: ActivityChain[] = []
@@ -272,13 +294,13 @@ export default function AiActivityPanelBlock({
       // beside it lighter and quieter. Earlier cuts set the numeral at display
       // scale with a smaller month in spaced capitals — three sizes on three
       // different lines, which read as loose parts rather than as a date.
-      <span className="flex items-baseline gap-3 text-[40px] leading-none tracking-[-0.03em]">
+      <span className="flex items-baseline gap-3 text-hero leading-none tracking-[-0.03em]">
         {/* The suffix rides at the cap height of the numeral, not on its
             baseline — set as a superior, the way a date is written by hand. It
             stays: a cut without it read as a number next to a word. */}
         <span className="flex items-start text-foreground">
           <span className="font-semibold tabular-nums">{day}</span>
-          <span className="ml-0.5 text-[17px] font-medium leading-none tracking-tight text-foreground/60">
+          <span className="ml-0.5 text-section font-medium leading-none tracking-tight text-foreground/60">
             {ordinal}
           </span>
         </span>
@@ -414,11 +436,7 @@ export default function AiActivityPanelBlock({
       drillToDate(null, 'heatmap')
       return
     }
-    const t = isoDayLocalBlock(new Date())
-    let day = t
-    if (range && t > range.endIso) day = range.endIso
-    if (range && t < range.startIso) day = range.startIso
-    drillToDate(day, 'heatmap')
+    drillToDate(anchorDayBlock(isoDayLocalBlock(new Date()), range), 'heatmap')
   }
 
   const drillActive = selectedDate != null || selectedRange != null
@@ -636,7 +654,7 @@ export default function AiActivityPanelBlock({
           <button
             type="button"
             onClick={() => setActiveProject(null)}
-            className="rounded-full border border-border/40 bg-card/40 px-2 py-0.5 text-[10px] text-muted-foreground hover:border-border/70 hover:text-foreground"
+            className="rounded-full border border-border/40 bg-card/40 px-2 py-0.5 text-micro text-muted-foreground hover:border-border/70 hover:text-foreground"
             title={`Total active time for ${activeProject} across the visible range`}
           >
             clear filter · {activeProject}
@@ -650,7 +668,7 @@ export default function AiActivityPanelBlock({
       )}
 
       {activity.error && (
-        <div className="mt-3 rounded-2xl border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive">
+        <div className="mt-3 rounded-2xl border border-destructive-vivid/30 bg-destructive-vivid/5 p-3 text-xs text-destructive-strong">
           {activity.error}
         </div>
       )}
@@ -679,6 +697,7 @@ export default function AiActivityPanelBlock({
           onToggle={() => toggleSection('heatmap')}
         >
           <AiActivityHeatmapBlock
+            todayIso={activity.todayIso}
             days={activity.days}
             loading={activity.loading}
             startIso={activity.startIso}
@@ -739,6 +758,7 @@ export default function AiActivityPanelBlock({
         >
           <Suspense fallback={null}>
             <AiActivityTrendSectionBlock
+              todayIso={activity.todayIso}
               days={activity.days}
               chains={activity.chains}
               projects={activity.projects}
@@ -789,6 +809,7 @@ export default function AiActivityPanelBlock({
         >
           <Suspense fallback={null}>
             <AiActivityAggregateBlock
+              todayIso={activity.todayIso}
               chains={aggregateChains}
               filterProject={activeProject}
               onSelectRange={range => drillToRange(range, 'totals')}
@@ -820,9 +841,9 @@ const SOURCE_LABELS: Record<AiSourceFilter, string> = {
 // summary line opening a captioned grid card (a panel over the project list,
 // for two choices).
 const FILTER_FOCUS_CLASS = 'outline-none focus-visible:ring-1 focus-visible:ring-foreground/40'
-const FILTER_TRIGGER_CLASS = `inline-flex items-center gap-0.5 rounded-full px-2 py-1 text-[11px] font-medium leading-none transition-colors ${FILTER_FOCUS_CLASS}`
+const FILTER_TRIGGER_CLASS = `inline-flex items-center gap-0.5 rounded-full px-2 py-1 text-caption font-medium leading-none transition-colors ${FILTER_FOCUS_CLASS}`
 const FILTER_MENU_CLASS =
-  'absolute left-0 top-full z-50 mt-1 rounded-lg border border-border/60 bg-card/95 p-1 text-xs shadow-xl backdrop-blur-xl sm:left-auto sm:right-0'
+  'ltm-popover absolute left-0 top-full z-50 mt-1 rounded-lg p-1 text-xs sm:left-auto sm:right-0'
 const FILTER_ITEM_CLASS = 'block w-full rounded-md px-2 py-1 text-left transition-colors'
 const FILTER_ITEM_ACTIVE_CLASS = 'bg-foreground/10 font-medium text-foreground'
 const FILTER_ITEM_IDLE_CLASS = 'text-foreground/85 hover:bg-muted/50'
@@ -1032,6 +1053,7 @@ function SourceMenu({
     { id: 'reading-md', label: 'Markdown', count: readingCounts.readingMd },
     { id: 'reading-draw', label: 'Drawing', count: readingCounts.readingDraw },
     { id: 'reading-pdf', label: 'PDF', count: readingCounts.readingPdf },
+    { id: 'reading-epub', label: 'EPUB', count: readingCounts.readingEpub },
     { id: 'working-app', label: 'In the app', count: readingCounts.workingApp },
   ]
   const readingLabel =
@@ -1187,25 +1209,6 @@ function QuickRangeMenu({
     { id: 'lastweek', label: 'Last week' },
     { id: 'month', label: 'This month' },
   ]
-  const rangeFor = (id: string, label: string): CustomRange => {
-    const now = new Date()
-    if (id === 'lastweek') {
-      const start = mondayOfBlock(now)
-      start.setDate(start.getDate() - 7)
-      const end = new Date(start)
-      end.setDate(end.getDate() + 6)
-      return { id, label, startIso: isoDayLocalBlock(start), endIso: isoDayLocalBlock(end) }
-    }
-    if (id === 'month') {
-      return {
-        id,
-        label,
-        startIso: isoDayLocalBlock(new Date(now.getFullYear(), now.getMonth(), 1)),
-        endIso: isoDayLocalBlock(now),
-      }
-    }
-    return { id, label, startIso: isoDayLocalBlock(mondayOfBlock(now)), endIso: isoDayLocalBlock(now) }
-  }
   return (
     <span className="relative">
       <button
@@ -1269,7 +1272,8 @@ function QuickRangeMenu({
                   aria-checked={active}
                   onClick={() => {
                     // Re-picking the active range clears it (back to the preset).
-                    onSelect(active ? null : rangeFor(o.id, o.label))
+                    const days = calendarRangeBlock(o.id, isoDayLocalBlock(new Date()))
+                    onSelect(active || !days ? null : { ...o, ...days })
                     setOpen(false)
                   }}
                   className={cn(
@@ -1317,7 +1321,7 @@ function QuickRangeMenu({
                     setCalM(m)
                   }}
                 />
-                <p className="mt-2 border-t border-border/40 px-0.5 pt-2 text-[10px] text-muted-foreground">
+                <p className="mt-2 border-t border-border/40 px-0.5 pt-2 text-micro text-muted-foreground">
                   {pendingStart
                     ? `Start ${fmtRangeLabel(pendingStart, pendingStart)} — pick an end date`
                     : 'Pick a start date'}

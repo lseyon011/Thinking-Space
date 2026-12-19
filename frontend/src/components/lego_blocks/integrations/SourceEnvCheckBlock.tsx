@@ -229,16 +229,16 @@ export default function SourceEnvCheckBlock({ onStatusChange }: SourceEnvCheckBl
                     {installState === 'running' ? 'Installing…' : 'Install Dependencies'}
                   </Button>
                   {logs.length > 0 && (
-                    <div className="max-h-40 overflow-y-auto rounded border border-border/40 bg-black/70 p-2 font-mono text-[11px]">
+                    <div className="max-h-40 overflow-y-auto rounded border border-border/40 bg-black/70 p-2 font-mono text-caption">
                       {logs.map((entry, i) => (
                         <div
                           key={i}
                           className={
                             entry.type === 'success'
-                              ? 'text-emerald-400'
+                              ? 'text-success-vivid'
                               : entry.type === 'error'
-                              ? 'text-red-400'
-                              : 'text-zinc-300'
+                              ? 'text-destructive-vivid'
+                              : 'text-ink-foreground/80'
                           }
                         >
                           {entry.message}
@@ -255,7 +255,7 @@ export default function SourceEnvCheckBlock({ onStatusChange }: SourceEnvCheckBl
           {/* All-good summary */}
           {status.nodeMeetsMinimum && status.npmVersion && status.depsInstalled && (
             <div className="pt-2 text-xs space-y-1">
-              <p className="text-emerald-600 dark:text-emerald-400">
+              <p className="text-success">
                 Live editing is ready.
               </p>
               {!nodeSupportsAppBuild && (

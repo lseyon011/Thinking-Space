@@ -1,0 +1,41 @@
+/* Anything small that floats over a page: a menu, a list that opens, a card
+   under the pointer. In the dark a shadow does not show, so the surface is
+   lighter than the page and its hairline does the work; what is picked or
+   hovered in it has to be lighter again. */
+.ltm-popover {
+  background-color: hsl(var(--popover));
+  box-shadow: var(--shadow-menu);
+}
+
+.dark .ltm-popover {
+  --muted: var(--raised);
+  --accent: var(--raised);
+  --selected-quiet: var(--raised);
+  /* Red has to read on the lifted row too, Ink's most of all. */
+  --destructive: 0 94% 87%;
+}
+
+/* ── macOS-style context menu ── */
+
+.context-menu-divider {
+  opacity: 0.75;
+}
+
+.context-menu-item {
+  transition:
+    background-color 90ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 90ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 110ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 90ms cubic-bezier(0.22, 1, 0.36, 1);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.context-menu-item:not(:disabled):hover,
+.context-menu-item:not(:disabled):focus-visible {
+  background-color: hsl(var(--muted));
+}
+
+.context-menu-item:not(:disabled):active {
+  transform: scale(0.985);
+  opacity: 0.92;
+}

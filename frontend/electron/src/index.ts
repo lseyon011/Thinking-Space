@@ -15,9 +15,10 @@ import unhandled from 'electron-unhandled';
 import { autoUpdater } from 'electron-updater';
 import * as fs from 'fs';
 import * as fsPromises from 'fs/promises';
+import * as os from 'os';
 import * as path from 'path';
 import * as https from 'https';
-import { spawn } from 'child_process';
+import { execFile, spawn } from 'child_process';
 import { createHash, createHmac, randomUUID } from 'crypto';
 import { brotliDecompressSync, gunzipSync, inflateSync } from 'zlib';
 
@@ -51,11 +52,11 @@ import {
   type LibraryGaleSearchPayload,
 } from './lego_blocks/libraryGaleBlock';
 import { libraryValueLineIssuesBlock, libraryValueLineReportBlock } from './lego_blocks/libraryValueLineBlock';
-import { clearTabSecretBlock, readTabSecretStatusBlock, requestWithTabSecretBlock, saveTabSecretBlock, type TabSecretRequestBlock } from './lego_blocks/tabSecretStoreBlock';
+import { registerTabServicesIpcBlock } from './lego_blocks/tabServicesIpcBlock';
 import { clearLibraryCardBlock, saveLibraryCardBlock } from './lego_blocks/librarySessionBlock';
 import { earningsCallGetBlock, earningsCallsListBlock } from './lego_blocks/earningsCallsBlock';
 import { yahooOptionsChainBlock } from './lego_blocks/yahooOptionsBlock';
-import { installReaderAdblockBlock } from './lego_blocks/readerAdblockBlock';
+import { installReaderPagesBlock } from './lego_blocks/readerPagesBlock';
 import {
   addLinkedFolderBlock,
   linkedFileToOpenBlock,
@@ -66,7 +67,7 @@ import {
   describeLinkedCodeBlock,
   watchLinkedCodeFolderBlock,
   readLinkedCodeDataBlock,
-  readLinkedDocumentBytesBlock,
+  readLinkedDocumentBytesBlock, readLinkedWeightsBlock,
   readLinkedDocumentTextBlock,
   statLinkedDocumentBlock,
   writeLinkedFoldersBlock,
@@ -75,6 +76,8 @@ import { githubLinkedSourceMainBlock } from './lego_blocks/githubLinkedSourceBlo
 import { createSfresearchClusterSyncBlock } from './lego_blocks/sfresearchClusterSyncBlock';
 import { createMinervaGpuHistoryBlock } from './lego_blocks/minervaGpuHistoryBlock';
 import { readGithubTokenBlock } from './lego_blocks/githubTokenStoreBlock';
+import { registerGithubThreadsIpcBlock } from './lego_blocks/githubThreadsIpcBlock';
+import { createClaudeSessionTabsBlock } from './lego_blocks/claudeSessionTabsBlock';
 import { readLinkedFolderGitRemoteBlock } from './lego_blocks/linkedFolderGitRemoteBlock';
 import {
   readAiPlanUsageBlock,
@@ -167,11 +170,13 @@ import {
   cancelPmsetWakesForLabelBlock,
 } from './lego_blocks/pmsetWakeBlock';
 import { getPowerStateBlock } from './lego_blocks/powerStateBlock';
+import { readSystemSelectionColorBlock, watchSystemSelectionColorBlock } from './lego_blocks/systemSelectionColorBlock';
 import { runScheduleBlock, type ScheduleRunChunkBlock, type ScheduleRunResultBlock } from './lego_blocks/scheduleRunnerBlock';
 import { listTranscriptsBlock, readTranscriptBlock } from './lego_blocks/transcriptStoreBlock';
 import {
   listNativeAiSessionsBlock,
   readNativeAiSessionSinceBlock,
+  readNativeAiSessionPieceBlock,
   readNativeAiSessionBetweenBlock,
   readNativeAiSessionBlock,
   readNativeAiRootsBlock,
@@ -202,6 +207,7 @@ import {
 } from './lego_blocks/nodeEnvCheckBlock';
 import { readDebugPerformanceSnapshotBlock } from './lego_blocks/debugMetricsBlock';
 import { EXCLUDED_DIRS } from './lego_blocks/vaultConstantsBlock';
+import { walkVaultBlock } from './lego_blocks/vaultWalkBlock';
 import {
   invokeSandboxedExtensionActionBlock,
   type ExtensionRuntimeInvokePayload,
@@ -421,8 +427,8 @@ if (electronIsDev) {
 }
 
 // Run Application
-// Ads and clutter blocked in the reader's in-app browser only (readerAdblockBlock.ts)
-installReaderAdblockBlock();
+// The reader's in-app browser only: ads blocked, human checks noticed (readerPagesBlock.ts)
+installReaderPagesBlock();
 
 if (hasSingleInstanceLock) {
   (async () => {
@@ -793,6 +799,9 @@ ipcMain.handle('debug:performance:get', async () => {
 ipcMain.handle('power:state:get', async () => {
   return getPowerStateBlock();
 });
+
+ipcMain.handle('system:selection-color:get', () => readSystemSelectionColorBlock());
+void app.whenReady().then(watchSystemSelectionColorBlock);
 
 // Clearing GPU cache requires deleting userData/GPUCache while it's not in use
 // by the GPU process, so we set a flag and relaunch — the next startup deletes
@@ -1614,11 +1623,11 @@ ipcMain.handle('linkedFolders:remove', async (_event, id: unknown) => {
 });
 ipcMain.handle('linkedFolders:listDir', async (_event, id: unknown, relPath: unknown) => listLinkedFolderBlock((await linkedPapersFolder(id)).path, relPath));
 ipcMain.handle('linkedFolders:readText', async (_event, id: unknown, relPath: unknown) => readLinkedTextBlock((await linkedPapersFolder(id)).path, relPath));
-ipcMain.handle('linkedFolders:codeDescribe', async (_event, id: unknown, relPath: unknown) => describeLinkedCodeBlock((await linkedFolderOfKind(id, 'code')).path, relPath));
-ipcMain.handle('linkedFolders:codeRead', async (_event, id: unknown, relPath: unknown) => readLinkedCodeTextBlock((await linkedFolderOfKind(id, 'code')).path, relPath));
-ipcMain.handle('linkedFolders:codeReadData', async (_event, id: unknown, relPath: unknown) => readLinkedCodeDataBlock((await linkedFolderOfKind(id, 'code')).path, relPath));
-ipcMain.handle('linkedFolders:codeReadBytes', async (_event, id: unknown, relPath: unknown) => readLinkedDocumentBytesBlock((await linkedFolderOfKind(id, 'code')).path, relPath));
-ipcMain.handle('linkedFolders:codeStat', async (_event, id: unknown, relPath: unknown) => statLinkedDocumentBlock((await linkedFolderOfKind(id, 'code')).path, relPath));
+// Each reads one path inside a linked code folder, after linkedFoldersBlock's realpath and containment checks.
+for (const [channel, read] of Object.entries({
+  'linkedFolders:codeDescribe': describeLinkedCodeBlock, 'linkedFolders:codeRead': readLinkedCodeTextBlock, 'linkedFolders:codeReadData': readLinkedCodeDataBlock, 'linkedFolders:codeStat': statLinkedDocumentBlock,
+  'linkedFolders:codeReadBytes': readLinkedDocumentBytesBlock, 'linkedFolders:codeReadWeights': readLinkedWeightsBlock, // weights: .pt / .safetensors, 512 MB, after the person's yes
+} satisfies Record<string, (root: string, relPath: unknown) => Promise<unknown>>)) ipcMain.handle(channel, async (_event, id: unknown, relPath: unknown) => read((await linkedFolderOfKind(id, 'code')).path, relPath));
 // A page that shows records from a code folder refreshes when the files change.
 // The event carries only the watch id; at most 16 watches at once, closed with
 // their window.
@@ -1669,18 +1678,32 @@ ipcMain.handle('minervaGpu:sync', async (_event, user: unknown) => minervaGpu.sy
 ipcMain.handle('minervaGpu:read', async (_event, user: unknown, days: unknown) => minervaGpu.read(user, days));
 // -- Linked GitHub repos: main holds the token, makes every request and applies the code-folder rules --
 ipcMain.handle('githubSource:tokenStatus', async () => githubLinkedSourceMainBlock.tokenStatus());
-ipcMain.handle('githubSource:tokenSave', async (_event, token: unknown) => githubLinkedSourceMainBlock.tokenSave(token));
-ipcMain.handle('githubSource:tokenClear', async () => githubLinkedSourceMainBlock.tokenClear());
+ipcMain.handle('githubSource:tokenSave', async (_event, token: unknown) => { const hint = await githubLinkedSourceMainBlock.tokenSave(token); await githubThreads.forget(); return hint; });
+ipcMain.handle('githubSource:tokenClear', async () => { const hint = await githubLinkedSourceMainBlock.tokenClear(); await githubThreads.forget(); return hint; });
 
-// Secrets a personal tab saves (docs/contracts/SECURITY.md): each is bound to one host,
-// main alone uses it, and the renderer never reads a value back.
-ipcMain.handle('tabSecrets:status', async (_event, tab: unknown, name: unknown) => readTabSecretStatusBlock(tab, name));
-ipcMain.handle('tabSecrets:save', async (_event, tab: unknown, name: unknown, value: unknown, host: unknown) => saveTabSecretBlock(tab, name, value, host));
-ipcMain.handle('tabSecrets:clear', async (_event, tab: unknown, name: unknown) => clearTabSecretBlock(tab, name));
-ipcMain.handle('tabSecrets:request', async (_event, input: TabSecretRequestBlock) => {
-  if (!input || typeof input !== 'object') throw new Error('tabSecrets:request needs a request.');
-  return requestWithTabSecretBlock(input, assertPublicFetchUrlBlock);
+// -- The person's own `threads` repository: a few fixed actions on its issues, with the saved GitHub token --
+const githubThreads = registerGithubThreadsIpcBlock(readGithubTokenBlock);
+
+// -- Claude Code sessions open on this Mac: list them, and bring one on screen in iTerm by its id alone --
+const claudeSessionTabs = createClaudeSessionTabsBlock({
+  sessionsDir: path.join(os.homedir(), '.claude', 'sessions'),
+  transcriptsDir: () => readNativeAiRootsBlock().claude,
+  launchDir: path.join(os.tmpdir(), 'thinking-space-session-tabs'),
+  isAlive: (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } },
+  run: (program, args, stdin) => new Promise((resolve, reject) => {
+    // Two minutes: the first time, macOS asks the person whether the app may control iTerm.
+    const child = execFile(program, args, { cwd: resolveChildCwdBlock(), timeout: 120_000, maxBuffer: 8 * 1024 * 1024 }, (error, stdout, stderr) => {
+      if (error) reject(new Error(error.killed ? 'timed out' : stderr || error.message));
+      else resolve(stdout);
+    });
+    child.stdin?.end(stdin ?? '');
+  }),
 });
+ipcMain.handle('claudeSessions:list', async () => claudeSessionTabs.list());
+ipcMain.handle('claudeSessions:show', async (_event, id: unknown) => claudeSessionTabs.show(id));
+
+// A personal tab's secrets and documents (docs/contracts/SECURITY.md).
+registerTabServicesIpcBlock({ scheme: myCapacitorApp.getCustomURLScheme(), appDir: path.join(app.getAppPath(), 'app'), assertPublicFetchUrl: assertPublicFetchUrlBlock });
 ipcMain.handle('githubSource:resolve', async (_event, name: unknown, branch: unknown) => githubLinkedSourceMainBlock.resolve(name, branch));
 ipcMain.handle('githubSource:keepOnly', async (_event, repos: unknown) => githubLinkedSourceMainBlock.keepOnly(repos));
 ipcMain.handle('githubSource:describe', async (_event, repo: unknown, relPath: unknown) => githubLinkedSourceMainBlock.describe(repo, relPath));
@@ -2223,76 +2246,9 @@ ipcMain.handle('vault:list', async (_event, vaultRoot: string, relPath: string) 
 });
 
 // -- Walk vault --
-ipcMain.handle('vault:walk', async (_event, vaultRoot: string, extensions: string[]) => {
-  const extSet = new Set(extensions);
-  const results: Array<{ path: string; size: number; mtime: number; ctime: number }> = [];
-  const rootResolved = assertAuthorizedVaultRootBlock(vaultRoot);
-
-  async function walk(dir: string) {
-    let entries: fs.Dirent[];
-    try {
-      entries = await fsPromises.readdir(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-
-    // Collect subdirectories and files in a single pass
-    const subdirPromises: Promise<void>[] = [];
-    const fileStatPromises: Promise<void>[] = [];
-
-    for (const entry of entries) {
-      if (entry.name.startsWith('.') || EXCLUDED_DIRS.has(entry.name)) continue;
-      const full = path.join(dir, entry.name);
-
-      if (entry.isDirectory()) {
-        // Parallelize directory recursion instead of sequential await
-        subdirPromises.push(walk(full));
-        continue;
-      }
-
-      if (entry.isSymbolicLink()) {
-        // Single stat call for symlinks — check if it's a file (not dir)
-        fileStatPromises.push(
-          fsPromises.stat(full).then(st => {
-            if (!st.isFile()) return;
-            const ext = path.extname(entry.name).toLowerCase();
-            if (!extSet.has(ext)) return;
-            results.push({
-              path: path.relative(rootResolved, full),
-              size: st.size,
-              mtime: st.mtimeMs / 1000,
-              ctime: st.birthtimeMs / 1000,
-            });
-          }).catch(() => { /* skip unreadable */ }),
-        );
-        continue;
-      }
-
-      if (!entry.isFile()) continue;
-
-      const ext = path.extname(entry.name).toLowerCase();
-      if (!extSet.has(ext)) continue;
-
-      // Single stat call per matching file (was 2-3 stats before)
-      fileStatPromises.push(
-        fsPromises.stat(full).then(st => {
-          results.push({
-            path: path.relative(rootResolved, full),
-            size: st.size,
-            mtime: st.mtimeMs / 1000,
-            ctime: st.birthtimeMs / 1000,
-          });
-        }).catch(() => { /* skip unreadable */ }),
-      );
-    }
-
-    // Wait for all subdirs and file stats in parallel
-    await Promise.all([...subdirPromises, ...fileStatPromises]);
-  }
-
-  await walk(rootResolved);
-  return results;
-});
+ipcMain.handle('vault:walk', async (_event, vaultRoot: string, extensions: string[], under?: unknown) => (
+  walkVaultBlock(assertAuthorizedVaultRootBlock(vaultRoot), extensions, under as string | undefined)
+));
 
 // -- Stat --
 ipcMain.handle('vault:stat', async (_event, vaultRoot: string, relPath: string) => {
@@ -2347,24 +2303,10 @@ ipcMain.handle('vault:exists', async (_event, vaultRoot: string, relPath: string
 ipcMain.handle('nativeAiSessions:list', async () => {
   return listNativeAiSessionsBlock();
 });
-ipcMain.handle(
-  'nativeAiSessions:read',
-  async (_event, source: NativeAiSource, relPath: string) => {
-    return readNativeAiSessionBlock(source, relPath);
-  },
-);
-ipcMain.handle(
-  'nativeAiSessions:readBetween',
-  async (_event, source: NativeAiSource, relPath: string, startMs: number, endMs: number) => {
-    return readNativeAiSessionBetweenBlock(source, relPath, startMs, endMs);
-  },
-);
-ipcMain.handle(
-  'nativeAiSessions:readSince',
-  async (_event, source: NativeAiSource, relPath: string, sinceMs: number) => {
-    return readNativeAiSessionSinceBlock(source, relPath, sinceMs);
-  },
-);
+ipcMain.handle('nativeAiSessions:read', async (_event, source: NativeAiSource, relPath: string) => readNativeAiSessionBlock(source, relPath));
+ipcMain.handle('nativeAiSessions:readPiece', async (_event, source: NativeAiSource, relPath: string, offset: number) => readNativeAiSessionPieceBlock(source, relPath, offset));
+ipcMain.handle('nativeAiSessions:readBetween', async (_event, source: NativeAiSource, relPath: string, startMs: number, endMs: number) => readNativeAiSessionBetweenBlock(source, relPath, startMs, endMs));
+ipcMain.handle('nativeAiSessions:readSince', async (_event, source: NativeAiSource, relPath: string, sinceMs: number) => readNativeAiSessionSinceBlock(source, relPath, sinceMs));
 ipcMain.handle('nativeAiSessions:getRoots', async () => {
   return readNativeAiRootsBlock();
 });

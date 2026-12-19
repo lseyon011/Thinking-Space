@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { Sparkles } from 'lucide-react'
+import { WorkspaceSegmentedBlock } from '@/components/lego_blocks/units/ui/WorkspacePartsBlock'
 import type { AiAssistAction } from '@/services/orchestrators/aiAssistOrch'
 import type { AiAssistPromptHistoryEntryBlock } from '@/services/orchestrators/aiAssistPromptHistoryOrch'
 import UniversalSearchBlock from '@/components/lego_blocks/integrations/UniversalSearchBlock'
@@ -75,8 +76,8 @@ export default function AiAssistControlsBlock({
           <span
             className={cn(
               'inline-flex h-8 items-center rounded-md border px-2 text-xs',
-              statusPill.tone === 'success' && 'border-emerald-500/40 bg-emerald-500/10 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300',
-              statusPill.tone === 'error' && 'border-destructive/40 bg-destructive/10 text-destructive',
+              statusPill.tone === 'success' && 'border-success-vivid/40 bg-success-vivid/10 text-success-strong',
+              statusPill.tone === 'error' && 'border-destructive-vivid/40 bg-destructive-vivid/10 text-destructive-strong',
               statusPill.tone === 'neutral' && 'border-border/60 bg-background text-muted-foreground',
             )}
           >
@@ -131,24 +132,13 @@ export default function AiAssistControlsBlock({
       <div className="space-y-2">
         <label className="text-xs font-medium text-muted-foreground">Presets</label>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex h-8 items-center rounded-md border border-border/60 bg-background p-0.5">
-            {AI_ASSIST_ACTIONS.map((item) => (
-              <button
-                key={item.action}
-                type="button"
-                onClick={() => setSelectedPreset(item.action)}
-                disabled={actionDisabled}
-                className={cn(
-                  'rounded px-2 py-1 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-50',
-                  selectedPreset === item.action
-                    ? 'bg-muted text-foreground'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
+          <WorkspaceSegmentedBlock
+            ariaLabel="Preset"
+            options={AI_ASSIST_ACTIONS.map(item => ({ value: item.action, label: item.label }))}
+            value={selectedPreset}
+            onChange={setSelectedPreset}
+            disabled={actionDisabled}
+          />
           <button
             type="button"
             onClick={() => onRun(selectedPreset)}

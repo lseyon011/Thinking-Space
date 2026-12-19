@@ -9,6 +9,7 @@ import {
   mintFromSelectionOrch,
   type QueueSessionBlock,
 } from '@/services/orchestrators/assignmentQueueOrch'
+import { EmptyStateBlock } from '@/components/lego_blocks/units/ui/StateBlock'
 import { listUndertakingTitlesOrch, listUnfedTasksOrch } from '@/services/orchestrators/aiActivityUndertakingOrch'
 import { listSectionsBlock } from '@/services/lego_blocks/integrations/aiActivityUndertakingStoreBlock'
 import ActionBlock from '@/components/lego_blocks/units/AssignmentActionBlock'
@@ -310,11 +311,7 @@ export default function AssignmentManualPaneBlock({ sessions, onReload, onOpenCh
 
   if (sessions.length === 0) {
     return (
-      <div className="flex flex-1 items-center justify-center px-6 py-12 text-center">
-        <p className="max-w-sm text-sm text-muted-foreground">
-          Every session here has either a suggestion waiting for you or an answer already.
-        </p>
-      </div>
+      <EmptyStateBlock fill done title="Nothing left to sort" description="Every session here has either a suggestion waiting for you or an answer already." />
     )
   }
 
@@ -354,7 +351,7 @@ export default function AssignmentManualPaneBlock({ sessions, onReload, onOpenCh
                 key={entry.minutes}
                 onClick={() => setFloor(entry.minutes)}
                 className={cn(
-                  'rounded px-1.5 py-0.5 text-[11px] transition-colors',
+                  'rounded px-1.5 py-0.5 text-caption transition-colors',
                   floor === entry.minutes
                     ? 'bg-muted font-medium text-foreground'
                     : 'text-muted-foreground hover:text-foreground',
@@ -367,7 +364,7 @@ export default function AssignmentManualPaneBlock({ sessions, onReload, onOpenCh
         </div>
 
         {error && (
-          <p className="shrink-0 border-b border-border bg-red-50 px-4 py-2 text-xs text-red-700 dark:bg-red-950 dark:text-red-300">
+          <p className="shrink-0 border-b border-border bg-destructive-vivid/10 px-4 py-2 text-xs text-destructive-strong">
             {error}
           </p>
         )}
@@ -388,10 +385,10 @@ export default function AssignmentManualPaneBlock({ sessions, onReload, onOpenCh
                   // opaque. A translucent sticky header over a scrolling list is
                   // the compositing artifact that had rows ghosting through it.
                   <div className="sticky top-0 z-10 -mx-2 flex items-center gap-2 border-b border-border/60 bg-background px-5 pb-1.5 pt-2.5">
-                    <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                    <span className="text-caption font-medium uppercase tracking-wide text-muted-foreground">
                       {group.id}
                     </span>
-                    <span className="text-[11px] tabular-nums text-muted-foreground/50">
+                    <span className="text-caption tabular-nums text-muted-foreground/50">
                       {group.rows.length}
                     </span>
                   </div>
@@ -596,14 +593,14 @@ export default function AssignmentManualPaneBlock({ sessions, onReload, onOpenCh
                   style={{ minHeight: `${2 * 1.625}em` }}
                 />
               </div>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px] uppercase tracking-wide text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-caption uppercase tracking-wide text-muted-foreground">
                 <span className="rounded bg-muted px-1.5 py-0.5 font-medium">{projectId}</span>
                 <label className="flex items-center gap-1 normal-case tracking-normal">
                   <span className="text-muted-foreground/70">in</span>
                   <select
                     value={draftSection}
                     onChange={event => setDraftSection(event.target.value)}
-                    className="rounded border border-transparent bg-muted px-1.5 py-0.5 text-[11px] font-medium text-foreground outline-none hover:border-border focus:border-ring"
+                    className="rounded border border-transparent bg-muted px-1.5 py-0.5 text-caption font-medium text-foreground outline-none hover:border-border focus:border-ring"
                   >
                     {sections.map(entry => (
                       <option key={entry.key} value={entry.key}>{entry.title}</option>
@@ -689,7 +686,7 @@ export default function AssignmentManualPaneBlock({ sessions, onReload, onOpenCh
                   Cancel
                 </button>
                 {draftTitle.trim() && !draftHead.trim() && (
-                  <span className="text-[11px] text-muted-foreground">
+                  <span className="text-caption text-muted-foreground">
                     A sentence, then it can be created.
                   </span>
                 )}

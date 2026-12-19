@@ -303,7 +303,7 @@ export default function AiActivityDayTimelineBlock({
   // the effect returns immediately and observes nothing.
   if (chains.length === 0) {
     return (
-      <div className="text-[11px] text-muted-foreground/70">
+      <div className="text-caption text-muted-foreground/70">
         No sessions on this day.
       </div>
     )
@@ -470,7 +470,7 @@ export default function AiActivityDayTimelineBlock({
               <div
                 key={h}
                 className={cn(
-                  'absolute text-[9px] tabular-nums',
+                  'absolute text-nano tabular-nums',
                   // The end labels hang inward. Centred on their ticks, half of
                   // each sat outside the strip and the scroller cut it off —
                   // the first one read "2a".

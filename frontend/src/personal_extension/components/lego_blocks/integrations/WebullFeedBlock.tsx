@@ -1,16 +1,17 @@
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { PassQueueListBlock } from '@/components/lego_blocks/units/PassQueueListBlock'
 import type { PassItemBlock } from '@/services/lego_blocks/units/passQueueBlock'
 import { useSearchParams } from 'react-router-dom'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { fmtDayMonthBlock } from '@/services/lego_blocks/units/aiActivityStripBlock'
-import { Bar, BarChart, CartesianGrid, Cell, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { ChartBlock, ChartLegendBlock } from '@/components/kit'
 import { askRssTopicsForDayOrch, setRssThemeListPathOrch } from '@/services/orchestrators/rssTopicOrch'
 import { feedDayKeyBlock, parseFeedDayBlock, shiftFeedDayBlock } from '@/personal_extension/services/lego_blocks/units/feedDayBlock'
 import { useDarkModeClassBlock } from '@/components/lego_blocks/hooks/shared/useDarkModeClassBlock'
 import { cn } from '@/lib/utils'
 import RssArticleViewBlock from '@/components/lego_blocks/integrations/RssArticleViewBlock'
-import RssFeedPanelBlock, { type RssThemeDigestEntryBlock } from '@/components/lego_blocks/integrations/RssFeedPanelBlock'
+import RssFeedPanelBlock from '@/components/lego_blocks/integrations/RssFeedPanelBlock'
+import type { RssThemeDigestEntryBlock } from '@/components/lego_blocks/integrations/RssDayListBlock'
 import { FeedThemeDigestViewBlock } from './FeedThemeDigestViewBlock'
 import { loadRssFeedsBlock, replaceRssItemBlock, useRssFeedsBlock } from '@/components/lego_blocks/hooks/shared/useRssFeedsBlock'
 import { rssReaderFeedsBlock } from '@/services/lego_blocks/units/rssFeedBlock'
@@ -46,7 +47,8 @@ import { writeFeedReadLogsOrch } from '@/personal_extension/services/orchestrato
 import { readWebullExecutionSettingsOrch } from '@/personal_extension/services/orchestrators/webullExecutionSettingsOrch'
 import { feedReadLogPathBlock, feedThemeListPathBlock } from '@/personal_extension/services/lego_blocks/units/feedReadLogBlock'
 import { useReadingAttentionBlock } from '@/components/lego_blocks/hooks/shared/useReadingAttentionBlock'
-import { WORKSPACE_CHART_TOOLTIP_STYLE_BLOCK, WorkspacePanelBlock, WorkspaceSegmentedBlock } from '@/components/lego_blocks/units/ui/WorkspacePartsBlock'
+import WorkspacePaneFillBlock from '@/components/lego_blocks/units/ui/WorkspacePaneFillBlock'
+import { WorkspacePanelBlock, WorkspaceSegmentedBlock } from '@/components/lego_blocks/units/ui/WorkspacePartsBlock'
 
 // F9's Feed: the front of the loop, where things are first seen. One product
 // in three views: Overview (where things stand, what is loud, what needs
@@ -81,8 +83,8 @@ function TrustMenuBlock({ value, isDefault, label, onChange, disabled }: {
       onClick={(event) => event.stopPropagation()}
       onChange={(event) => onChange(event.target.value as 'high' | 'normal' | 'low')}
       className={cn(
-        'w-[76px] cursor-pointer appearance-none rounded-md bg-transparent py-0.5 pl-2 pr-1 text-right text-[12px] outline-none transition-colors hover:bg-zinc-100 focus-visible:ring-1 focus-visible:ring-zinc-300 disabled:opacity-50 dark:hover:bg-zinc-800',
-        value === 'high' ? 'font-medium text-emerald-700 dark:text-emerald-400' : value === 'low' ? 'text-amber-700 dark:text-amber-400' : isDefault ? 'text-zinc-400 dark:text-zinc-500' : 'text-zinc-700 dark:text-zinc-200',
+        'w-[76px] cursor-pointer appearance-none rounded-md bg-transparent py-0.5 pl-2 pr-1 text-right text-label outline-none transition-colors hover:bg-muted focus-visible:ring-1 focus-visible:ring-border disabled:opacity-50',
+        value === 'high' ? 'font-medium text-success' : value === 'low' ? 'text-warning' : isDefault ? 'text-muted-foreground/70' : 'text-foreground/80',
       )}
     >
       {value === 'mixed' && <option value="mixed" disabled>Mixed</option>}
@@ -154,14 +156,14 @@ function LibraryStatusBlock({ library, reader }: { library: ReturnType<typeof us
   const { available, last, progress, run } = library
   const [open, setOpen] = useState(false)
   if (!available) {
-    return <p className="mx-1 text-[12px] text-zinc-500 dark:text-zinc-400">Library full text is filled in from the desktop app.</p>
+    return <p className="mx-1 text-label text-muted-foreground">Library full text is filled in from the desktop app.</p>
   }
   return (
-    <WorkspacePanelBlock className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-3 text-[13px]">
+    <WorkspacePanelBlock className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-3 text-body">
       <button type="button" onClick={() => setOpen(v => !v)} aria-expanded={open} title="Show each article in the pass" className="inline-flex items-center gap-1 font-semibold hover:underline">
         <ChevronRight className={cn('h-3 w-3 transition-transform', open && 'rotate-90')} />Library
       </button>
-      <span className="min-w-0 flex-1 text-[12px] text-zinc-500 dark:text-zinc-400">
+      <span className="min-w-0 flex-1 text-label text-muted-foreground">
         {progress
           ? `Filling from the library${progress.total ? ` · ${progress.done} of ${progress.total}` : '…'}`
           : last
@@ -170,8 +172,8 @@ function LibraryStatusBlock({ library, reader }: { library: ReturnType<typeof us
               ...last.sources.filter((src) => src.tried > 0).map((src) => `${src.name} ${src.filled} of ${src.tried}${src.citationOnly ? ` (${src.citationOnly} citation only)` : ''}`),
             ].join(' · ')
             : 'Not run yet'}
-        {last?.error && !progress && <span className="ml-2 text-red-600 dark:text-red-400">{last.error}</span>}
-        {!progress && <button type="button" onClick={() => { void run() }} className="ml-2 text-[#3b6fb6] hover:underline dark:text-sky-400">Check now</button>}
+        {last?.error && !progress && <span className="ml-2 text-destructive">{last.error}</span>}
+        {!progress && <button type="button" onClick={() => { void run() }} className="ml-2 text-info hover:underline">Check now</button>}
       </span>
       <button
         type="button"
@@ -181,19 +183,19 @@ function LibraryStatusBlock({ library, reader }: { library: ReturnType<typeof us
           void reader.runNow()
         }}
         title="Fill in article text from the library and run the AI reader, now"
-        className="text-[13px] text-sky-600 hover:text-sky-700 dark:text-sky-400"
+        className="text-body text-info hover:text-info/80"
       >
         Check feeds
       </button>
       {open && <div className="basis-full"><PassQueueListBlock items={progress?.items ?? last?.items ?? []} /></div>}
       <AiReadsStatusBlock reader={reader} />
       {PrivateValueLineBackfillBlock && valueLineAvailableOrch() && (
-        <span className="basis-full text-[12px] text-zinc-500 dark:text-zinc-400">
-          <span className="mr-2 font-semibold text-zinc-900 dark:text-zinc-100">Value Line back issues</span>
+        <span className="basis-full text-label text-muted-foreground">
+          <span className="mr-2 font-semibold text-foreground">Value Line back issues</span>
           <Suspense fallback={null}><PrivateValueLineBackfillBlock /></Suspense>
         </span>
       )}
-      <span className="basis-full text-[12px] text-zinc-500 dark:text-zinc-400">
+      <span className="basis-full text-label text-muted-foreground">
         Prices, Value Line, earnings calls and the rest of the market data: the sync line at the bottom of the F9 sidebar.
       </span>
     </WorkspacePanelBlock>
@@ -208,8 +210,8 @@ function AiReadsStatusBlock({ reader }: { reader: ReturnType<typeof useFeedAiRea
   const { available, settings, progress, waiting, last, runNow } = reader
   if (!available) return null
   return (
-    <span className="basis-full text-[12px] text-zinc-500 dark:text-zinc-400">
-      <button type="button" onClick={() => setOpen(v => !v)} aria-expanded={open} title="Show each article and story card in the job" className="mr-2 inline-flex items-center gap-1 font-semibold text-zinc-900 hover:underline dark:text-zinc-100">
+    <span className="basis-full text-label text-muted-foreground">
+      <button type="button" onClick={() => setOpen(v => !v)} aria-expanded={open} title="Show each article and story card in the job" className="mr-2 inline-flex items-center gap-1 font-semibold text-foreground hover:underline">
         <ChevronRight className={cn('h-3 w-3 transition-transform', open && 'rotate-90')} />AI reads
       </button>
       {!settings.on
@@ -226,9 +228,9 @@ function AiReadsStatusBlock({ reader }: { reader: ReturnType<typeof useFeedAiRea
             last?.model || null,
             last ? minutesAgoBlock(last.at) : null,
           ].filter(Boolean).join(' · ')}
-      {!progress && settings.on && last?.error && <span className="ml-2 text-red-600 dark:text-red-400">{last.error}</span>}
+      {!progress && settings.on && last?.error && <span className="ml-2 text-destructive">{last.error}</span>}
       {!progress && settings.on && (
-        <button type="button" onClick={() => { void runNow() }} className="ml-2 text-[#3b6fb6] hover:underline dark:text-sky-400">Check now</button>
+        <button type="button" onClick={() => { void runNow() }} className="ml-2 text-info hover:underline">Check now</button>
       )}
       {open && <PassQueueListBlock items={progress?.items ?? last?.items ?? []} />}
     </span>
@@ -244,29 +246,26 @@ function AiReadsStatusBlock({ reader }: { reader: ReturnType<typeof useFeedAiRea
 const VOLUME_COLORS_BLOCK = {
   // Your reading list in teal, the rest in two steps of one lavender; checked
   // with the dataviz palette validator in each mode.
-  light: { list: '#1F9E89', full: '#5B52C9', teaser: '#A29BEC', grid: '#EFEFF2', cursor: 'rgba(0,0,0,0.04)' },
-  dark: { list: '#2BA592', full: '#8C85E3', teaser: '#5B52C9', grid: '#27272a', cursor: 'rgba(255,255,255,0.05)' },
+  list: { light: '#1F9E89', dark: '#2BA592' },
+  full: { light: '#5B52C9', dark: '#8C85E3' },
+  teaser: { light: '#A29BEC', dark: '#5B52C9' },
 }
 
-function VolumeTooltipBlock({ active, payload, colors }: {
-  active?: boolean
-  payload?: Array<{ payload: { label: string; all: number; inList: number; otherFull: number; teaser: number; today: boolean } }>
-  colors: { list: string; full: string; teaser: string }
-}) {
-  const d = active ? payload?.[0]?.payload : undefined
-  if (!d) return null
+type VolumeDayBlock = { label: string; all: number; inList: number; otherFull: number; teaser: number; today: boolean }
+
+function VolumeTooltipBlock({ day: d, colors }: { day: VolumeDayBlock; colors: { list: string; full: string; teaser: string } }) {
   const row = (color: string, name: string, value: number) => (
     <div className="flex items-center gap-2">
       <span className="h-2 w-2 rounded-[2px]" style={{ background: color }} />
-      <span className="text-zinc-500 dark:text-zinc-400">{name}</span>
-      <span className="ml-auto pl-4 font-medium tabular-nums text-zinc-900 dark:text-zinc-100">{value.toLocaleString()}</span>
+      <span className="text-muted-foreground">{name}</span>
+      <span className="ml-auto pl-4 font-medium tabular-nums text-foreground">{value.toLocaleString()}</span>
     </div>
   )
   return (
-    <div style={WORKSPACE_CHART_TOOLTIP_STYLE_BLOCK} className="min-w-[150px] space-y-1 px-3 py-2">
+    <div className="min-w-[150px] space-y-1">
       <div className="flex items-baseline justify-between gap-3">
-        <span className="text-zinc-500 dark:text-zinc-400">{d.label}{d.today ? ', so far' : ''}</span>
-        <span className="font-semibold tabular-nums text-zinc-900 dark:text-zinc-100">{d.all.toLocaleString()}</span>
+        <span className="text-muted-foreground">{d.label}{d.today ? ', so far' : ''}</span>
+        <span className="font-semibold tabular-nums text-foreground">{d.all.toLocaleString()}</span>
       </div>
       {row(colors.list, 'In your reading list', d.inList)}
       {row(colors.full, 'In full, other sources', d.otherFull)}
@@ -278,7 +277,8 @@ function VolumeTooltipBlock({ active, payload, colors }: {
 function VolumeChartBlock({ day, onPickDay }: { day: string; onPickDay: (day: string) => void }) {
   const { feeds, preferences } = useRssFeedsBlock()
   const { hostRef, isDark } = useDarkModeClassBlock()
-  const colors = isDark ? VOLUME_COLORS_BLOCK.dark : VOLUME_COLORS_BLOCK.light
+  const mode = isDark ? 'dark' : 'light'
+  const colors = { list: VOLUME_COLORS_BLOCK.list[mode], full: VOLUME_COLORS_BLOCK.full[mode], teaser: VOLUME_COLORS_BLOCK.teaser[mode] }
   const data = useMemo(() => {
     const days = identityMemoBlock('feed-volume', [feeds, preferences, new Date().toDateString()], () => {
       // The reading list's articles: what the Reading tab and the stories count
@@ -301,60 +301,43 @@ function VolumeChartBlock({ day, onPickDay }: { day: string; onPickDay: (day: st
   // A day's average over the full days only; today is still arriving.
   const past = data.slice(0, -1)
   const average = past.length > 0 ? Math.round(past.reduce((n, d) => n + d.all, 0) / past.length) : 0
-  const swatch = (color: string, label: string) => (
-    <span className="inline-flex items-center gap-1.5">
-      <span className="h-2 w-2 rounded-[2px]" style={{ background: color }} />
-      {label}
-    </span>
-  )
-  const tick = { fontSize: 10, fill: isDark ? '#71717a' : '#8E8E93' }
+  // The Feed's day at full strength, so the bar for the day shown stands out
+  const opacityOf = (row: { day: string }) => (row.day === day ? 1 : 0.55)
   return (
-    <WorkspacePanelBlock className="px-5 pb-3 pt-[18px] text-[13px]">
+    <WorkspacePanelBlock className="px-5 pb-3 pt-[18px] text-body">
       <div ref={hostRef} className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <div className="flex items-baseline gap-2">
           <p className="font-semibold">Articles per day</p>
-          <span className="text-[12px] text-zinc-500 dark:text-zinc-400">{total.toLocaleString()} in 30 days · {total > 0 ? Math.round((readable / total) * 100) : 0}% in full</span>
+          <span className="text-label text-muted-foreground">{total.toLocaleString()} in 30 days · {total > 0 ? Math.round((readable / total) * 100) : 0}% in full</span>
         </div>
-        <span className="flex items-center gap-3 text-[12px] text-zinc-500 dark:text-zinc-400">
-          {swatch(colors.list, 'Your reading list')}
-          {swatch(colors.full, 'In full')}
-          {swatch(colors.teaser, 'Headline only')}
-        </span>
+        <ChartLegendBlock
+          items={[
+            { label: 'Your reading list', color: colors.list, mark: 'square' },
+            { label: 'In full', color: colors.full, mark: 'square' },
+            { label: 'Headline only', color: colors.teaser, mark: 'square' },
+          ]}
+        />
       </div>
-      <div className="h-[150px]">
-        <ResponsiveContainer width="100%" height="100%">
-          <BarChart
-            data={data}
-            margin={{ top: 4, right: 4, bottom: 0, left: 0 }}
-            barCategoryGap="22%"
-            className="cursor-pointer"
-            onClick={(state) => { const d = data[Number(state?.activeTooltipIndex)]; if (d) onPickDay(d.day) }}
-          >
-            <CartesianGrid vertical={false} stroke={colors.grid} />
-            <XAxis dataKey="label" tick={tick} axisLine={false} tickLine={false} interval={6} />
-            <YAxis width={30} tick={tick} axisLine={false} tickLine={false} allowDecimals={false} tickCount={3} />
-            <Tooltip cursor={{ fill: colors.cursor }} content={<VolumeTooltipBlock colors={colors} />} isAnimationActive={false} />
-            {average > 0 && (
-              <ReferenceLine
-                y={average}
-                stroke={isDark ? '#52525b' : '#C7C7CC'}
-                strokeDasharray="3 3"
-                label={{ value: `avg ${average}`, position: 'insideTopRight', fontSize: 10, fill: tick.fill }}
-              />
-            )}
-            {/* The Feed's day at full strength, so the bar for the day shown stands out */}
-            <Bar dataKey="inList" stackId="v" fill={colors.list} radius={[0, 0, 2, 2]} isAnimationActive={false}>
-              {data.map(d => <Cell key={d.day} fillOpacity={d.day === day ? 1 : 0.55} />)}
-            </Bar>
-            <Bar dataKey="otherFull" stackId="v" fill={colors.full} isAnimationActive={false}>
-              {data.map(d => <Cell key={d.day} fillOpacity={d.day === day ? 1 : 0.55} />)}
-            </Bar>
-            <Bar dataKey="teaser" stackId="v" fill={colors.teaser} radius={[3, 3, 0, 0]} isAnimationActive={false}>
-              {data.map(d => <Cell key={d.day} fillOpacity={d.day === day ? 1 : 0.55} />)}
-            </Bar>
-          </BarChart>
-        </ResponsiveContainer>
-      </div>
+      <ChartBlock
+        bare
+        grid
+        small
+        kind="bar"
+        height={150}
+        data={data}
+        xKey="label"
+        x={{ skip: 6 }}
+        y={{ width: 30, whole: true, tickCount: 3 }}
+        bars={{ spacing: '22%' }}
+        onPick={row => onPickDay(row.day)}
+        tooltip={row => <VolumeTooltipBlock day={row} colors={colors} />}
+        marks={average > 0 ? [{ kind: 'line', y: average, dash: 'dashed', opacity: 0.5, label: `avg ${average}`, labelAt: 'top-right' }] : []}
+        series={[
+          { key: 'inList', label: 'Your reading list', color: colors.list, stack: 'day', round: 'bottom', opacityOf },
+          { key: 'otherFull', label: 'In full', color: colors.full, stack: 'day', round: 'none', opacityOf },
+          { key: 'teaser', label: 'Headline only', color: colors.teaser, stack: 'day', round: 'top', opacityOf },
+        ]}
+      />
     </WorkspacePanelBlock>
   )
 }
@@ -363,7 +346,7 @@ function VolumeChartBlock({ day, onPickDay }: { day: string; onPickDay: (day: st
 // the way AI activity writes its day. A click on the date opens the calendar,
 // which also has its own Today; the arrows step a day. Every view but Sources
 // shows this day.
-const FEED_DAY_STEP_CLASS_BLOCK = 'flex items-center justify-center rounded-md p-[0.1em] text-foreground/40 hover:bg-zinc-200/70 hover:text-foreground/80 disabled:opacity-30 disabled:hover:bg-transparent dark:hover:bg-zinc-800'
+const FEED_DAY_STEP_CLASS_BLOCK = 'flex items-center justify-center rounded-md p-[0.1em] text-foreground/40 hover:bg-border/70 hover:text-foreground/80 disabled:opacity-30 disabled:hover:bg-transparent'
 
 function FeedDayTitleBlock({ day, today, onPick }: { day: string; today: string; onPick: (day: string) => void }) {
   const pickerRef = useRef<HTMLInputElement>(null)
@@ -427,8 +410,8 @@ function ModeMenuBlock({ value, isDefault, label, onChange, disabled }: {
       onClick={(event) => event.stopPropagation()}
       onChange={(event) => onChange(event.target.value as RssMergedViewsModeBlock)}
       className={cn(
-        'cursor-pointer appearance-none rounded-md bg-transparent py-0.5 pl-2 pr-1 text-right text-[12px] outline-none transition-colors hover:bg-zinc-100 focus-visible:ring-1 focus-visible:ring-zinc-300 disabled:opacity-50 dark:hover:bg-zinc-800',
-        isDefault ? 'text-zinc-400 dark:text-zinc-500' : 'text-zinc-700 dark:text-zinc-200',
+        'cursor-pointer appearance-none rounded-md bg-transparent py-0.5 pl-2 pr-1 text-right text-label outline-none transition-colors hover:bg-muted focus-visible:ring-1 focus-visible:ring-border disabled:opacity-50',
+        isDefault ? 'text-muted-foreground/70' : 'text-foreground/80',
       )}
     >
       {value === 'mixed' && <option value="mixed" disabled>Mixed</option>}
@@ -445,14 +428,14 @@ function readableShareBlock(health: ReturnType<typeof rssFeedHealthBlock> | unde
 }
 
 function ReadableMeterBlock({ share, title }: { share: number | null; title: string }) {
-  if (share === null) return <span className="text-[12px] text-zinc-400">No items</span>
+  if (share === null) return <span className="text-label text-muted-foreground/70">No items</span>
   const pct = Math.round(share * 100)
   return (
     <span className="flex items-center gap-2" title={title}>
-      <span className="h-1 w-14 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-700">
-        <span className={cn('block h-full rounded-full', share >= 0.8 ? 'bg-emerald-500' : share >= 0.3 ? 'bg-zinc-400' : 'bg-amber-500')} style={{ width: `${Math.max(pct, 3)}%` }} />
+      <span className="h-1 w-14 overflow-hidden rounded-full bg-border">
+        <span className={cn('block h-full rounded-full', share >= 0.8 ? 'bg-success-solid' : share >= 0.3 ? 'bg-muted-foreground/60' : 'bg-warning-solid')} style={{ width: `${Math.max(pct, 3)}%` }} />
       </span>
-      <span className="w-9 text-right text-[12px] tabular-nums text-zinc-500 dark:text-zinc-400">{pct}%</span>
+      <span className="w-9 text-right text-label tabular-nums text-muted-foreground">{pct}%</span>
     </span>
   )
 }
@@ -535,7 +518,7 @@ function SourcesBlock() {
   })
 
   if (groups.length === 0 && aiGroups.length === 0) {
-    return <WorkspacePanelBlock className="px-5 py-6 text-[13px] text-zinc-500 dark:text-zinc-400">No sources yet. Add feeds in Settings → RSS.</WorkspacePanelBlock>
+    return <WorkspacePanelBlock className="px-5 py-6 text-body text-muted-foreground">No sources yet. Add feeds in Settings → RSS.</WorkspacePanelBlock>
   }
 
   const sourceRow = (feed: (typeof groups)[number]['feeds'][number], indent: boolean) => {
@@ -546,10 +529,10 @@ function SourcesBlock() {
       ? `${health.readable} of ${health.total} readable in full${health.recent > 0 ? ` · ${health.recentReadable} of ${health.recent} this week` : ''}`
       : 'No items yet'
     return (
-      <div key={feed.id} className={cn('flex items-center gap-4 border-t-[0.5px] border-[#EFEFF2] py-2 pr-4 dark:border-zinc-800', indent ? 'pl-10' : 'pl-5')}>
+      <div key={feed.id} className={cn('flex items-center gap-4 border-t-[0.5px] border-border py-2 pr-4', indent ? 'pl-10' : 'pl-5')}>
         <span className="min-w-0 flex-1 truncate">{feed.title}</span>
         {error && !health?.total
-          ? <span className="text-[12px] text-red-600 dark:text-red-400" title={error}>Not loading</span>
+          ? <span className="text-label text-destructive" title={error}>Not loading</span>
           : <ReadableMeterBlock share={share} title={meterTitle} />}
         <TrustMenuBlock
           label={`How far ${feed.title} is trusted`}
@@ -572,12 +555,12 @@ function SourcesBlock() {
   return (
     <div className="flex flex-col gap-4">
       {attention.length > 0 && (
-        <WorkspacePanelBlock className="overflow-hidden text-[13px]">
-          <div className="px-5 pb-1.5 pt-3 text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">Needs attention</div>
+        <WorkspacePanelBlock className="overflow-hidden text-body">
+          <div className="px-5 pb-1.5 pt-3 text-body font-semibold text-foreground">Needs attention</div>
           {attention.map(({ feed, reason, detail, tone }) => (
-            <div key={feed.id} className="flex items-center gap-4 border-t-[0.5px] border-[#EFEFF2] py-2 pl-5 pr-4 dark:border-zinc-800">
+            <div key={feed.id} className="flex items-center gap-4 border-t-[0.5px] border-border py-2 pl-5 pr-4">
               <span className="min-w-0 flex-1 truncate">{feed.title}</span>
-              <span className={cn('text-[12px]', tone === 'red' ? 'text-red-600 dark:text-red-400' : 'text-amber-700 dark:text-amber-400')} title={detail}>{reason}</span>
+              <span className={cn('text-label', tone === 'red' ? 'text-destructive' : 'text-warning')} title={detail}>{reason}</span>
               <ModeMenuBlock
                 label={`${feed.title} in All Unread and reels`}
                 value={rssMergedViewsModeBlock(feed)}
@@ -590,9 +573,9 @@ function SourcesBlock() {
         </WorkspacePanelBlock>
       )}
 
-      <WorkspacePanelBlock className="overflow-hidden text-[13px]">
-        <div className="flex items-center gap-4 px-5 pb-1.5 pt-3 text-[11px] text-zinc-500 dark:text-zinc-400">
-          <span className="flex-1 font-semibold uppercase tracking-wide">Sources</span>
+      <WorkspacePanelBlock className="overflow-hidden text-body">
+        <div className="flex items-center gap-4 px-5 pb-1.5 pt-3 text-caption text-muted-foreground">
+          <span className="flex-1 text-body font-semibold text-foreground">Sources</span>
           <span>Readable this week</span>
           <span className="w-[76px] text-right">Trust</span>
           <span className="w-[104px] text-right">In reels</span>
@@ -613,13 +596,13 @@ function SourcesBlock() {
                 aria-expanded={open}
                 onClick={() => toggleGroup(group.id)}
                 onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleGroup(group.id) } }}
-                className="flex cursor-pointer items-center gap-4 border-t-[0.5px] border-[#EFEFF2] bg-zinc-50/70 py-2 pl-5 pr-4 transition-colors hover:bg-zinc-100/80 dark:border-zinc-800 dark:bg-zinc-800/30 dark:hover:bg-zinc-800/60"
+                className="flex cursor-pointer items-center gap-4 border-t-[0.5px] border-border bg-muted/70 py-2 pl-5 pr-4 transition-colors hover:bg-muted/80"
               >
-                <ChevronRight className={cn('h-3.5 w-3.5 shrink-0 text-zinc-400 transition-transform', open && 'rotate-90')} />
+                <ChevronRight className={cn('h-3.5 w-3.5 shrink-0 text-muted-foreground/70 transition-transform', open && 'rotate-90')} />
                 <span className="min-w-0 flex-1 truncate font-medium">
                   {group.name}
-                  <span className="ml-2 font-normal text-zinc-400">{group.feeds.length}</span>
-                  {failing > 0 && <span className="ml-2 text-[12px] font-normal text-red-600 dark:text-red-400">{failing} not loading</span>}
+                  <span className="ml-2 font-normal text-muted-foreground/70">{group.feeds.length}</span>
+                  {failing > 0 && <span className="ml-2 text-label font-normal text-destructive">{failing} not loading</span>}
                 </span>
                 <ReadableMeterBlock share={recent > 0 ? readable / recent : null} title={`${readable} of ${recent} readable in full`} />
                 <TrustMenuBlock
@@ -671,10 +654,10 @@ function AiReadsPanelBlock({ groups, healthById, errorById, lastItemById }: {
   })
   const silent = (id: string) => (errorById.get(id) && !healthById.get(id)?.total) || Date.now() - (lastItemById.get(id) ?? 0) > 14 * 86_400_000
   return (
-    <WorkspacePanelBlock className="overflow-hidden text-[13px]">
+    <WorkspacePanelBlock className="overflow-hidden text-body">
       <div className="px-5 pb-2 pt-3">
-        <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">AI reads</div>
-        <p className="mt-0.5 text-[12px] text-zinc-500 dark:text-zinc-400">
+        <div className="text-body font-semibold text-foreground">AI reads</div>
+        <p className="mt-0.5 text-label text-muted-foreground">
           Crowd headlines and filings for the companies you track. The AI reads them for the briefs and the digest; they stay out of All Unread and the reels.
         </p>
       </div>
@@ -688,26 +671,26 @@ function AiReadsPanelBlock({ groups, healthById, errorById, lastItemById }: {
               type="button"
               aria-expanded={expanded}
               onClick={() => toggle(group.id)}
-              className="flex w-full items-center gap-4 border-t-[0.5px] border-[#EFEFF2] bg-zinc-50/70 py-2 pl-5 pr-4 text-left transition-colors hover:bg-zinc-100/80 dark:border-zinc-800 dark:bg-zinc-800/30 dark:hover:bg-zinc-800/60"
+              className="flex w-full items-center gap-4 border-t-[0.5px] border-border bg-muted/70 py-2 pl-5 pr-4 text-left transition-colors hover:bg-muted/80"
             >
-              <ChevronRight className={cn('h-3.5 w-3.5 shrink-0 text-zinc-400 transition-transform', expanded && 'rotate-90')} />
+              <ChevronRight className={cn('h-3.5 w-3.5 shrink-0 text-muted-foreground/70 transition-transform', expanded && 'rotate-90')} />
               <span className="min-w-0 flex-1 truncate font-medium">
                 {group.name.replace(/\s*\((?:Kai|AI) reads\)\s*$/i, '')}
-                <span className="ml-2 font-normal text-zinc-400">{group.feeds.length}</span>
+                <span className="ml-2 font-normal text-muted-foreground/70">{group.feeds.length}</span>
               </span>
-              {quiet.length > 0 && <span className="text-[12px] text-amber-700 dark:text-amber-400" title={quiet.map((f) => f.title).join(', ')}>{quiet.length} silent</span>}
-              <span className="w-[120px] text-right text-[12px] tabular-nums text-zinc-500 dark:text-zinc-400">{thisWeek} this week</span>
+              {quiet.length > 0 && <span className="text-label text-warning" title={quiet.map((f) => f.title).join(', ')}>{quiet.length} silent</span>}
+              <span className="w-[120px] text-right text-label tabular-nums text-muted-foreground">{thisWeek} this week</span>
             </button>
             {expanded && group.feeds.map((feed) => {
               const health = healthById.get(feed.id)
               const error = errorById.get(feed.id)
               return (
-                <div key={feed.id} className="flex items-center gap-4 border-t-[0.5px] border-[#EFEFF2] py-2 pl-10 pr-4 dark:border-zinc-800">
+                <div key={feed.id} className="flex items-center gap-4 border-t-[0.5px] border-border py-2 pl-10 pr-4">
                   <span className="min-w-0 flex-1 truncate">{feed.title}</span>
                   {error && !health?.total
-                    ? <span className="text-[12px] text-red-600 dark:text-red-400" title={error}>Not loading</span>
-                    : <span className={cn('text-[12px]', silent(feed.id) ? 'text-amber-700 dark:text-amber-400' : 'text-zinc-500 dark:text-zinc-400')}>Last item {daysAgoBlock(lastItemById.get(feed.id) ?? 0)}</span>}
-                  <span className="w-[120px] text-right text-[12px] tabular-nums text-zinc-500 dark:text-zinc-400">{health?.recent ?? 0} this week</span>
+                    ? <span className="text-label text-destructive" title={error}>Not loading</span>
+                    : <span className={cn('text-label', silent(feed.id) ? 'text-warning' : 'text-muted-foreground')}>Last item {daysAgoBlock(lastItemById.get(feed.id) ?? 0)}</span>}
+                  <span className="w-[120px] text-right text-label tabular-nums text-muted-foreground">{health?.recent ?? 0} this week</span>
                 </div>
               )
             })}
@@ -724,8 +707,6 @@ export default function WebullFeedBlock({ companies = [] }: { companies?: Webull
   const { openFile } = useMarkdownViewer()
   const phone = layout.mode === 'phone'
   const [view, setView] = useState<FeedViewBlock>('overview')
-  // Desktop: the slot left of the list's card where Reading puts its sources as notebook tabs
-  const [sourceTabsHost, setSourceTabsHost] = useState<HTMLDivElement | null>(null)
   const [article, setArticle] = useState<OpenArticleBlock | null>(null)
   const [nav, setNav] = useState<RssArticleNavStateBlock | null>(null)
   const { feeds, preferences } = useRssFeedsBlock()
@@ -866,7 +847,7 @@ export default function WebullFeedBlock({ companies = [] }: { companies?: Webull
       presetTags={article.presetTags}
       tagColors={article.tagColors}
       nav={nav}
-      appearance="native"
+      appearance={phone ? 'native' : 'reading'}
       sourceLabel={feeds.find((f) => f.feedId === article.item.feedId)?.feedTitle.replace(/\s*\(.*\)$/, '')}
       belowSummary={<FeedNoteCaptureBlock item={article.item} feedTitle={feeds.find((f) => f.feedId === article.item.feedId)?.feedTitle ?? ''} />}
     />
@@ -879,8 +860,7 @@ export default function WebullFeedBlock({ companies = [] }: { companies?: Webull
 
   const panel = (
     <RssFeedPanelBlock
-      sourceTabsHost={phone ? null : sourceTabsHost}
-      appearance="native"
+      appearance={phone ? 'native' : 'reading'}
       onOpenArticle={openArticle}
       onNavStateChange={setNav}
       articleOpen={article !== null}
@@ -893,79 +873,76 @@ export default function WebullFeedBlock({ companies = [] }: { companies?: Webull
     />
   )
 
-  // Reading keeps the header to one line, so the list and the article get the height
-  const compactHeader = view === 'reading' && !phone
-  const header = (
-      <header className={cn('flex flex-wrap justify-between gap-4', compactHeader ? 'items-center' : 'items-start')}>
-        <div className="min-w-0">
-          {/* "Feed" and the day it shows, as one title */}
-          <h1 className={cn('font-bold leading-tight tracking-tight', compactHeader ? 'text-[20px]' : 'text-[26px]')}>
-            Feed{view !== 'sources' && view !== 'calendar' && <FeedDayTitleBlock day={feedDay} today={todayKey} onPick={pickDay} />}
-          </h1>
-          {!compactHeader && <p className="mt-0.5 text-[13px] text-zinc-500 dark:text-zinc-400">Where things are first seen. Write down what you notice.</p>}
-        </div>
-        <WorkspaceSegmentedBlock ariaLabel="Feed view" value={view} onChange={setView} options={[
-          { value: 'overview', label: 'Overview' },
-          { value: 'reading', label: 'Reading' },
-          ...(FEED_DROPS_AVAILABLE ? [{ value: 'drops' as const, label: 'Drops' }] : []),
-          ...(PrivateEarningsCalendarViewBlock ? [{ value: 'calendar' as const, label: 'Calendar' }] : []),
-          { value: 'sources', label: 'Sources' },
-        ]} />
-      </header>
+  // "Feed" and the day it shows, as one title
+  const title = <>Feed{view !== 'sources' && view !== 'calendar' && <FeedDayTitleBlock day={feedDay} today={todayKey} onPick={pickDay} />}</>
+  const intro = <p className="text-body text-muted-foreground">Where things are first seen. Write down what you notice.</p>
+  const views = (
+    <WorkspaceSegmentedBlock ariaLabel="Feed view" value={view} onChange={setView} options={[
+      { value: 'overview', label: 'Overview' },
+      { value: 'reading', label: 'Reading' },
+      ...(FEED_DROPS_AVAILABLE ? [{ value: 'drops' as const, label: 'Drops' }] : []),
+      ...(PrivateEarningsCalendarViewBlock ? [{ value: 'calendar' as const, label: 'Calendar' }] : []),
+      { value: 'sources', label: 'Sources' },
+    ]} />
   )
-
-  if (view === 'drops' && PrivateFeedDropsBlock) {
-    return (
-      <div className="flex flex-col gap-4">
-        {header}
-        <Suspense fallback={null}><PrivateFeedDropsBlock groups={dropGroups} day={pickedDay} /></Suspense>
-      </div>
-    )
-  }
-
-  if (view === 'calendar' && PrivateEarningsCalendarViewBlock) {
-    return (
-      <div className="flex flex-col gap-4">
-        {header}
-        <Suspense fallback={null}><PrivateEarningsCalendarViewBlock groups={dropGroups} /></Suspense>
-      </div>
-    )
-  }
-
-  if (view === 'overview') {
-    return <FeedOverviewBlock reader={aiReader} onOpenItem={openFromOverview} chart={<VolumeChartBlock day={feedDay} onPickDay={pickDay} />} header={header} day={feedDay} onPickDay={pickDay} side={PrivateEarningsCalendarBlock && <Suspense fallback={null}><PrivateEarningsCalendarBlock groups={dropGroups} day={pickedDay} /></Suspense>} />
-  }
-
-  return (
-    <div className={cn("flex h-full min-h-0 flex-col", compactHeader ? "gap-3" : "gap-4")}>
-      {header}
-
-      {view === 'sources' ? (
+  const overview = (top: ReactNode) => (
+    <FeedOverviewBlock reader={aiReader} onOpenItem={openFromOverview} chart={<VolumeChartBlock day={feedDay} onPickDay={pickDay} />} header={top} day={feedDay} onPickDay={pickDay} side={PrivateEarningsCalendarBlock && <Suspense fallback={null}><PrivateEarningsCalendarBlock groups={dropGroups} day={pickedDay} /></Suspense>} />
+  )
+  const content = view === 'drops' && PrivateFeedDropsBlock
+    ? <Suspense fallback={null}><PrivateFeedDropsBlock groups={dropGroups} day={pickedDay} /></Suspense>
+    : view === 'calendar' && PrivateEarningsCalendarViewBlock
+      ? <Suspense fallback={null}><PrivateEarningsCalendarViewBlock groups={dropGroups} /></Suspense>
+      : (
         <div className="space-y-4 pb-12">
           <LibraryStatusBlock library={library} reader={aiReader} />
           <SourcesBlock />
         </div>
-      ) : phone ? (
-        <div ref={readingSurfaceRef} className="-mx-7 min-h-0 flex-1">{panel}</div>
-      ) : (
-        // Desktop: the list beside the article. The pair is pinned to the window's
-        // height so the list and the article each scroll on their own, not the page.
-        <div ref={readingSurfaceRef} className="grid h-[calc(100dvh-10rem)] min-h-[420px] grid-cols-[minmax(350px,430px)_minmax(0,1fr)] gap-3">
-          <div className="flex min-h-0">
-            {/* The sources as notebook tabs: their own narrow column, flush against the card's left edge */}
-            <div ref={setSourceTabsHost} className="relative z-10 w-[30px] shrink-0 pt-14" />
-            <WorkspacePanelBlock className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"><div className="h-full min-h-0 flex-1">{panel}</div></WorkspacePanelBlock>
+      )
+
+  if (phone) {
+    const header = (
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="text-display font-bold leading-tight tracking-tight">{title}</h1>
+          <div className="mt-0.5">{intro}</div>
+        </div>
+        {views}
+      </header>
+    )
+    if (view === 'overview') return overview(header)
+    return (
+      <div className={cn('flex flex-col gap-4', view === 'reading' && 'h-full min-h-0')}>
+        {header}
+        {view === 'reading' ? <div ref={readingSurfaceRef} className="-mx-7 min-h-0 flex-1">{panel}</div> : content}
+      </div>
+    )
+  }
+
+  // Desktop: the page is one sheet, edge to edge. Its top line is the same in
+  // every view, so it stays where it is when the view changes; under it hang
+  // Reading's three columns, or the other views' panels on their grey ground.
+  return (
+    <WorkspacePaneFillBlock className="flex-col overflow-hidden bg-card">
+      <header className="flex min-h-[52px] shrink-0 flex-wrap items-center justify-between gap-x-4 border-b border-border py-2 pl-7 pr-5">
+        <h1 className="min-w-0 text-heading font-bold leading-tight tracking-tight">{title}</h1>
+        {views}
+      </header>
+      {view === 'reading' ? (
+        // Each column scrolls on its own. With no room for three, the column of
+        // sources goes first: the Sources menu makes the same choice.
+        <div ref={readingSurfaceRef} className="min-h-0 flex-1 [container-type:inline-size]">
+          <div className="grid h-full grid-cols-[clamp(480px,50%,620px)_minmax(0,1fr)] [@container(max-width:700px)]:grid-cols-[320px_minmax(0,1fr)]">
+            {panel}
+            <div className="min-h-0 min-w-0 border-l border-border">
+              {reader || digestView || <p className="flex h-full items-center justify-center p-8 text-body text-muted-foreground">Pick an article on the left.</p>}
+            </div>
           </div>
-          <WorkspacePanelBlock className="flex min-h-0 flex-col overflow-hidden">
-            {reader
-              // The reader fills its pane, as it does in the Explorer
-              ? <div className="h-full min-h-0 flex-1">{reader}</div>
-              : digestView
-                ? <div className="h-full min-h-0 flex-1">{digestView}</div>
-                : <p className="flex h-full items-center justify-center p-8 text-[13px] text-zinc-500 dark:text-zinc-400">Pick an article on the left.</p>}
-          </WorkspacePanelBlock>
+        </div>
+      ) : (
+        <div key={view} className="min-h-0 flex-1 overflow-y-auto bg-ground px-7 pb-6 pt-4">
+          {view === 'overview' ? overview(intro) : <div className="flex flex-col gap-4">{intro}{content}</div>}
         </div>
       )}
-    </div>
+    </WorkspacePaneFillBlock>
   )
 }

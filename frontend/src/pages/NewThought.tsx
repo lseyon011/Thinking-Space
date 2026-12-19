@@ -11,6 +11,7 @@ import { NoteSettingsPanelBlock } from '@/components/lego_blocks/integrations/No
 import ProjectDestinationListBlock from '@/components/lego_blocks/units/ProjectDestinationListBlock'
 import { configuredVaultNameBlock } from '@/services/lego_blocks/units/vaultNameBlock'
 import DestinationPickerSheetBlock from '@/components/lego_blocks/integrations/DestinationPickerSheetBlock'
+import NoteDraftBannerBlock from '@/components/lego_blocks/integrations/NoteDraftBannerBlock'
 import MoodPickerBlock, { moodDotClassForLabelBlock } from '@/components/lego_blocks/integrations/MoodPickerBlock'
 import NoteTagsPopoverBlock from '@/components/lego_blocks/integrations/NoteTagsPopoverBlock'
 import InfoPanelToggleButtonBlock from '@/components/lego_blocks/units/InfoPanelToggleButtonBlock'
@@ -26,7 +27,7 @@ import type { SaveStatusKindBlock } from '@/services/lego_blocks/units/saveLocat
 
 // Settings-panel vocabulary. Kept as constants so every row in the popover is
 // visually identical — the old panel drifted because each row styled itself.
-const PANEL_LABEL_CLASS = 'text-[11px] font-semibold uppercase tracking-[0.1em] text-muted-foreground/70'
+const PANEL_LABEL_CLASS = 'text-caption font-semibold uppercase tracking-[0.1em] text-muted-foreground/70'
 
 /** Title-bar chrome is icon-only, so every control needs a name on hover — and
  *  it is the explorer's tooltip, not the browser's `title=`: native tooltips
@@ -277,7 +278,7 @@ function CreateTab() {
         <div
           ref={moodPopoverRef}
           className={cn(
-            'ltm-animate-fade-in overflow-hidden rounded-xl border border-border/70 bg-background shadow-2xl',
+            'ltm-popover ltm-animate-fade-in overflow-hidden rounded-xl',
             popoverPositionClass,
           )}
         >
@@ -329,7 +330,7 @@ function CreateTab() {
         <div
           ref={tagsPopoverRef}
           className={cn(
-            'ltm-animate-fade-in rounded-xl border border-border/70 bg-background shadow-2xl',
+            'ltm-popover ltm-animate-fade-in rounded-xl',
             popoverPositionClass,
           )}
         >
@@ -367,7 +368,7 @@ function CreateTab() {
         <div
           ref={metaPanelRef}
           className={cn(
-            'ltm-animate-fade-in w-[min(24rem,calc(100vw-2rem))] space-y-2 rounded-xl border border-border/70 bg-background p-3 shadow-2xl',
+            'ltm-popover ltm-animate-fade-in w-[min(24rem,calc(100vw-2rem))] space-y-2 rounded-xl p-3',
             popoverPositionClass,
           )}
         >
@@ -385,7 +386,7 @@ function CreateTab() {
             className="min-h-[8rem] w-full rounded-lg border border-border/60 bg-muted/20 px-2.5 py-2 font-mono text-xs text-foreground outline-none"
             aria-label="YAML metadata preview"
           />
-          <div className="text-[11px] text-muted-foreground">
+          <div className="text-caption text-muted-foreground">
             Preview only. Final metadata is generated on save.
           </div>
         </div>
@@ -406,7 +407,7 @@ function CreateTab() {
     <div
       ref={overflowMenuRef}
       className={cn(
-        'absolute right-2 top-full z-50 mt-1.5 w-[min(15rem,calc(100vw-2rem))] rounded-xl border border-border/70 bg-background p-1 shadow-2xl',
+        'ltm-popover absolute right-2 top-full z-50 mt-1.5 w-[min(15rem,calc(100vw-2rem))] rounded-xl p-1',
         !overflowMenuOpen && 'hidden',
       )}
     >
@@ -474,7 +475,7 @@ function CreateTab() {
       className={cn(
         'ltm-motion-fast inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors',
         composer.saveFeedbackVisible && !composer.saving
-          ? 'text-emerald-600 dark:text-emerald-400'
+          ? 'text-success'
           : 'text-muted-foreground hover:bg-muted hover:text-foreground',
         !composer.canSave && 'opacity-40',
       )}
@@ -755,7 +756,7 @@ function CreateTab() {
             // tappable row height rather than the desktop bar's quiet 14px
             // label. `max-w` above still keeps it off the control cluster.
             isPhoneSurface
-              ? 'h-10 rounded-lg px-2.5 text-[15px] font-medium text-foreground'
+              ? 'h-10 rounded-lg px-2.5 text-title font-medium text-foreground'
               // Butts straight against the project button to its left, which
               // owns the leading padding and the separator slash.
               : 'py-1 pl-0 pr-2.5 text-sm',
@@ -790,7 +791,7 @@ function CreateTab() {
           // slid around as the folder name changed length.
           <div
             ref={projectMenuRef}
-            className="absolute left-1/2 top-full z-50 mt-1.5 w-[min(22rem,calc(100vw-2rem))] -translate-x-1/2 overflow-hidden rounded-xl border border-border/70 bg-background p-2 shadow-2xl"
+            className="ltm-popover absolute left-1/2 top-full z-50 mt-1.5 w-[min(22rem,calc(100vw-2rem))] -translate-x-1/2 overflow-hidden rounded-xl p-2"
           >
             <ProjectDestinationListBlock
               destinations={composer.projectDestinations}
@@ -821,7 +822,7 @@ function CreateTab() {
               // slides rather than resizes. Scales with the window — a fixed
               // 34rem read as a chip in a full-screen app — inside a floor and
               // a ceiling, and never wider than the window allows.
-              'absolute left-1/2 top-full z-50 mt-2 w-[min(clamp(24rem,40vw,46rem),calc(100vw-2rem))] -translate-x-1/2 overflow-hidden rounded-xl border border-border/60 bg-background shadow-[0_12px_40px_-12px_rgba(0,0,0,0.45)]',
+              'ltm-popover absolute left-1/2 top-full z-50 mt-2 w-[min(clamp(24rem,40vw,46rem),calc(100vw-2rem))] -translate-x-1/2 overflow-hidden rounded-xl',
             )}
           >
             {noteConfigBlock}
@@ -935,44 +936,6 @@ function CreateTab() {
     />
   ) : null
 
-  // Recovered text from a session that ended badly. Deliberately rendered with
-  // the status messages rather than as a modal: it must not block the person
-  // from writing, and nothing is lost by leaving it on screen — the draft stays
-  // on disk until they choose. See docs/contracts/DURABILITY.md.
-  const draftRecoveryBlock = composer.recoverableDrafts.length > 0 ? (
-    <div className="space-y-2">
-      {composer.recoverableDrafts.map(draft => (
-        <div
-          key={draft.id}
-          className="rounded-md border border-amber-500/30 bg-amber-500/10 dark:bg-amber-500/20 px-3 py-2 text-sm text-amber-800 dark:text-amber-200"
-        >
-          <div className="font-medium">Unsaved note recovered</div>
-          <div className="mt-0.5 text-xs opacity-80">
-            {draft.targetPath ? `Was headed for ${draft.targetPath}` : 'No destination was chosen'}
-            {' · '}
-            {draftWordCountBlock(draft.content)} words
-          </div>
-          <div className="mt-2 flex gap-2">
-            <button
-              type="button"
-              onClick={() => composer.recoverDraft(draft)}
-              className="rounded-md bg-amber-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-amber-700"
-            >
-              Restore it
-            </button>
-            <button
-              type="button"
-              onClick={() => { void composer.discardDraft(draft.id) }}
-              className="rounded-md px-2.5 py-1 text-xs font-medium hover:bg-amber-500/20"
-            >
-              Discard
-            </button>
-          </div>
-        </div>
-      ))}
-    </div>
-  ) : null
-
   useEffect(() => {
     if (!composer.message) return
     const timer = window.setTimeout(() => composer.setMessage(null), 6000)
@@ -980,15 +943,14 @@ function CreateTab() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [composer.message])
 
-  const statusMessagesBlock = (composer.message || composer.error || draftRecoveryBlock) ? (
+  const statusMessagesBlock = (composer.message || composer.error) ? (
     <div className="space-y-2">
-      {draftRecoveryBlock}
       {/* Notices, not alarms (2026-10-29): a slim line centred under the bar,
           sized to its words. Note *save* failures never come here — the
           status line owns those. Information fades on its own; an error
           stays until the next action clears it. */}
       {composer.message && (
-        <div className="ltm-animate-fade-in mx-auto flex w-fit max-w-2xl items-center gap-2 rounded-lg border border-border/60 bg-muted/40 py-1.5 pl-3 pr-1.5 text-[13px] text-muted-foreground">
+        <div className="ltm-animate-fade-in mx-auto flex w-fit max-w-2xl items-center gap-2 rounded-lg border border-border/60 bg-muted/40 py-1.5 pl-3 pr-1.5 text-body text-muted-foreground">
           <Info className="h-3.5 w-3.5 shrink-0" />
           <span className="min-w-0">{composer.message}</span>
           <button
@@ -1002,7 +964,7 @@ function CreateTab() {
         </div>
       )}
       {composer.error && (
-        <div className="mx-auto flex w-fit max-w-2xl items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-1.5 text-[13px] text-destructive">
+        <div className="mx-auto flex w-fit max-w-2xl items-center gap-2 rounded-lg border border-destructive-vivid/30 bg-destructive-vivid/5 px-3 py-1.5 text-body text-destructive-strong">
           <TriangleAlert className="h-3.5 w-3.5 shrink-0" />
           <span className="min-w-0">{composer.error}</span>
         </div>
@@ -1029,10 +991,16 @@ function CreateTab() {
           )}
         >
           {statusMessagesBlock && (
-            <div className="shrink-0 px-4 pb-2">{statusMessagesBlock}</div>
+            <div className="shrink-0 bg-card px-4 pb-2 dark:bg-background">{statusMessagesBlock}</div>
           )}
-          <div className="min-h-0 flex-1">
-            {editorSurfaceBlock}
+          <div className="relative flex min-h-0 flex-1 flex-col">
+            <NoteDraftBannerBlock
+              drafts={composer.recoverableDrafts} phone={isPhoneSurface}
+              onRestore={composer.recoverDraft} onDiscard={(id) => { void composer.discardDraft(id) }}
+            />
+            <div className="min-h-0 flex-1">
+              {editorSurfaceBlock}
+            </div>
           </div>
           {composerSheetBlock}
           {destinationSheetBlock}
@@ -1044,13 +1012,6 @@ function CreateTab() {
 }
 
 // memo: persistent surface — skip re-renders caused by unrelated App shell state.
-/** Word count for the recovery banner. The one number that tells someone
- *  whether the draft is worth restoring. */
-function draftWordCountBlock(content: string): number {
-  const trimmed = content.trim()
-  return trimmed ? trimmed.split(/\s+/).filter(Boolean).length : 0
-}
-
 export default memo(function NewThought() {
   return (
     <div className="ltm-page h-full">

@@ -23,11 +23,15 @@ export { TabPageBlock, TabSectionBlock } from '@/components/lego_blocks/units/ui
 export { WorkspacePanelBlock, WorkspaceSectionLabelBlock, WorkspaceSegmentedBlock, WorkspaceFactRowBlock } from '@/components/lego_blocks/units/ui/WorkspacePartsBlock'
 export { WorkspaceWidePanelBlock } from '@/components/lego_blocks/units/ui/WorkspaceWidePanelBlock'
 export { ActionBarBlock, IconButtonBlock, type TabActionBlock } from '@/components/lego_blocks/units/ui/TabActionsBlock'
-export { SidePanelBlock, DialogBlock, ConfirmDialogBlock } from '@/components/lego_blocks/units/ui/SidePanelBlock'
+export { SidePanelBlock } from '@/components/lego_blocks/units/ui/SidePanelBlock'
+export { DialogBlock, ConfirmDialogBlock } from '@/components/lego_blocks/units/ui/DialogBlock'
+export { PickDialogBlock, type PickOptionBlock } from '@/components/lego_blocks/units/ui/PickDialogBlock'
+export { useConfirmDialogBlock, type ConfirmQuestionBlock } from '@/components/lego_blocks/hooks/useConfirmDialogBlock'
 
 // ── A board on a canvas, and what is selected on it ──
 export { default as BoardPageBlock } from '@/components/lego_blocks/units/ui/BoardPageBlock'
 export { BoardSheetBlock, useBoardDotsBlock } from '@/components/lego_blocks/units/ui/BoardSheetBlock'
+export { centreOnBoardBlock } from '@/components/lego_blocks/units/ui/boardCentreBlock'
 export { LinkedBoardBlock, type LinkedBoardBoxBlock, type BoardFillBlock } from '@/components/lego_blocks/units/ui/LinkedBoardBlock'
 export { layoutLinkedBoardBlock, type LinkedBoardNodeBlock, type LinkedBoardLayoutBlock } from '@/services/lego_blocks/units/linkedBoardLayoutBlock'
 export { InspectorPanelBlock, InspectorSectionBlock, InspectorLinksBlock, type InspectorLinkBlock } from '@/components/lego_blocks/units/ui/InspectorPanelBlock'
@@ -39,21 +43,36 @@ export {
   type RecordPanelOutlineRowBlock,
 } from '@/components/lego_blocks/units/ui/RecordPanelBlock'
 export { default as MarkdownTextBlock } from '@/components/lego_blocks/units/ui/MarkdownTextBlock'
+export { MarkdownTableBlock, markdownTableComponentsBlock } from '@/components/lego_blocks/units/ui/markdownTableBlock'
 
 // ── Showing things ──
-export { DataTableBlock, TableCellBlock, type DataTableColumnBlock, type DataTableGroupBlock } from '@/components/lego_blocks/units/ui/DataTableBlock'
+export { DataTableBlock, TableCellBlock, TableTreeCellBlock, type DataTableColumnBlock, type DataTableGroupBlock, type DataTableRowPlaceBlock, type DataTableRowToneBlock } from '@/components/lego_blocks/units/ui/DataTableBlock'
+export { NumberGridBlock, type NumberGridColumnBlock, type NumberGridRowBlock, type NumberGridCellBlock, type NumberGridOverBlock } from '@/components/lego_blocks/units/ui/NumberGridBlock'
+export { ResizablePaneBlock } from '@/components/lego_blocks/units/ui/ResizablePaneBlock'
+export { ListAndReadingBlock, ReadingListGroupBlock, ReadingListRowBlock } from '@/components/lego_blocks/units/ui/ListAndReadingBlock'
 export { ListGroupBlock, ListRowBlock } from '@/components/lego_blocks/units/ui/ListBlock'
 export { CardGridBlock, InfoCardBlock, InitialMarkBlock } from '@/components/lego_blocks/units/ui/CardGridBlock'
 export { default as MonthStripBlock, type MonthStripItemBlock } from '@/components/lego_blocks/units/ui/MonthStripBlock'
 export { BoardBlock, type BoardColumnBlock } from '@/components/lego_blocks/units/ui/BoardBlock'
 export { CalendarMonthBlock, monthOfTabDayBlock } from '@/components/lego_blocks/units/ui/CalendarMonthBlock'
 export { TimelineBlock, type TimelineItemBlock } from '@/components/lego_blocks/units/ui/TimelineBlock'
-export { SummaryPanelBlock, StatBlock, StatRowBlock, type SummaryRowBlock, type StatTrendBlock } from '@/components/lego_blocks/units/ui/StatBlock'
-export { ChartBlock, SparklineBlock, type ChartSeriesBlock } from '@/components/lego_blocks/units/ui/ChartBlock'
+export { SummaryPanelBlock, StatBlock, StatRowBlock, StatStripBlock, StatCellBlock, type SummaryRowBlock, type StatTrendBlock } from '@/components/lego_blocks/units/ui/StatBlock'
+export {
+  ChartBlock,
+  ChartLegendBlock,
+  DonutChartBlock,
+  SparklineBlock,
+  type ChartSeriesBlock,
+  type ChartMarkBlock,
+  type ChartColorBlock,
+  type ChartLegendItemBlock,
+  type DonutSliceBlock,
+} from '@/components/lego_blocks/units/ui/ChartBlock'
 export { default as ChipBadgeBlock, type ChipColorBlock } from '@/components/lego_blocks/units/ChipBadgeBlock'
 export { default as LightMarkdownTextBlock } from '@/components/lego_blocks/units/LightMarkdownTextBlock'
 
 // ── Nothing to show, still loading, something broke ──
+export { default as MoonStillBlock } from '@/components/lego_blocks/units/MoonStillBlock'
 export {
   DataStateBlock,
   EmptyStateBlock,
@@ -110,14 +129,38 @@ export {
   type TabUnreadableFileBlock,
 } from '@/services/orchestrators/tabDataOrch'
 export { useTabRecordsBlock, type UseTabRecordsBlock } from '@/components/lego_blocks/hooks/useTabRecordsBlock'
+export { listTabFilesOrch, hashTabFileOrch, moveTabFileOrch, saveTabFilesOrch, type TabFileBlock, type TabSavedFileBlock } from '@/services/orchestrators/tabFilesOrch'
+export { FileDropBlock } from '@/components/lego_blocks/units/ui/FileDropBlock'
+export type { TabDataFolderBlock } from '@/services/lego_blocks/units/tabDataFoldersBlock'
+export {
+  readTabPdfTextOrch,
+  readTabSheetOrch,
+  readTabZipOrch,
+  importTabDocumentPasswordsOrch,
+  canReadTabDocumentsOrch,
+  type TabDocumentSourceBlock,
+  type TabDocumentOptionsBlock,
+  type TabDocumentOpenedWithBlock,
+} from '@/services/orchestrators/tabDocumentsOrch'
+export { DocumentProblemBlock, type DocumentProblemKindBlock } from '@/services/lego_blocks/units/documentProblemBlock'
+export type { PdfTextPagesBlock, PdfTextItemBlock } from '@/services/lego_blocks/units/pdfTextPositionsBlock'
+export type { SheetRowsBlock, SheetCellBlock } from '@/services/lego_blocks/units/sheetRowsBlock'
+export { useTabDocumentPasswordsBlock, type UseTabDocumentPasswordsBlock } from '@/components/lego_blocks/hooks/useTabDocumentPasswordsBlock'
 export { useTabThingsBlock, type UseTabThingsBlock } from '@/components/lego_blocks/hooks/useTabThingsBlock'
 export { useTabJournalBlock, type UseTabJournalBlock } from '@/components/lego_blocks/hooks/useTabJournalBlock'
 export { useTabLogBlock, type UseTabLogBlock } from '@/components/lego_blocks/hooks/useTabLogBlock'
 export { useTabSettingsBlock } from '@/components/lego_blocks/hooks/useTabSettingsBlock'
+export { useTabPlaceBlock } from '@/components/lego_blocks/hooks/useTabPlaceBlock'
 export { useSessionStateBlock } from '@/components/lego_blocks/hooks/shared/useSessionStateBlock'
 export type { TabLoadStatusBlock } from '@/components/lego_blocks/hooks/useTabLoadedBlock'
 
 // ── Doing things beyond the tab ──
+export { useNamedSessionsBlock } from '@/components/lego_blocks/hooks/useNamedSessionsBlock'
+export type { NamedSessionInfoBlock } from '@/services/orchestrators/namedSessionsOrch'
+export { useOpenSessionsBlock, type UseOpenSessionsBlock } from '@/components/lego_blocks/hooks/useOpenSessionsBlock'
+export type { ClosedSessionBlock, OpenSessionBlock } from '@/services/orchestrators/openSessionsOrch'
+export { sittingAtBlock } from '@/services/lego_blocks/units/namedSessionBlock'
+export { default as SessionTranscriptBlock } from '@/components/lego_blocks/integrations/SessionTranscriptBlock'
 export { useTabTaskBlock, type UseTabTaskBlock } from '@/components/lego_blocks/hooks/useTabTaskBlock'
 export { useOpenVaultFileBlock } from '@/components/lego_blocks/hooks/useOpenVaultFileBlock'
 export { useTabSecretBlock, type UseTabSecretBlock } from '@/components/lego_blocks/hooks/useTabSecretBlock'
@@ -127,13 +170,25 @@ export {
   fetchTabWebTextOrch,
   fetchTabWebJsonOrch,
   requestWithTabSecretOrch,
+  githubThreadsOrch,
+  GithubThreadsErrorBlock,
   searchTabVaultOrch,
+  findTabVaultFileOrch,
   toTabCsvOrch,
   downloadTabTextFileOrch,
   copyTabTextOrch,
   type TabVaultHitBlock,
   type TabWebAnswerBlock,
 } from '@/services/orchestrators/tabServicesOrch'
+export type { GithubThreadIssueBlock } from '@/services/lego_blocks/units/githubThreadsTypesBlock'
+export { useVisibleIntervalBlock } from '@/components/lego_blocks/hooks/shared/useVisibleIntervalBlock'
+
+// ── The tab's page in Settings (`settings` in tab.tsx) ──
+export { SettingsGroupBlock, SettingsRowBlock } from '@/components/lego_blocks/units/SettingsGroupBlock'
+
+// ── Data the tab fetches by itself: how fresh it is ──
+export { SyncLineBlock, type SyncToneBlock } from '@/components/lego_blocks/units/ui/SyncSheetPartsBlock'
+export { SyncPanelBlock, type SyncRowBlock, type SyncMarkBlock, type SyncRecentGroupBlock } from '@/components/lego_blocks/units/ui/SyncPanelBlock'
 
 // ── Writing numbers and days for people ──
 export {

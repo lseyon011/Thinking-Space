@@ -1,3 +1,4 @@
+import { DRAWING_CAPABILITIES_BLOCK, type DrawingCapabilityInputs, type DrawingCapabilityName, type DrawingCapabilityOutputs } from '@/services/lego_blocks/units/drawingCapabilityBlock'
 import type { SkillCheckBlock, SkillContractBlock } from '@/services/lego_blocks/units/skillContractBlock'
 import type { NodeRecord } from '@/services/lego_blocks/integrations/dbBlock'
 import type {
@@ -9,12 +10,9 @@ import type {
 } from '@/services/lego_blocks/units/yamlNoteBlock'
 import type {
   CleanResult,
-  ConvertOptions,
   FormatOptions,
   FormatPreviewData,
   FormatResult,
-  PdfConvertResult,
-  PdfPreviewData,
   TranscriptOptions,
 } from '@/services/lego_blocks/units/typesBlock'
 import type { ExcalidrawHighlightsExtractBlock } from '@/services/lego_blocks/units/excalidrawHighlightExtractBlock'
@@ -30,6 +28,7 @@ export interface CapabilityActor {
 }
 
 export type CapabilityName =
+  | DrawingCapabilityName
   | 'read_note'
   | 'write_note'
   | 'patch_note_frontmatter'
@@ -65,8 +64,6 @@ export type CapabilityName =
   | 'tools.excalidraw.preview'
   | 'tools.excalidraw.format'
   | 'tools.excalidraw.highlights'
-  | 'tools.pdf.preview'
-  | 'tools.pdf.convert'
   | 'tools.transcript.preview'
   | 'tools.transcript.clean_save'
   | 'skill.list'
@@ -87,7 +84,7 @@ export type CapabilityName =
   | 'ai_activity.chains.list'
   | 'ai_activity.session.set_project'
 
-export interface CapabilityInputMap {
+export interface CapabilityInputMap extends DrawingCapabilityInputs {
   'read_note': {
     path: string
   }
@@ -297,14 +294,6 @@ export interface CapabilityInputMap {
   'tools.excalidraw.highlights': {
     inputPath: string
   }
-  'tools.pdf.preview': {
-    inputPath: string
-    options: ConvertOptions
-  }
-  'tools.pdf.convert': {
-    inputPath: string
-    options: ConvertOptions
-  }
   'tools.transcript.preview': {
     inputText: string
     headingsText: string
@@ -426,7 +415,7 @@ export interface CapabilityInputMap {
   }
 }
 
-export interface CapabilityOutputMap {
+export interface CapabilityOutputMap extends DrawingCapabilityOutputs {
   'read_note': {
     path: string
     exists: boolean
@@ -573,12 +562,6 @@ export interface CapabilityOutputMap {
   'tools.excalidraw.highlights': {
     result: ExcalidrawHighlightsExtractBlock & { inputPath: string }
   }
-  'tools.pdf.preview': {
-    preview: PdfPreviewData
-  }
-  'tools.pdf.convert': {
-    result: PdfConvertResult
-  }
   'tools.transcript.preview': {
     result: CleanResult
   }
@@ -699,6 +682,7 @@ export interface CapabilityDefinition {
 }
 
 export const CAPABILITY_REGISTRY: CapabilityDefinition[] = [
+  ...DRAWING_CAPABILITIES_BLOCK,
   {
     name: 'read_note',
     description: 'Read a markdown note as structured frontmatter plus body.',
@@ -873,16 +857,6 @@ export const CAPABILITY_REGISTRY: CapabilityDefinition[] = [
     name: 'tools.excalidraw.highlights',
     description: 'Extract highlighted text from an Excalidraw mindmap, grouped by tree node and color.',
     readOnly: true,
-  },
-  {
-    name: 'tools.pdf.preview',
-    description: 'Preview PDF to markdown conversion.',
-    readOnly: true,
-  },
-  {
-    name: 'tools.pdf.convert',
-    description: 'Convert PDF to markdown and persist output file.',
-    readOnly: false,
   },
   {
     name: 'tools.transcript.preview',

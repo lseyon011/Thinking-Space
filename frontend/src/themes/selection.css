@@ -1,0 +1,90 @@
+/* What is selected (units/ui/selectedStyleBlock.ts). One rule, by day and at
+   night: a white tile (`tile`) with dark text, in the rail, the sidebars, the
+   explorer's open file and the top tab; Kraft's is its own cream. The picked
+   part of a switch is `raised`; on a white panel, `selected-quiet`.
+   tests/themeContrast.test.ts checks that each shows and reads. */
+
+:root {
+  --tile: 0 0% 100%;
+  --shadow-picked: 0 0 0 0.5px rgba(20, 24, 44, 0.1), 0 1px 3px rgba(20, 24, 44, 0.16);
+  --shadow-picked-row: var(--shadow-picked);
+  --selected-quiet: 240 8% 92%;
+  /* The open file's number and icon: the colour picked in Settings, else the
+     Mac's accent (useSelectionColorBlock). Where the browser cannot work the
+     colour out (below), a pale disc with the digit in the text colour. */
+  --selected-accent-icon: color-mix(in srgb, var(--ltm-explorer-selected-color, #0063e1) 75%, black);
+  --selected-accent-solid: color-mix(in srgb, var(--ltm-explorer-selected-color, #0063e1) 20%, white);
+  --selected-accent-digit: hsl(0 0% 9%);
+}
+
+/* Their ground is near white, so the tile's own edge and shadow are a little
+   firmer there; next to Moon's they feel the same. */
+html[data-ltm-theme='classic']:not(.dark) {
+  --shadow-picked-row: 0 0 0 0.5px rgba(20, 24, 44, 0.14), 0 1px 3px rgba(20, 24, 44, 0.2), 0 2px 6px rgba(20, 24, 44, 0.1);
+}
+
+html[data-ltm-theme='kraft']:not(.dark) {
+  --shadow-picked-row: 0 0 0 0.5px rgba(74, 58, 28, 0.14), 0 1px 3px rgba(74, 58, 28, 0.2), 0 2px 6px rgba(74, 58, 28, 0.1);
+}
+
+/* On a dark ground the tile needs no edge: a shadow there only looks dirty. */
+.dark {
+  --tile: 240 5% 96%;
+  --shadow-picked: 0 0 0 0 transparent;
+  --selected-quiet: 240 4% 23%;
+}
+
+html.dark[data-ltm-theme='ink'],
+body.dark[data-ltm-theme='ink'] {
+  --raised: 221 25% 35%;
+  --popover: 221 25% 26%;
+}
+
+/* Inside a tile it is day, also at night: the names below mean what they mean in
+   light mode, so a count, a dot or an icon in a selected row reads without
+   knowing that it lies on one. The tones are in index.css, with `:root`. */
+.dark .ltm-tile {
+  --foreground: 0 0% 9%;
+  --card-foreground: 0 0% 9%;
+  --muted-foreground: 0 0% 40%;
+  --muted: 240 5% 90%;
+  --accent: 240 5% 90%;
+  --accent-foreground: 0 0% 9%;
+  --border: 240 5% 84%;
+  --success: 163 94% 24%;
+  --warning: 26 90% 35%;
+  --destructive: 0 72% 45%;
+  /* The keyboard's ring lies outside the tile, on the dark ground, and a light
+     ring beside a white tile would not show: a gap of the ground between. */
+  --tw-ring-offset-width: 2px;
+  --tw-ring-offset-color: hsl(var(--background));
+}
+
+.dark .ltm-tile > * {
+  --ring: 0 0% 9%;
+}
+
+html.dark[data-ltm-theme='moon'] .ltm-tile {
+  --foreground: 226 37% 14%;
+  --card-foreground: 226 37% 14%;
+  --muted-foreground: 224 20% 40%;
+}
+
+/* The accent, made to carry a white digit (4.5:1): its hue and strength stay, its
+   lightness comes down as far as that needs. Three hues need a word of their
+   own, each a soft bump around its angle: orange turns a little to red, or it
+   goes brown; green is brighter to the eye, so it comes down further; a dark
+   yellow is mud, so yellow stays as it is and takes a dark digit (equal
+   contrast, white or black, is at a luminance of 0.179). Every Mac accent is
+   checked in tests/themeContrast.test.ts. */
+@supports (color: oklch(from red l calc(c * pow(cos(1deg), 2)) h)) {
+  :root {
+    --accent-orange: calc(min(1, c * 12) * pow(max(0, cos((h - 52) * 1deg)), 24));
+    --accent-yellow: calc(min(1, c * 12) * pow(max(0, cos((h - 92) * 1deg)), 24));
+    --accent-green: calc(min(1, c * 12) * pow(max(0, cos((h - 142) * 1deg)), 8));
+    --selected-accent-solid: oklch(from var(--ltm-explorer-selected-color, #0063e1) min(l, 0.565 + 0.29 * var(--accent-yellow) + 0.015 * var(--accent-orange) - 0.025 * var(--accent-green)) c calc(h - 5 * var(--accent-orange)));
+    --selected-accent-icon: oklch(from var(--ltm-explorer-selected-color, #0063e1) min(l, 0.565 + 0.08 * var(--accent-yellow) + 0.015 * var(--accent-orange) - 0.025 * var(--accent-green)) c calc(h - 5 * var(--accent-orange)));
+    --selected-accent-white: clamp(0, (0.183 - 0.2126 * r - 0.7152 * g - 0.0722 * b) * 9999, 1);
+    --selected-accent-digit: color(from var(--selected-accent-solid) srgb-linear var(--selected-accent-white) var(--selected-accent-white) var(--selected-accent-white));
+  }
+}

@@ -181,7 +181,7 @@ export default function MonthCalendar({
           <div
             key={i}
             className={`text-center font-medium uppercase tracking-wider text-muted-foreground/70 ${
-              compact ? 'text-[10px] py-0.5' : 'text-xs py-1'
+              compact ? 'text-micro py-0.5' : 'text-xs py-1'
             }`}
           >
             {label}
@@ -208,7 +208,7 @@ export default function MonthCalendar({
                 key={cell.dateStr}
                 onClick={() => onSelectDate(cell.dateStr)}
                 className={`
-                  relative flex aspect-square items-center justify-center rounded-full text-[11px] tabular-nums leading-none transition-all
+                  relative flex aspect-square items-center justify-center rounded-full text-caption tabular-nums leading-none transition-all
                   ${isSelected
                     ? 'bg-primary font-semibold text-primary-foreground shadow-sm'
                     : isToday
@@ -265,7 +265,7 @@ export default function MonthCalendar({
                   {dayData.indicators.map((ind, j) => (
                     <span
                       key={j}
-                      className="text-[10px] font-semibold tabular-nums leading-none"
+                      className="text-micro font-semibold tabular-nums leading-none"
                       style={{ color: ind.color }}
                     >
                       {ind.label}

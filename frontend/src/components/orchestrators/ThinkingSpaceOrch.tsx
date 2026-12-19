@@ -1,4 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { EmptyStateBlock } from '@/components/lego_blocks/units/ui/StateBlock'
+import { useConfirmDialogBlock } from '@/components/lego_blocks/hooks/useConfirmDialogBlock'
 import { InlineEditorBlock } from '@/components/lego_blocks/units/ui/InlineEditorBlock'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { PanelLeftClose, FileText } from 'lucide-react'
@@ -9,6 +11,7 @@ import { useIosSidebarSwipeBlock } from '@/components/lego_blocks/hooks/shared/u
 import { useNativeBackHandlerBlock } from '@/components/lego_blocks/hooks/shared/useNativeBackHandlerBlock'
 import { useSessionTelemetryBlock } from '@/components/lego_blocks/hooks/units/useSessionTelemetryBlock'
 import { Button } from '@/components/lego_blocks/units/ui/button'
+import { DialogBlock } from '@/components/lego_blocks/units/ui/DialogBlock'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/lego_blocks/units/ui/tooltip'
 import { cn } from '@/lib/utils'
 import {
@@ -19,7 +22,6 @@ import {
   duplicateFileOrch,
   getAbsolutePathForClipboardOrch,
   listFolderEntries,
-  readFileTooltipMeta,
   moveVaultPathOrch,
   openFileInNewTabOrch,
   openFileInNewWindowOrch,
@@ -169,8 +171,8 @@ function VaultFooterBar({ vaultRoot, onCollapse }: { vaultRoot: string | null; o
         <TooltipContent side="top" className="max-w-xs">
           <div className="space-y-0.5">
             <div>Your Thinking Space folder: {name}</div>
-            <div className="break-all text-[11px] text-muted-foreground">{vaultRoot}</div>
-            <div className="pt-0.5 text-[11px] text-muted-foreground">Click to collapse all folders</div>
+            <div className="break-all text-caption text-muted-foreground">{vaultRoot}</div>
+            <div className="pt-0.5 text-caption text-muted-foreground">Click to collapse all folders</div>
           </div>
         </TooltipContent>
       </Tooltip>
@@ -678,8 +680,9 @@ export default function ThinkingSpaceOrch({ routeOverride }: ThinkingSpaceOrchPr
     return nextPath
   }, [inlinePath, replaceMountedInlinePath, setInlinePathAndSyncUrl])
 
+  const { confirm, confirmDialog } = useConfirmDialogBlock()
   const handleExplorerDeleteFile = useCallback(async (path: string): Promise<boolean> => {
-    const confirmed = window.confirm(`Delete file "${leafNameOf(path)}"?`)
+    const confirmed = await confirm({ title: `Delete file "${leafNameOf(path)}"?`, confirmLabel: 'Delete file', destructive: true })
     if (!confirmed) return false
     await deleteVaultPathOrch(path)
     removeMountedInlinePath(path)
@@ -688,10 +691,10 @@ export default function ThinkingSpaceOrch({ routeOverride }: ThinkingSpaceOrchPr
     }
     dispatchFileOpRefresh()
     return true
-  }, [inlinePath, removeMountedInlinePath, setInlinePathAndSyncUrl])
+  }, [confirm, inlinePath, removeMountedInlinePath, setInlinePathAndSyncUrl])
 
   const handleExplorerDeleteFolder = useCallback(async (path: string): Promise<boolean> => {
-    const confirmed = window.confirm(`Delete folder "${leafNameOf(path)}" and all its contents?`)
+    const confirmed = await confirm({ title: `Delete folder "${leafNameOf(path)}" and all its contents?`, confirmLabel: 'Delete folder', destructive: true })
     if (!confirmed) return false
     await deleteVaultPathOrch(path)
     dispatchFileOpRefresh()
@@ -712,7 +715,7 @@ export default function ThinkingSpaceOrch({ routeOverride }: ThinkingSpaceOrchPr
       setInlinePathAndSyncUrl(null)
     }
     return true
-  }, [inlinePath, setInlinePathAndSyncUrl])
+  }, [confirm, inlinePath, setInlinePathAndSyncUrl])
 
   const handleExplorerOpenInFinder = useCallback(async (path: string): Promise<boolean> => {
     await revealVaultPathOrch(path)
@@ -1040,7 +1043,6 @@ export default function ThinkingSpaceOrch({ routeOverride }: ThinkingSpaceOrchPr
             onDeleteFolder={handleExplorerDeleteFolder}
             onOpenInFinder={handleExplorerOpenInFinder}
             loadFileTags={handleExplorerLoadFileTags}
-            loadFileMeta={readFileTooltipMeta}
             onMovePath={handleExplorerMovePath}
             onOpenFolderAsNotebook={openNotebookView}
             onShowInGraph={handleExplorerShowInGraph}
@@ -1098,6 +1100,10 @@ export default function ThinkingSpaceOrch({ routeOverride }: ThinkingSpaceOrchPr
     explorerCollapsed,
   ])
 
+  /* The stage shows "Open a File to Start"; mirrors its branches below. */
+  const documentStageEmpty = !rssActiveArticle && !browserUrl && !ruledNotebookFilePath && !notebookFolderPath
+    && !(inlinePath && inlineDocumentContent)
+
   return (
     <div
       className="ltm-thinking-space-shell flex h-full min-h-0 flex-col overflow-hidden"
@@ -1154,7 +1160,24 @@ export default function ThinkingSpaceOrch({ routeOverride }: ThinkingSpaceOrchPr
                the boundary instead, above both. */
             className="ltm-thinking-space-explorer-resizer group relative z-10 hidden w-0 shrink-0 items-stretch md:flex"
           >
-            <span className="absolute inset-y-0 -left-1 w-2 cursor-col-resize" />
+            <span className="absolute inset-y-0 -left-1 w-2.5 cursor-col-resize" />
+            {/* A short grip: says the edge can be dragged without ruling the
+                two panes apart. Always there when nothing is open and both
+                panes are one grey; with a document open the edge shows itself,
+                so the grip waits for the pointer. It stands just past the
+                boundary, clear of the list's scrollbar. */}
+            <span
+              aria-hidden="true"
+              className={cn(
+                'pointer-events-none absolute left-[3px] top-1/2 w-0.5 -translate-y-1/2 rounded-full transition-[height,background-color,opacity] duration-200 ease-out',
+                documentStageEmpty || isExplorerResizing
+                  ? 'opacity-100'
+                  : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100',
+                isExplorerResizing
+                  ? 'h-16 bg-foreground/45'
+                  : 'h-10 bg-foreground/15 group-hover:h-16 group-hover:bg-foreground/35 group-focus-visible:h-16 group-focus-visible:bg-foreground/35',
+              )}
+            />
           </div>
         )}
 
@@ -1221,15 +1244,7 @@ export default function ThinkingSpaceOrch({ routeOverride }: ThinkingSpaceOrchPr
               {inlineDocumentContent}
             </div>
           ) : (
-            <div className="flex h-full flex-col items-center justify-center px-5 py-10 text-center md:px-8">
-              <div className="mb-4 inline-flex h-14 w-14 items-center justify-center rounded-2xl border border-border/70 bg-background">
-                <FileText className="h-7 w-7 text-muted-foreground" />
-              </div>
-              <h2 className="text-lg font-semibold tracking-tight">Open a File to Start</h2>
-              <p className="mt-2 max-w-xl text-sm text-muted-foreground">
-                Pick a file from the explorer.
-              </p>
-            </div>
+            <EmptyStateBlock fill icon={FileText} title="Open a file to start" description="Pick a file from the explorer." />
           )}
         </section>
       </div>
@@ -1278,7 +1293,6 @@ export default function ThinkingSpaceOrch({ routeOverride }: ThinkingSpaceOrchPr
                 <VaultExplorerBlock
                   ref={explorerHandleRef}
                   loadEntries={listFolderEntries}
-                  loadFileMeta={readFileTooltipMeta}
                   selectedPath={inlinePath}
                   sessionTelemetry={sessionTelemetry}
                   listenToGlobalSyncRefresh
@@ -1312,6 +1326,7 @@ export default function ThinkingSpaceOrch({ routeOverride }: ThinkingSpaceOrchPr
           </aside>
         </>
       )}
+      {confirmDialog}
       {linkPromptOpen && (
         <LinkUrlPromptOverlay
           onSubmit={(url) => { linkPromptResolveRef.current?.(url); linkPromptResolveRef.current = null }}
@@ -1343,47 +1358,31 @@ function LinkUrlPromptOverlay({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-background/60 backdrop-blur-sm"
-      onClick={onCancel}
+    <DialogBlock
+      title="Add Link"
+      width={384}
+      onClose={onCancel}
+      footer={(
+        <>
+          <Button type="button" size="sm" variant="ghost" onClick={onCancel}>Cancel</Button>
+          <Button type="button" size="sm" onClick={handleSubmit} disabled={!value.trim()}>Add</Button>
+        </>
+      )}
     >
-      <div
-        className="mx-4 w-full max-w-sm rounded-xl border border-border bg-background p-4 shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <p className="mb-3 text-sm font-medium">Add Link</p>
-        <div className="mb-3 flex h-9 w-full items-center rounded-md border border-input bg-muted/40 px-3 text-sm focus-within:border-ring">
-          <InlineEditorBlock
-            className="min-w-0 flex-1 overflow-hidden"
-            value={value}
-            onChange={setValue}
-            onCommit={handleSubmit}
-            onCancel={onCancel}
-            autoFocus
-            markdown={false}
-            inputMode="url"
-            placeholder="https://example.com"
-            ariaLabel="Link URL"
-          />
-        </div>
-        <div className="flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={onCancel}
-            className="rounded-md px-3 py-1.5 text-xs text-muted-foreground hover:bg-muted/70"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={handleSubmit}
-            disabled={!value.trim()}
-            className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-40 hover:bg-primary/90"
-          >
-            Add
-          </button>
-        </div>
+      <div className="flex h-9 w-full items-center rounded-md border border-input bg-muted/40 px-3 text-sm focus-within:border-ring">
+        <InlineEditorBlock
+          className="min-w-0 flex-1 overflow-hidden"
+          value={value}
+          onChange={setValue}
+          onCommit={handleSubmit}
+          onCancel={onCancel}
+          autoFocus
+          markdown={false}
+          inputMode="url"
+          placeholder="https://example.com"
+          ariaLabel="Link URL"
+        />
       </div>
-    </div>
+    </DialogBlock>
   )
 }

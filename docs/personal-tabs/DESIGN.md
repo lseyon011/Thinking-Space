@@ -45,7 +45,7 @@ The sidebar answers "where am I and where can I go" for the whole tab.
 
 A tab about one stream of numbers (a daily log) has views and no things. A tab with a single page has no sidebar: pass no `sections`.
 
-Selecting a view shows that view's page. Selecting a thing shows **that thing's own page**. Keep which is selected in `useSessionStateBlock`, so it survives leaving and coming back.
+Selecting a view shows that view's page. Selecting a thing shows **that thing's own page**. Keep which is selected in `useTabPlaceBlock`: it survives leaving and coming back, and the top bar's Back steps through it.
 
 ## 3. Lay out each page
 
@@ -147,6 +147,7 @@ Add five or more realistic things (real names, varied dates; not "test 1"), then
 - [ ] Something missing is said in words, not left blank.
 - [ ] Removing or setting aside shows a notice with Undo, and Undo brings it back.
 - [ ] If there is a canvas board: it moves and zooms, the small map shows where you are, a box's title selects it, and the inspector opens beside the board without covering it.
+- [ ] Selected things are the raised surface the kit gives them; the only solid block of colour is the primary button.
 - [ ] Put it beside F9 or a starter: same sidebar, same title size, same panels, same margins. If it differs, something was built by hand.
 
 Then the edges:
@@ -171,3 +172,4 @@ Then the edges:
 - View switches both in the sidebar and on the page for the same thing.
 - A box added to hold a fact that has no home. Find its home, or fix the data.
 - Placeholder text doing a label's job.
+- A fixed grey, a pixel font size or a hand-tuned shadow (`text-zinc-500`, `text-[11px]`, `shadow-[…]`). Use the named styles in [contracts/UI-STYLES.md](../contracts/UI-STYLES.md), so the tab matches the app and follows its theme.

@@ -22,7 +22,7 @@ export function PhoneListSectionHeaderBlock({ children, className }: {
 }) {
   return (
     <p className={cn(
-      'px-4 pb-2 pt-6 text-[13px] font-normal uppercase tracking-[0.06em] text-muted-foreground',
+      'px-4 pb-2 pt-6 text-body font-normal uppercase tracking-[0.06em] text-muted-foreground',
       className,
     )}>
       {children}
@@ -75,7 +75,7 @@ export function PhoneListRowBlock({
         // used to carry — on a touch screen hover never fires, so a tap had no
         // feedback at all until the next screen appeared.
         'relative flex min-h-[44px] w-full items-center gap-3 px-4 py-2.5 text-left',
-        'text-[17px] text-foreground transition-colors active:bg-foreground/[0.06]',
+        'text-section text-foreground transition-colors active:bg-foreground/[0.06]',
         // Hairline inset to the label, not the card edge — the iOS separator
         // rule. `last:` drops it so the card bottom is one clean edge.
         'after:pointer-events-none after:absolute after:bottom-0 after:right-0 after:h-px after:bg-border/60',
@@ -88,7 +88,7 @@ export function PhoneListRowBlock({
       {icon}
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {trailing !== undefined && trailing !== null && (
-        <span className="shrink-0 text-[15px] tabular-nums text-muted-foreground">{trailing}</span>
+        <span className="shrink-0 text-title tabular-nums text-muted-foreground">{trailing}</span>
       )}
       {showChevron && (
         <ChevronRight className="-mr-1 h-4 w-4 shrink-0 text-muted-foreground/45" />
@@ -186,7 +186,7 @@ export function PhoneLargeTitleBlock({ title, trailing }: {
         />
         <div className="relative z-10 flex h-11 items-center justify-center px-4">
           <span className={cn(
-            'truncate text-[17px] font-semibold text-foreground',
+            'truncate text-section font-semibold text-foreground',
             'transition-opacity duration-150 ease-out',
             collapsed ? 'opacity-100' : 'opacity-0',
           )}>
@@ -197,7 +197,7 @@ export function PhoneLargeTitleBlock({ title, trailing }: {
       </div>
       <h1
         ref={titleRef}
-        className="px-4 pb-1 text-[34px] font-bold leading-[1.15] tracking-[-0.02em] text-foreground"
+        className="px-4 pb-1 text-4xl font-bold leading-[1.15] tracking-[-0.02em] text-foreground"
       >
         {title}
       </h1>

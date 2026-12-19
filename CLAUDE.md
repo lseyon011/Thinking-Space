@@ -30,6 +30,8 @@ Thinking Space can give a person their own tab: a workspace with its own icon in
 
 > Thinking Space can have its own tab for this, built just for you. All I need is a git repository where the tab's code will live — I can create a private one for you. Want me to?
 
+Something for one person is never a fork and never an edit to the app's code: it is a personal tab, in a plain clone of the official repository, with the tab's code in the person's own repository at `my-tabs/`. Fork only when they ask to change the app for everyone.
+
 Do not offer one when the thing touches nothing they would want with their notes (say a separate small app is fine), or when the change is to the app for everyone. Full rule: [docs/personal-tabs/README.md](docs/personal-tabs/README.md).
 
 A personal tab is not the EPIC-3 vault extension platform, and it does not live in the Tools tab.
@@ -45,12 +47,13 @@ Where new knowledge goes:
 - A **record** (what was planned or decided at the time) → `docs/history/`. Never status in this file.
 - **Active work** (tasks, plans, handoffs) → the organizer (`thinkspc`), not markdown.
 
-Leave it better, in the same change. If a doc sent you the wrong way, or you had to search for something a doc should have told you, fix that doc. If you built a piece a second tab could use, make it general and put it in the kit. Four checks make drift fail instead of spread; when one fails, fix the cause, not the check:
+Leave it better, in the same change. If a doc sent you the wrong way, or you had to search for something a doc should have told you, fix that doc. If you built a piece a second tab could use, make it general and put it in the kit. Five checks make drift fail instead of spread; when one fails, fix the cause, not the check:
 
 | Check | Fails when |
 |---|---|
 | `frontend/tests/docsIntegrity.test.ts` | a doc link is dead, a path named in the core docs is gone, a doc is missing from its index, a workflow or blocks file passes 16k chars, a contract is missing from the table below, or this file passes 40k chars |
 | `frontend/tests/kitCatalog.test.ts` | the kit exports a piece `docs/personal-tabs/KIT.md` does not describe, or the reverse |
+| `frontend/tests/fileSize.test.ts` | a source file over 1,000 lines grew, or another passed 1,000 (the rule: [CODE-ARCHITECTURE.md](docs/contracts/CODE-ARCHITECTURE.md), "File Size") |
 | `npm run tabs:check` (in `frontend/`) | a personal tab rebuilds a kit piece, reaches past the kit, or stores data outside the vault |
 | `frontend/tests/privateFolderSeam.test.ts` | public code imports a folder most checkouts do not have |
 
@@ -82,7 +85,7 @@ These are architecture constraints, not optional positioning variants:
 2. **YAML frontmatter in Markdown files** as source of truth for hierarchy and metadata.
 3. **IndexedDB (Dexie.js)** as rebuildable in-browser cache for fast hierarchy queries.
 4. **No SQLite / native DB** — removed in favor of YAML + IndexedDB.
-5. **No backend required** for core features (hierarchy, editing, AI actions).
+5. **No backend.** The Python/FastAPI proxy was removed (2026-12-18); nothing runs a server. The web app opens its folder in the browser and has no AI.
 6. **Folders are arbitrary** — hierarchy lives in YAML `parent` fields, not folder structure.
 7. Related retrieval starts with lexical search via IndexedDB full-text.
 8. Local-only extensions first; no early remote code execution.
@@ -91,7 +94,7 @@ These are architecture constraints, not optional positioning variants:
 11. **Editor = one CM6 engine, decorations on top** — no ProseMirror/Notion block model, ever. See [docs/contracts/EDITOR.md](docs/contracts/EDITOR.md).
 12. **Lego blocks + orchestrators** everywhere. See [docs/contracts/CODE-ARCHITECTURE.md](docs/contracts/CODE-ARCHITECTURE.md).
 13. **No embedded terminal.** Users run agents in their own terminal. Do not bring it back.
-14. **Nothing new goes in the Tools tab.** What one person needs is a personal tab; AI Chat and Web are reached from ⌘K.
+14. **Nothing new goes in the Tools tab.** What one person needs is a personal tab. The AI Chat and Web pages were removed (2026-12-17); live sites belong on the Home canvas as web cards.
 
 ## Enforced Contracts
 
@@ -110,6 +113,7 @@ Read the file before touching that area. Each one exists because something alrea
 | Assignment | Every session gets a disposition ("not an undertaking" is one); AI proposes, a human mints; never clear the pending ledger; the queue is the product. | [docs/contracts/ASSIGNMENT.md](docs/contracts/ASSIGNMENT.md) |
 | Highlights | The `reading/highlights/` store (vault root) is the truth for every format: one folder per source, at most two files per install (text, ink); Pencil ink is first-class in the same store; a highlight is journalled before it is written, shown without opening its source, and never deleted by inference; PDF embedding is an export, and the importer uses deterministic ids. | [docs/contracts/HIGHLIGHTS.md](docs/contracts/HIGHLIGHTS.md) |
 | Diagram formats | One description of the model, run and method files (`diagram-formats.schema.json`); a format change is a change to it first, then the writer and the parser; copies by script, never by hand. | [docs/contracts/DIAGRAM-FORMATS.md](docs/contracts/DIAGRAM-FORMATS.md) |
+| UI styles | Screens use the named colours, font sizes and shadows, never fixed greys, pixel sizes or one-off values; the style-drift count per file only goes down. | [docs/contracts/UI-STYLES.md](docs/contracts/UI-STYLES.md) |
 | iOS native chrome | Locked chrome/sync-indicator/settings-roaming design; do not resurrect rejected variants. | [docs/contracts/IOS-NATIVE-CHROME.md](docs/contracts/IOS-NATIVE-CHROME.md) |
 
 ## Where Things Live
@@ -146,7 +150,7 @@ Every task completion should answer: which pillar(s) improved, which guardrails 
 
 ## Shipping
 
-To let the user test a change, start the dev server (`./build.sh dev`, http://localhost:5173) and say it is up. Ship only when the user says to, not on your own initiative. At a major checkpoint (user-visible feature or fix, verified), once told: commit + push, then `./scripts/checkpoint-ship.sh` in the background; add `./scripts/checkpoint-ship-ios.sh` if iOS surfaces changed. Details and caveats: [docs/reference/CHECKPOINT-RITUAL.md](docs/reference/CHECKPOINT-RITUAL.md).
+To let the user test a change, start the dev server (`./build.sh dev`, http://localhost:5173) and say it is up. Never launch a development Electron: it shows up as a second app in the Dock. The web app or a ship are the only ways to see a change run ([verify-a-change.md](docs/workflows/verify-a-change.md)). Ship only when the user says to, not on your own initiative. At a major checkpoint (user-visible feature or fix, verified), once told: commit + push, then `./scripts/checkpoint-ship.sh` in the background; add `./scripts/checkpoint-ship-ios.sh` if iOS surfaces changed. Details and caveats: [docs/reference/CHECKPOINT-RITUAL.md](docs/reference/CHECKPOINT-RITUAL.md).
 
 ## Scope Boundary
 

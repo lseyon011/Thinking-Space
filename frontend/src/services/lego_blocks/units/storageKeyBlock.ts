@@ -1,6 +1,8 @@
 import { IS_STATIC_WEB_BUILD_BLOCK } from './staticWebBuildBlock'
 
 export const STORAGE_KEYS = {
+  /** The Mac's selection colour as last reported (useSelectionColorBlock). */
+  systemSelectionColor: 'thinkspc.systemSelectionColor.v1',
   vaultRoot: 'ltm-vault-root',
   thinkingOrganizerTemplates: 'ltm-thinking-organizer-level-templates',
   thinkingOrganizerRecentTemplates: 'ltm-thinking-organizer-recent-templates',
@@ -18,6 +20,8 @@ export const STORAGE_KEYS = {
   appShellTabs: 'ltm-app-shell-tabs',
   appShellActiveTabId: 'ltm-app-shell-active-tab-id',
   sampleTabsShown: 'ltm-sample-tabs-shown',
+  explorerNumbersShown: 'ltm-explorer-numbers-shown',
+  homePageChoice: 'ltm-home-page-choice',
   appTheme: 'ltm-app-theme',
   appColorMode: 'ltm-app-color-mode',
   thinkingSpaceExplorerCollapsed: 'ltm-thinking-space-explorer-collapsed',
@@ -214,7 +218,9 @@ export function setJsonStorageItem<T>(key: StorageKey, value: T): void {
 }
 
 export function getStoredVaultRoot(): string | null {
-  return getStorageItem(STORAGE_KEYS.vaultRoot)
+  const root = getStorageItem(STORAGE_KEYS.vaultRoot)
+  // 'web-backend' was the Python backend's vault mode, removed 2026-12-18: a browser that used it picks its folder again.
+  return root === 'web-backend' ? null : root
 }
 
 /**

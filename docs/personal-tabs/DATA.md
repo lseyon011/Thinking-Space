@@ -70,7 +70,8 @@ Ask: **what is one of them, and what gathers around it?**
 | what was planned, judged or noticed at the time (a plan, a decision, a care note) | **journal** | `<home>/<journal>.md`, dated entries only ever added to | `useTabJournalBlock` |
 | several kinds of record that point at each other (ideas → experiments → results) | **records, one collection per kind**, linked by a field holding the other's `id` | `<home>/<kind>/<id>.md` | `useTabRecordsBlock`, once per kind |
 | a choice about how the tab behaves (a goal, a unit) | **settings** | `personal-tabs/<tab>/settings.json` | `useTabSettingsBlock` |
-| something only this visit needs (which view is open) | — | not saved | `useSessionStateBlock` / `useState` |
+| where the tab is (which view is open, the thing selected) | — | in the tab's address, so Back steps through it | `useTabPlaceBlock` |
+| something else only this visit needs (a draft, what is folded) | — | not saved | `useSessionStateBlock` / `useState` |
 
 Rules of thumb:
 
@@ -220,6 +221,21 @@ const DEFAULTS = { goalKg: null as number | null, range: '90' as '30' | '90' | '
 const [settings, setSettings] = useTabSettingsBlock('daily-log', DEFAULTS)
 setSettings({ goalKg: 68 })      // saves that one value; the rest is kept
 ```
+
+## Files that are not notes
+
+Some tabs keep originals: a PDF statement, a receipt photo, a spreadsheet a bank sent. Those are files, not records. Declare where they live in the manifest, and say whether they belong in search:
+
+```tsx
+export default definePersonalTabBlock({
+  id: 'my-money', label: 'Money', icon: Wallet, load: () => import('./MyMoneyTabOrch'),
+  dataFolders: [{ path: 'Money', indexed: false }],
+})
+```
+
+- The kit's file functions (`listTabFilesOrch`, `hashTabFileOrch`, `moveTabFileOrch`; [KIT.md](KIT.md), "Files of any kind") work only inside the tab's own `personal-tabs/<id>` and these folders.
+- `indexed: false` keeps the folder out of search, the graph and the hierarchy on every device, as long as the tab is present. Use it for hundreds of statements, not for notes the person reads. It does not add the folder to the vault's `.gitignore`.
+- The usual flow: the person drops a file in an inbox folder, the tab reads it, records what it found, and moves the original to where it is kept (`Money/documents/<source>/<year>/`). `hashTabFileOrch` tells a file already imported from a new one.
 
 ## What the data layer does for you
 

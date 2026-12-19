@@ -1,4 +1,7 @@
-import { isElectron } from '@/services/lego_blocks/integrations/fsBlock'
+import { copyTextToClipboardBlock } from '@/services/lego_blocks/units/clipboardBlock'
+import { getVaultFS, isElectron } from '@/services/lego_blocks/integrations/fsBlock'
+import { getStoredVaultRoot } from '@/services/lego_blocks/units/storageKeyBlock'
+import type { GithubThreadsAnswerBlock, GithubThreadsProblemBlock, GithubThreadsStateBlock } from '@/services/lego_blocks/units/githubThreadsTypesBlock'
 
 // What a personal tab can ask the app to do besides keep its data
 // (tabDataOrch): ask the AI, read a web page, use a saved secret, search the
@@ -121,6 +124,44 @@ export async function requestWithTabSecretOrch(
   return { status, body, ok: status >= 200 && status < 300 }
 }
 
+// ── conversations kept on GitHub ──
+
+/** Why the threads could not be reached, so a page can say what to do about it. */
+export class GithubThreadsErrorBlock extends Error {
+  constructor(readonly problem: GithubThreadsProblemBlock, message: string) {
+    super(message)
+    this.name = 'GithubThreadsErrorBlock'
+  }
+}
+
+async function threadsAnswer<T>(ask: ((api: NonNullable<typeof window.electronAPI>) => Promise<GithubThreadsAnswerBlock<T>> | undefined)): Promise<T> {
+  const answer = isElectron() && window.electronAPI ? await ask(window.electronAPI) : undefined
+  if (!answer) throw new GithubThreadsErrorBlock('failed', 'Threads can be reached from the desktop app only.')
+  if (!answer.ok) throw new GithubThreadsErrorBlock(answer.problem, answer.message)
+  return answer.value
+}
+
+/**
+ * The issues of the person's own GitHub repository called `threads`, read and
+ * written by the desktop app with the GitHub token saved in Settings. The page
+ * never has the token and cannot name another repository. Each call throws a
+ * GithubThreadsErrorBlock whose `problem` says what is missing.
+ */
+export const githubThreadsOrch = {
+  available: (): boolean => isElectron() && Boolean(window.electronAPI?.githubThreadsLook),
+  /** What the app read last, without asking GitHub; null when there is nothing yet. */
+  known: (): Promise<GithubThreadsStateBlock | null> => threadsAnswer(api => api.githubThreadsKnown?.()),
+  /** Ask GitHub what is new, or for everything. `has` is the revision on screen: when that is still right, `issues` is null. */
+  look: (has: number, isWhole: boolean): Promise<GithubThreadsStateBlock> => threadsAnswer(api => api.githubThreadsLook?.(has, isWhole)),
+  comment: (number: number, body: string): Promise<void> => threadsAnswer(api => api.githubThreadsComment?.(number, body)),
+  /** Open an issue nested inside another; gives its number. */
+  open: (parent: number, title: string, body: string): Promise<number> => threadsAnswer(api => api.githubThreadsOpen?.(parent, title, body)),
+  /** Put an issue, with all it holds, inside another instead of where it is. */
+  move: (number: number, to: number): Promise<void> => threadsAnswer(api => api.githubThreadsMove?.(number, to)),
+  close: (number: number): Promise<void> => threadsAnswer(api => api.githubThreadsClose?.(number)),
+  removeLabel: (number: number, label: string): Promise<void> => threadsAnswer(api => api.githubThreadsRemoveLabel?.(number, label)),
+}
+
 // ── the vault ──
 
 export interface TabVaultHitBlock {
@@ -138,6 +179,14 @@ export async function searchTabVaultOrch(query: string, limit = 20): Promise<Tab
   return hits
     .filter(hit => hit.kind === 'file')
     .map(hit => ({ path: hit.path, name: (hit.path.split('/').pop() ?? hit.path).replace(/\.md$/, '') }))
+}
+
+/** A file's path in the vault, from a path as someone wrote it (in full, or from the vault's root); null when it is not there. */
+export async function findTabVaultFileOrch(written: string): Promise<string | null> {
+  const root = (getStoredVaultRoot() ?? '').replace(/\/+$/, '')
+  const path = root && written.startsWith(`${root}/`) ? written.slice(root.length + 1) : written
+  if (path.startsWith('/') || path.startsWith('~')) return null
+  return await getVaultFS().exists(path).catch(() => false) ? path : null
 }
 
 /** The route that opens a vault file in the app's own viewer and editor. */
@@ -169,5 +218,5 @@ export function downloadTabTextFileOrch(fileName: string, text: string, mimeType
 }
 
 export async function copyTabTextOrch(text: string): Promise<void> {
-  await navigator.clipboard.writeText(text)
+  await copyTextToClipboardBlock(text)
 }

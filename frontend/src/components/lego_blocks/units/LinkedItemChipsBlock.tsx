@@ -39,7 +39,7 @@ export default function LinkedItemChipsBlock({
         <span
           key={`linked-item-chip-${item.path}`}
           className={cn(
-            'inline-flex items-center gap-1 rounded-full border border-border/70 bg-muted/20 px-2 py-0.5 text-[11px]',
+            'inline-flex items-center gap-1 rounded-full border border-border/70 bg-muted/20 px-2 py-0.5 text-caption',
             chipClassName,
           )}
           title={item.summary ? `${item.label}: ${item.summary}` : item.label}
@@ -47,7 +47,7 @@ export default function LinkedItemChipsBlock({
           {onOpenItem ? (
             <button
               type="button"
-              className={cn('max-w-[13rem] truncate text-blue-700 dark:text-blue-300 hover:underline', labelClassName)}
+              className={cn('max-w-[13rem] truncate text-tone-blue hover:underline', labelClassName)}
               onClick={(event) => onOpenItem(item.path, event)}
             >
               {item.label}

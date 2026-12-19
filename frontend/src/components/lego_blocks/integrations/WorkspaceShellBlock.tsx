@@ -10,7 +10,7 @@ import { cn } from '@/lib/utils'
 // Its behaviour comes from useWorkspaceShellBlock; this draws it.
 
 /** The soft grey ground a workspace page sits on, with its margins. White panels go on top of it. */
-export const WORKSPACE_GROUND_CLASS_BLOCK = 'bg-[#F5F5F7] px-7 py-6 dark:bg-zinc-950'
+export const WORKSPACE_GROUND_CLASS_BLOCK = 'bg-ground px-7 py-6'
 
 export function WorkspaceShellBlock({
   shell,
@@ -56,7 +56,9 @@ export function WorkspaceShellBlock({
           <div className={cn('flex h-full flex-col', phoneListMode ? 'w-full' : 'w-[220px] border-r border-border/60')}>
             <div className={cn(
               'min-h-0 flex-1 overflow-y-auto px-3 py-4',
-              phoneListMode ? 'w-full bg-background/40' : 'bg-background/40 px-2.5',
+              // `overscroll-none`: WebKit rubber-bands a pane on a wheel gesture even when
+              // its content fits, and the sidebar then reads as a scrolling web page.
+              phoneListMode ? 'w-full bg-background/40 overscroll-contain' : 'bg-background/40 px-2.5 overscroll-none',
               // The native dock floats over the web view (64pt above the home
               // indicator) — nothing reserves room for it, so the last row sat
               // under it with no way to scroll clear.

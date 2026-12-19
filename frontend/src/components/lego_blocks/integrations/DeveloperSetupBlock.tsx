@@ -39,7 +39,7 @@ function StepRow({
           className={[
             'flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold',
             done
-              ? 'bg-emerald-500 text-white'
+              ? 'bg-success-vivid text-white'
               : 'bg-muted text-muted-foreground',
           ].join(' ')}
         >
@@ -129,7 +129,7 @@ export default function DeveloperSetupBlock() {
   return (
     <div className="space-y-6">
       {/* Hero */}
-      <div className="space-y-2 rounded-xl border border-border/60 bg-card px-3.5 py-3 text-[12px] leading-relaxed text-muted-foreground">
+      <div className="space-y-2 rounded-xl border border-border/60 bg-card px-3.5 py-3 text-label leading-relaxed text-muted-foreground">
         <p>
           This app ships with its own source code. You can use Claude Code in the terminal to
           change anything — the layout, features, shortcuts — and see the result live after Edit Mode is fully set up.
@@ -169,19 +169,19 @@ export default function DeveloperSetupBlock() {
 
             {editModeOn ? (
               liveChangesWorking ? (
-                <div className="rounded-md border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300 space-y-1">
+                <div className="rounded-md border border-success-vivid/30 bg-success-vivid/5 px-3 py-2 text-xs text-success-strong space-y-1">
                   <p className="font-medium">No restart needed</p>
                   <p>Edit Mode is active right now. Screen changes should show up live.</p>
                 </div>
               ) : (
-                <div className="rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-300 space-y-1">
+                <div className="rounded-md border border-warning-vivid/30 bg-warning-vivid/5 px-3 py-2 text-xs text-warning-strong space-y-1">
                   <p className="font-medium">Restart needed</p>
                   <p>Edit Mode is turned on, but this window is still using the old app.</p>
                   <p>Close and open the app again before testing your change.</p>
                 </div>
               )
             ) : restartNeeded ? (
-              <div className="rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-300 space-y-1">
+              <div className="rounded-md border border-warning-vivid/30 bg-warning-vivid/5 px-3 py-2 text-xs text-warning-strong space-y-1">
                 <p className="font-medium">Restart needed</p>
                 <p>Close and open the app again to finish applying this change.</p>
               </div>
@@ -204,21 +204,21 @@ export default function DeveloperSetupBlock() {
               Open your terminal and ask Claude to make changes
             </p>
             {fullyReady && (
-              <div className="mt-2 rounded-md border border-emerald-500/30 bg-emerald-500/5 px-3 py-3 space-y-2.5">
-                <p className="text-sm font-medium text-emerald-700 dark:text-emerald-300">
+              <div className="mt-2 rounded-md border border-success-vivid/30 bg-success-vivid/5 px-3 py-3 space-y-2.5">
+                <p className="text-sm font-medium text-success">
                   Ready — Edit Mode is on
                 </p>
                 <p className="text-xs text-muted-foreground">
                       In your own terminal, from the source folder shown below, run:
                     </p>
-                    <code className="block rounded bg-black/20 px-2 py-1.5 text-xs font-mono text-emerald-700 dark:text-emerald-300">
+                    <code className="block rounded bg-black/20 px-2 py-1.5 text-xs font-mono text-success">
                       claude
                     </code>
                     <p className="text-xs text-muted-foreground">
                       Tell Claude what you want to change. If the change is on an app screen, you should
                       usually see it live in this window.
                     </p>
-                <div className="rounded-md border border-emerald-500/20 bg-background/60 px-3 py-2 text-xs text-muted-foreground space-y-1.5">
+                <div className="rounded-md border border-success-vivid/20 bg-background/60 px-3 py-2 text-xs text-muted-foreground space-y-1.5">
                   <p className="font-medium text-foreground">If you do not see your change</p>
                   <p>1. Make sure you restarted the app after turning on Edit Mode.</p>
                   <p>2. Make sure Claude edited the same folder shown in <strong>Source files location</strong> below.</p>
@@ -236,7 +236,7 @@ export default function DeveloperSetupBlock() {
 
       {/* Source path (advanced) */}
       <details className="overflow-hidden rounded-xl border border-border/60 bg-card [&>summary]:cursor-pointer">
-        <summary className="select-none px-3.5 py-3 text-[13px] font-medium text-foreground hover:bg-muted/40">
+        <summary className="select-none px-3.5 py-3 text-body font-medium text-foreground hover:bg-muted/40">
           Source files location
         </summary>
         <div className="space-y-2 border-t border-border/60 px-3.5 py-3">
@@ -261,7 +261,7 @@ export default function DeveloperSetupBlock() {
             <div className="flex items-center gap-2 text-xs">
               {envStatus.isGitRepo ? (
                 <>
-                  <span className="text-emerald-600 dark:text-emerald-400">git repo</span>
+                  <span className="text-success">git repo</span>
                   {envStatus.gitBranch && (
                     <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-muted-foreground">
                       {envStatus.gitBranch}
@@ -283,7 +283,7 @@ export default function DeveloperSetupBlock() {
         open={rebuildOpen}
         onToggle={(e) => setRebuildOpen((e.currentTarget as HTMLDetailsElement).open)}
       >
-        <summary className="select-none px-3.5 py-3 text-[13px] font-medium text-foreground hover:bg-muted/40">
+        <summary className="select-none px-3.5 py-3 text-body font-medium text-foreground hover:bg-muted/40">
           Build a permanent version
         </summary>
         <div className="space-y-3 border-t border-border/60 px-3.5 py-3">

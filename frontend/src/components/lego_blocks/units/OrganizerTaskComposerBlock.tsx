@@ -67,7 +67,7 @@ export default function OrganizerTaskComposerBlock({ colorIndex, sectionTitle, o
         onClick={() => setOpen(true)}
         onPointerEnter={preloadInlineEditorBlock}
         onFocus={preloadInlineEditorBlock}
-        className="group relative flex w-full items-center gap-2 py-1.5 pl-1.5 pr-3 text-left transition-colors hover:bg-zinc-50 focus-visible:bg-zinc-50 focus:outline-none dark:hover:bg-zinc-800/60 dark:focus-visible:bg-zinc-800/60"
+        className="group relative flex w-full items-center gap-2 py-1.5 pl-1.5 pr-3 text-left transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus:outline-none"
       >
         {/* No spine when closed. The spine marks a record, and this line is not
             one yet — a coloured token here would have the block ending on a row
@@ -82,7 +82,7 @@ export default function OrganizerTaskComposerBlock({ colorIndex, sectionTitle, o
   }
 
   return (
-    <div className="relative bg-black/[0.035] pl-1.5 pr-3 shadow-[inset_0_1px_0_rgba(0,0,0,0.06)] dark:bg-white/[0.035] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+    <div className="relative bg-black/[0.035] pl-1.5 pr-3 shadow-inset-top dark:bg-white/[0.035]">
       <span aria-hidden className={cn('absolute bottom-2 left-0 top-2 w-[3px] rounded-full', spine)} />
       <div className="flex flex-col gap-1 py-2 pl-6">
         {/* Both fields are bare — no wells, no borders. Inside a list of rows a
@@ -116,13 +116,13 @@ export default function OrganizerTaskComposerBlock({ colorIndex, sectionTitle, o
           placeholder="Description"
           ariaLabel="Description"
           disabled={saving}
-          className="w-full text-[13px] leading-relaxed text-foreground/80"
+          className="w-full text-body leading-relaxed text-foreground/80"
         />
 
         {error && <p className="pt-0.5 text-xs text-destructive">{error}</p>}
 
         <div className="flex items-center justify-between gap-3 pt-1">
-          <span className="text-[11px] text-muted-foreground/40">⌘↵ to add · Esc to discard</span>
+          <span className="text-caption text-muted-foreground/40">⌘↵ to add · Esc to discard</span>
           <div className="flex items-center gap-1">
             <button
               type="button"

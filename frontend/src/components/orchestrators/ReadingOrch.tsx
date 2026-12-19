@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { cn } from '@/lib/utils'
 import { BookOpenCheck, Highlighter, LibraryBig } from 'lucide-react'
 import ReadingSidebarBlock, { type ReadingSidebarItemBlock } from '@/components/lego_blocks/units/ReadingSidebarBlock'
 import ReadingMarkCardBlock, { readingMarkWhereBlock } from '@/components/lego_blocks/units/ReadingMarkCardBlock'
 import { useMakeReadingThoughtBlock } from '@/components/lego_blocks/hooks/shared/useMakeReadingThoughtBlock'
-import { useSessionStateBlock } from '@/components/lego_blocks/hooks/shared/useSessionStateBlock'
-import { dispatchReadingSidebarChromeStateBlock, READING_SIDEBAR_CHROME_TOGGLE_EVENT_BLOCK } from '@/services/lego_blocks/units/readingSidebarChromeBlock'
+import { useWorkspaceShellBlock } from '@/components/lego_blocks/hooks/useWorkspaceShellBlock'
+import { readingSidebarChromeBlock } from '@/services/lego_blocks/units/readingSidebarChromeBlock'
 import {
   loadReadingLibraryOrch,
   loadReadingReviewOrch,
@@ -68,11 +68,21 @@ function openSourceOrch(
   navigate(`/thinking-space?file=${encodeURIComponent(source.path)}`)
 }
 
-export default function ReadingOrch({ textbooksAvailable = false, children }: {
+type ReadingPropsOrch = {
   textbooksAvailable?: boolean
   /** The AI Textbooks view, when the address is its own. */
   children?: ReactNode
-}) {
+}
+
+/* The tab opens on AI Textbooks when this build has them, and on Review when it does not. Review then has its
+   own address (/reading?view=review), as Highlights does. */
+export default function ReadingOrch(props: ReadingPropsOrch) {
+  const [params] = useSearchParams()
+  if (props.textbooksAvailable && !props.children && !params.get(VIEW_PARAM_ORCH)) return <Navigate to="/textbooks" replace />
+  return <ReadingViewsOrch {...props} />
+}
+
+function ReadingViewsOrch({ textbooksAvailable = false, children }: ReadingPropsOrch) {
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const view: ReadingViewOrch = children
@@ -80,16 +90,13 @@ export default function ReadingOrch({ textbooksAvailable = false, children }: {
     : params.get(VIEW_PARAM_ORCH) === 'highlights' ? 'highlights' : 'review'
 
   /* The side menu can be put away with the top bar's button (or Cmd/Ctrl + \), as in the other tabs. */
-  const [sidebarCollapsed, setSidebarCollapsed] = useSessionStateBlock('reading-sidebar-collapsed', false)
-  useEffect(() => {
-    dispatchReadingSidebarChromeStateBlock({ enabled: true, collapsed: sidebarCollapsed, label: 'Reading' })
-    return () => dispatchReadingSidebarChromeStateBlock({ enabled: false, collapsed: false, label: 'Reading' })
-  }, [sidebarCollapsed])
-  useEffect(() => {
-    const handleToggleOrch = () => setSidebarCollapsed((was) => !was)
-    window.addEventListener(READING_SIDEBAR_CHROME_TOGGLE_EVENT_BLOCK, handleToggleOrch)
-    return () => window.removeEventListener(READING_SIDEBAR_CHROME_TOGGLE_EVENT_BLOCK, handleToggleOrch)
-  }, [setSidebarCollapsed])
+  const { collapsed: sidebarCollapsed } = useWorkspaceShellBlock({
+    route: '/reading',
+    chrome: readingSidebarChromeBlock,
+    label: 'Reading',
+    collapsedStorageKey: 'reading-sidebar-collapsed',
+    collapsedStorage: 'session',
+  })
 
   const [library, setLibrary] = useState<ReadingLibraryOrch | null>(null)
   const [review, setReview] = useState<ReadingReviewOrch | null>(null)
@@ -122,14 +129,14 @@ export default function ReadingOrch({ textbooksAvailable = false, children }: {
   }, [loadOrch])
 
   const items = useMemo<ReadingSidebarItemBlock[]>(() => [
+    ...(textbooksAvailable ? [{ id: 'textbooks', label: 'AI Textbooks', icon: LibraryBig }] : []),
     { id: 'review', label: 'Review', icon: BookOpenCheck, count: review ? Math.max(0, review.items.length - answered) : undefined },
     { id: 'highlights', label: 'Highlights', icon: Highlighter, count: library?.total },
-    ...(textbooksAvailable ? [{ id: 'textbooks', label: 'AI Textbooks', icon: LibraryBig }] : []),
   ], [answered, library?.total, review, textbooksAvailable])
 
   const selectViewOrch = useCallback((id: string) => {
     if (id === 'textbooks') navigate('/textbooks')
-    else navigate(id === 'highlights' ? `/reading?${VIEW_PARAM_ORCH}=highlights` : '/reading')
+    else navigate(`/reading?${VIEW_PARAM_ORCH}=${id === 'highlights' ? 'highlights' : 'review'}`)
   }, [navigate])
 
   const current = review?.items[answered] ?? null
@@ -150,14 +157,14 @@ export default function ReadingOrch({ textbooksAvailable = false, children }: {
     <div className="flex h-full min-h-0 w-full flex-col overflow-hidden md:flex-row">
       <ReadingSidebarBlock items={items} activeId={view} onSelect={selectViewOrch} collapsed={sidebarCollapsed} />
       {/* The textbooks' shelf and pages stand on white, and so does a drawing on them (it takes its ground from --background); the lists of marks keep the app's soft grey behind their white cards. */}
-      <main className={cn('relative flex min-w-0 flex-1 flex-col overflow-y-auto dark:bg-zinc-950', view === 'textbooks' ? 'bg-white [html:not(.dark):not([data-theme=dark])_&]:[--background:0_0%_100%]' : 'bg-[#F5F5F7]')}>
+      <main className={cn('relative flex min-w-0 flex-1 flex-col overflow-y-auto', view === 'textbooks' ? 'bg-sheet [html:not(.dark):not([data-theme=dark])_&]:[--background:0_0%_100%]' : 'bg-ground')}>
         {view === 'textbooks' && children}
 
         {view !== 'textbooks' && error && (
-          <p className="px-7 pt-6 text-sm text-red-600 dark:text-red-400">Could not read your highlights: {error}</p>
+          <p className="px-7 pt-6 text-sm text-destructive">Could not read your highlights: {error}</p>
         )}
         {view !== 'textbooks' && !error && !library && (
-          <p className="px-7 pt-6 text-sm text-zinc-500">Reading your highlights.</p>
+          <p className="px-7 pt-6 text-sm text-muted-foreground">Reading your highlights.</p>
         )}
 
         {view === 'review' && library && review && (
@@ -165,14 +172,14 @@ export default function ReadingOrch({ textbooksAvailable = false, children }: {
             <div className="mb-6 flex items-baseline justify-between">
               <h1 className="text-xl font-semibold tracking-tight">Review</h1>
               {review.items.length > 0 && (
-                <p className="text-[13px] tabular-nums text-zinc-500">
+                <p className="text-body tabular-nums text-muted-foreground">
                   {Math.min(answered + 1, review.items.length)} of {review.items.length}
                 </p>
               )}
             </div>
 
             {saveError && (
-              <p className="mb-4 text-sm text-red-600 dark:text-red-400">
+              <p className="mb-4 text-sm text-destructive">
                 That answer was not saved, so this highlight will come up again: {saveError}
               </p>
             )}
@@ -184,7 +191,7 @@ export default function ReadingOrch({ textbooksAvailable = false, children }: {
                   <button
                     type="button"
                     onClick={() => openSourceOrch(navigate, current.source, current)}
-                    className="mt-6 block text-left text-[13px] text-zinc-500 underline-offset-2 hover:text-foreground hover:underline"
+                    className="mt-6 block text-left text-body text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
                   >
                     {current.source.title || current.source.path}
                     {readingMarkWhereBlock(current.mark) && ` · ${readingMarkWhereBlock(current.mark)}`}
@@ -194,21 +201,21 @@ export default function ReadingOrch({ textbooksAvailable = false, children }: {
                   <button
                     type="button"
                     onClick={() => gradeOrch('keep')}
-                    className="inline-flex min-h-[44px] items-center justify-center rounded-full bg-zinc-900 px-6 text-sm font-medium text-white transition-colors hover:bg-zinc-700 dark:bg-white dark:text-zinc-900 dark:hover:bg-zinc-200"
+                    className="inline-flex min-h-[44px] items-center justify-center rounded-full bg-foreground px-6 text-sm font-medium text-background transition-colors hover:bg-foreground/80"
                   >
                     Keep
                   </button>
                   <button
                     type="button"
                     onClick={() => gradeOrch('less')}
-                    className="inline-flex min-h-[44px] items-center justify-center rounded-full border border-border px-5 text-sm transition-colors hover:bg-zinc-200/60 dark:hover:bg-zinc-800"
+                    className="inline-flex min-h-[44px] items-center justify-center rounded-full border border-border px-5 text-sm transition-colors hover:bg-border/60"
                   >
                     Show less often
                   </button>
                   <button
                     type="button"
                     onClick={() => gradeOrch('never')}
-                    className="inline-flex min-h-[44px] items-center justify-center rounded-full px-4 text-sm text-zinc-500 transition-colors hover:bg-zinc-200/60 hover:text-foreground dark:hover:bg-zinc-800"
+                    className="inline-flex min-h-[44px] items-center justify-center rounded-full px-4 text-sm text-muted-foreground transition-colors hover:bg-border/60 hover:text-foreground"
                   >
                     Don’t show again
                   </button>
@@ -216,17 +223,17 @@ export default function ReadingOrch({ textbooksAvailable = false, children }: {
                     type="button"
                     disabled={thought.busy}
                     onClick={() => void thought.makeThought(current.source, current.id, current.mark)}
-                    className="ml-auto inline-flex min-h-[44px] items-center justify-center rounded-full border border-border px-5 text-sm transition-colors hover:bg-zinc-200/60 disabled:opacity-50 dark:hover:bg-zinc-800"
+                    className="ml-auto inline-flex min-h-[44px] items-center justify-center rounded-full border border-border px-5 text-sm transition-colors hover:bg-border/60 disabled:opacity-50"
                   >
                     Make a thought
                   </button>
                 </div>
                 {thought.error && (
-                  <p className="mt-3 text-sm text-red-600 dark:text-red-400">Could not make the note: {thought.error}</p>
+                  <p className="mt-3 text-sm text-destructive">Could not make the note: {thought.error}</p>
                 )}
               </>
             ) : (
-              <div className="rounded-2xl border border-border/60 bg-background p-8 text-sm text-zinc-500">
+              <div className="rounded-2xl border border-border/60 bg-background p-8 text-sm text-muted-foreground">
                 {library.total === 0
                   ? 'Nothing to review yet. Highlight something while you read and it will come back here, starting the day after.'
                   : review.items.length > 0 || review.reviewedToday > 0
@@ -241,7 +248,7 @@ export default function ReadingOrch({ textbooksAvailable = false, children }: {
           <div className="mx-auto w-full max-w-3xl px-5 py-8 sm:px-7">
             <h1 className="mb-6 text-xl font-semibold tracking-tight">Highlights</h1>
             {library.sources.length === 0 && (
-              <p className="text-sm text-zinc-500">No highlights yet. They appear here as you mark what you read.</p>
+              <p className="text-sm text-muted-foreground">No highlights yet. They appear here as you mark what you read.</p>
             )}
             {library.sources.map(({ source, marks }) => (
               <section key={source.id} className="mb-8">
@@ -250,10 +257,10 @@ export default function ReadingOrch({ textbooksAvailable = false, children }: {
                   onClick={() => openSourceOrch(navigate, source)}
                   className="mb-3 flex w-full items-baseline justify-between gap-3 text-left"
                 >
-                  <span className="truncate text-[15px] font-semibold underline-offset-2 hover:underline">
+                  <span className="truncate text-title font-semibold underline-offset-2 hover:underline">
                     {source.title || source.path}
                   </span>
-                  <span className="shrink-0 text-[12px] tabular-nums text-zinc-500">{marks.length}</span>
+                  <span className="shrink-0 text-label tabular-nums text-muted-foreground">{marks.length}</span>
                 </button>
                 <ul className="divide-y divide-border/60 overflow-hidden rounded-2xl border border-border/60 bg-background">
                   {listRowsOrch(marks).map(({ first: { id, mark }, rest }) => (
@@ -265,7 +272,7 @@ export default function ReadingOrch({ textbooksAvailable = false, children }: {
                       >
                         <ReadingMarkCardBlock mark={mark} inkWith={rest} />
                         {readingMarkWhereBlock(mark) && (
-                          <p className="mt-1.5 pl-4 text-[12px] text-zinc-500">{readingMarkWhereBlock(mark)}{rest.length > 0 && ' \u00B7 handwriting'}</p>
+                          <p className="mt-1.5 pl-4 text-label text-muted-foreground">{readingMarkWhereBlock(mark)}{rest.length > 0 && ' \u00B7 handwriting'}</p>
                         )}
                       </button>
                     </li>

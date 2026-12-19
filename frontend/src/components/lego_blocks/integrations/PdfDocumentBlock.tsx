@@ -3,8 +3,9 @@ import { flushSync } from 'react-dom'
 import { useRouteActivityBlock } from '@/components/lego_blocks/hooks/shared/useRouteActivityBlock'
 import { useReadingAttentionBlock } from '@/components/lego_blocks/hooks/shared/useReadingAttentionBlock'
 import { useUILayoutBlock } from '@/components/lego_blocks/hooks/shared/useUILayoutBlock'
-import { useNativeChromeImmersionBlock } from '@/components/lego_blocks/hooks/shared/useNativeChromeImmersionBlock'
-import { ArrowLeft, ChevronLeft, ChevronRight, ListChecks, Maximize2, Minimize2, Minus, Plus, RefreshCw, Undo2, X } from 'lucide-react'
+import { useReaderFocusModeBlock } from '@/components/lego_blocks/hooks/shared/useReaderFocusModeBlock'
+import { ReaderFocusButtonBlock, ReaderPaperMenuBlock } from '@/components/lego_blocks/units/ReaderToolbarPartsBlock'
+import { ArrowLeft, ChevronLeft, ChevronRight, Minus, Plus, RefreshCw, Undo2, X } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { Document } from 'react-pdf'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
@@ -19,7 +20,6 @@ import PdfPageJumpBlock from '@/components/lego_blocks/units/PdfPageJumpBlock'
 import PdfMarkSettingsBlock from '@/components/lego_blocks/units/PdfMarkSettingsBlock'
 import ReadingMarkSelectionBarBlock from '@/components/lego_blocks/units/ReadingMarkSelectionBarBlock'
 import ReadingMarkActionBarBlock from '@/components/lego_blocks/units/ReadingMarkActionBarBlock'
-import ReadingMarkListBlock from '@/components/lego_blocks/units/ReadingMarkListBlock'
 import { useMakeReadingThoughtBlock } from '@/components/lego_blocks/hooks/shared/useMakeReadingThoughtBlock'
 import { READING_JUMP_EVENT_ORCH, takeReadingJumpOrch } from '@/services/orchestrators/readingLibraryOrch'
 import PdfLinkPeekBlock from '@/components/lego_blocks/units/PdfLinkPeekBlock'
@@ -69,11 +69,9 @@ import {
   resolvePdfRasterPixelBudgetBlock,
 } from '@/services/lego_blocks/units/pdfRasterBudgetBlock'
 import { useReaderChromeVisibilityBlock } from '@/components/lego_blocks/hooks/shared/useReaderChromeVisibilityBlock'
+import { splitChapterTitleBlock } from '@/services/lego_blocks/units/chapterTitleBlock'
 import { EMPTY_PDF_CROP_BOX_BLOCK } from '@/services/lego_blocks/units/pdfMarginCropBlock'
 import {
-  PDF_PAPER_THEME_BACKGROUNDS_BLOCK,
-  PDF_PAPER_THEME_LABELS_BLOCK,
-  PDF_PAPER_THEMES_BLOCK,
   readPdfPaperThemeBlock,
   writePdfPaperThemeBlock,
   type PdfPaperThemeBlock,
@@ -165,12 +163,24 @@ function springBackBlock(element: HTMLElement, fromX: number, fromY: number, eas
    at 120ms a slow pinch committed mid-gesture, and the commit's relayout and
    re-raster landed under the fingers as a stall. */
 const TRACKPAD_COMMIT_DEBOUNCE_MS_BLOCK = 200
+/* A trackpad pinch must travel this far (summed wheel deltaY, about 8% of
+   scale) before it zooms. A two-finger scroll whose fingers drift together
+   or apart sends a few small pinch events, and zooming on the first one
+   turned ordinary reading into accidental zooms (2026-12-16). The same
+   "watch, do not claim" rule the touch pinch follows. */
+const TRACKPAD_PINCH_ACTIVATION_DELTA_BLOCK = 8
+/* A pause this long ends a pinch that never reached the threshold. */
+const TRACKPAD_PINCH_GAP_MS_BLOCK = 250
 /* Two fingers on a page is a scroll far more often than it is a pinch. Until
    the distance between them has changed by this much, the gesture is left
    alone and the browser scrolls it — which is what Preview does, and why a
    two-finger pan there never nudges the zoom. Committing to "this is a pinch"
    on the first touchmove is what made small touches zoom the page. */
 const PINCH_ACTIVATION_PX_BLOCK = 24
+/* Two fingers that have moved this far together, without spreading by at
+   least this share of it, are scrolling. */
+const PINCH_SCROLL_TRAVEL_PX_BLOCK = 40
+const PINCH_SPREAD_OVER_TRAVEL_BLOCK = 0.6
 /* Black is a pen colour, not a highlighter: a black band hides the words. */
 const HIGHLIGHT_COLORS_BLOCK = PDF_MARK_PALETTE_BLOCK.filter((color) => color.key !== 'ink')
 /* Strokes this close together in time and on the page are one piece of
@@ -241,6 +251,10 @@ export default function PdfDocumentBlock({
   const pinchStartDistanceRef = useRef(0)
   const pinchStartScaleRef = useRef(1)
   const zoomModeRef = useRef<PdfZoomModeBlock>('fit-width')
+  /* Where the two fingers' midpoint was when they landed: how far they have
+     travelled together tells a two-finger scroll from a pinch. */
+  const pinchStartMidRef = useRef({ x: 0, y: 0 })
+  const pinchIntentRef = useRef({ travel: 0, lastAt: 0 })
   const scaleRef = useRef(1)
   const pendingScaleRef = useRef<number | null>(null)
   const previewRafRef = useRef<number | null>(null)
@@ -437,7 +451,9 @@ export default function PdfDocumentBlock({
     if (!anchor) return
     viewport.scrollTop = anchor.scrollTop
     viewport.scrollLeft = anchor.scrollLeft
-  }, [displayedScale])
+    /* The mode too: a change of mode whose scale happens to match must still
+       spend its anchor, or it would fire at some later, unrelated zoom. */
+  }, [displayedScale, zoomMode])
 
   /* The pinch preview scales the page column.
 
@@ -699,6 +715,11 @@ export default function PdfDocumentBlock({
 
     const handleTouchStartBlock = (event: TouchEvent) => {
       if (event.touches.length !== 2) return
+      /* The Pencil with a palm or finger also down is writing, not zooming. */
+      if (isStylusTouchBlock(event.touches)) {
+        pinchCandidateRef.current = false
+        return
+      }
       const distance = readTouchDistanceBlock(event.touches)
       if (!distance || distance <= 0) return
 
@@ -710,6 +731,10 @@ export default function PdfDocumentBlock({
       pinchCandidateRef.current = true
       pinchTouchActiveRef.current = false
       pinchStartDistanceRef.current = distance
+      pinchStartMidRef.current = {
+        x: (event.touches[0].clientX + event.touches[1].clientX) / 2,
+        y: (event.touches[0].clientY + event.touches[1].clientY) / 2,
+      }
       pinchStartScaleRef.current = displayedScaleRef.current
     }
 
@@ -739,7 +764,24 @@ export default function PdfDocumentBlock({
       if (!distance || distance <= 0) return
 
       if (!pinchTouchActiveRef.current) {
-        if (Math.abs(distance - pinchStartDistanceRef.current) < PINCH_ACTIVATION_PX_BLOCK) return
+        if (isStylusTouchBlock(event.touches)) {
+          pinchCandidateRef.current = false
+          return
+        }
+        /* A pinch spreads or closes more than the fingers travel together.
+           Two fingers scrolling drift apart or together by a few dozen px
+           over a long drag, and that alone used to zoom (2026-12-16, iPad):
+           the spread is now weighed against the travel, and a drag that has
+           clearly become a scroll stays one until the fingers lift. */
+        const spread = Math.abs(distance - pinchStartDistanceRef.current)
+        const midX = (event.touches[0].clientX + event.touches[1].clientX) / 2
+        const midY = (event.touches[0].clientY + event.touches[1].clientY) / 2
+        const travel = Math.hypot(midX - pinchStartMidRef.current.x, midY - pinchStartMidRef.current.y)
+        if (travel >= PINCH_SCROLL_TRAVEL_PX_BLOCK && spread < travel * PINCH_SPREAD_OVER_TRAVEL_BLOCK) {
+          pinchCandidateRef.current = false
+          return
+        }
+        if (spread < PINCH_ACTIVATION_PX_BLOCK || spread < travel * PINCH_SPREAD_OVER_TRAVEL_BLOCK) return
         activatePinchBlock(event.touches)
       }
 
@@ -912,6 +954,20 @@ export default function PdfDocumentBlock({
       if (!Number.isFinite(event.deltaY) || event.deltaY === 0) return
       event.preventDefault()
 
+      /* Not zooming yet: wait for the pinch to mean it. Its travel so far is
+         applied in one step once it does, so nothing is lost. */
+      let deltaY = event.deltaY
+      if (!zoomAnchorRef.current) {
+        const intent = pinchIntentRef.current
+        const now = performance.now()
+        if (now - intent.lastAt > TRACKPAD_PINCH_GAP_MS_BLOCK) intent.travel = 0
+        intent.lastAt = now
+        intent.travel += event.deltaY
+        if (Math.abs(intent.travel) < TRACKPAD_PINCH_ACTIVATION_DELTA_BLOCK) return
+        deltaY = intent.travel
+        intent.travel = 0
+      }
+
       const currentInteractiveScale = pendingScaleRef.current ?? displayedScaleRef.current
 
       /* First wheel tick of a burst establishes the anchor; later ticks keep
@@ -929,7 +985,7 @@ export default function PdfDocumentBlock({
         setScale(currentInteractiveScale)
       }
 
-      const zoomMultiplier = Math.exp(-event.deltaY * TRACKPAD_ZOOM_SENSITIVITY_BLOCK)
+      const zoomMultiplier = Math.exp(-deltaY * TRACKPAD_ZOOM_SENSITIVITY_BLOCK)
       const nextScale = normalizeScaleBlock(currentInteractiveScale * zoomMultiplier)
       if (Math.abs(currentInteractiveScale - nextScale) < 0.01) return
 
@@ -1097,9 +1153,6 @@ export default function PdfDocumentBlock({
     if (el) el.scrollIntoView({ behavior: immediate ? 'auto' : 'smooth', block: 'start' })
   }, [])
 
-  /* The notebook: this document's marks, beside the page. */
-  const [notebookOpen, setNotebookOpen] = useState(false)
-
   /* "Open at this mark", from the Reading tab. Taken when the document has
      its pages, and heard directly when this reader is already open. */
   useEffect(() => {
@@ -1121,9 +1174,12 @@ export default function PdfDocumentBlock({
   const currentChapterPage = chapterProgress?.startPage ?? null
   const chapterEntries = useMemo<ContextMenuEntryBlock[]>(() => chapterStarts.map((start, index) => {
     const length = (chapterStarts[index + 1]?.page ?? numPages + 1) - start.page
+    const { number, title } = splitChapterTitleBlock(start.title)
     return {
       key: `${start.page}`,
-      label: `${start.title || `Page ${start.page}`} · ${length} ${length === 1 ? 'page' : 'pages'}`,
+      lead: number ?? undefined,
+      label: title || `Page ${start.page}`,
+      detail: `${length} ${length === 1 ? 'p' : 'pp'}`,
       checked: start.page === currentChapterPage,
       onClick: () => { setPageNumber(start.page); scrollToPage(start.page) },
     }
@@ -1191,6 +1247,13 @@ export default function PdfDocumentBlock({
   }, [commitManualScaleBlock])
 
   const applyZoomModeBlock = useCallback((mode: PdfZoomModeBlock) => {
+    /* Hold the place being read, as the zoom buttons do. Without this the
+       raw scroll offset was kept across the new page size, which is a
+       different page at another zoom (2026-12-16). */
+    const viewport = viewportRef.current
+    if (viewport && mode !== zoomModeRef.current) {
+      pendingPageAnchorRef.current = capturePageAnchorBlock(viewport.clientWidth / 2, viewport.clientHeight / 2)
+    }
     pendingScaleRef.current = null
     clearPreviewTransformBlock()
     zoomModeRef.current = mode
@@ -1466,32 +1529,16 @@ export default function PdfDocumentBlock({
 
   /* Focus mode, mirroring the Excalidraw one: the reader takes the whole
      window as `fixed inset-0`, the native iOS chrome leaves, and the toolbar
-     becomes an overlay that hides as you read.
+     floats over the page as a pill.
 
-     The first attempt auto-hid the toolbar in place and reserved its height
-     with padding — which hid the controls and kept the empty strip, spending
-     the space and getting nothing. An overlay over a full-bleed page is the
-     only version where hiding the bar actually returns the pixels. */
-  const [focusMode, setFocusMode] = useState(false)
-  /* Only focus mode auto-hides the pill. With the header merely hidden the
-     pill stays put: it is the only chrome left, and reaching for it should
-     never first require a scroll-up. */
-  const autoHideChrome = focusMode
-  const { chromeVisible, toggleChrome } = useReaderChromeVisibilityBlock({
+     The pill stays put while you scroll (2026-12-13; it used to hide): it is
+     the only chrome left, and reaching for it should never first require a
+     scroll-up. Only the page scrubber along the bottom comes and goes. */
+  const { focusMode, toggleFocusMode } = useReaderFocusModeBlock({ darkPage: paperTheme === 'night' })
+  const { chromeVisible: scrubberVisible, toggleChrome: toggleScrubber } = useReaderChromeVisibilityBlock({
     scrollRef: viewportRef,
-    enabled: autoHideChrome && !loading && error === null,
+    enabled: focusMode && !loading && error === null,
   })
-
-  useNativeChromeImmersionBlock(focusMode)
-
-  useEffect(() => {
-    if (!focusMode) return
-    const onKeyDownBlock = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setFocusMode(false)
-    }
-    window.addEventListener('keydown', onKeyDownBlock)
-    return () => window.removeEventListener('keydown', onKeyDownBlock)
-  }, [focusMode])
 
   const applyPaperThemeBlock = useCallback((next: PdfPaperThemeBlock) => {
     setPaperTheme(next)
@@ -1561,7 +1608,7 @@ export default function PdfDocumentBlock({
         </Button>
         <PdfToolbarMenuBlock
           title="Zoom"
-          className="min-w-[4.5rem] px-2 text-[13px] font-medium tabular-nums"
+          className="min-w-[4.5rem] px-2 text-body font-medium tabular-nums"
           label={`${(displayedScale * 100).toFixed(0)}%`}
           entries={[
             {
@@ -1597,29 +1644,8 @@ export default function PdfDocumentBlock({
 
         <div className="mx-1.5 h-4 w-px shrink-0 bg-border/60" />
 
-        <PdfToolbarMenuBlock
-          title="Paper tone"
-          className="px-2.5 text-[13px] font-medium"
-          label={(
-            <span className="flex items-center gap-2">
-              {/* A tiny sheet in the current tone, so the control shows the
-                  paper rather than only naming it. */}
-              <span
-                aria-hidden="true"
-                className="h-[14px] w-[11px] rounded-[2px] ring-1 ring-inset ring-black/15 dark:ring-white/20"
-                style={{ background: PDF_PAPER_THEME_BACKGROUNDS_BLOCK[paperTheme] }}
-              />
-              {PDF_PAPER_THEME_LABELS_BLOCK[paperTheme]}
-            </span>
-          )}
-          entries={PDF_PAPER_THEMES_BLOCK.map((theme) => ({
-            key: theme,
-            label: PDF_PAPER_THEME_LABELS_BLOCK[theme],
-            checked: paperTheme === theme,
-            onClick: () => applyPaperThemeBlock(theme),
-          }))}
-        />
-        <PdfMarkSettingsBlock style={markStyle} onChange={applyMarkStyleBlock} className="px-2.5" />
+        <ReaderPaperMenuBlock value={paperTheme} onChange={applyPaperThemeBlock} />
+        <PdfMarkSettingsBlock style={markStyle} onChange={applyMarkStyleBlock} />
         <Button
           type="button"
           variant="ghost"
@@ -1632,24 +1658,12 @@ export default function PdfDocumentBlock({
           <Undo2 className="h-4 w-4" strokeWidth={1.75} />
         </Button>
 
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className={cn('w-8 border border-transparent px-0', notebookOpen && 'bg-muted')}
-          onClick={() => setNotebookOpen((open) => !open)}
-          aria-pressed={notebookOpen}
-          title="Marks in this document"
-        >
-          <ListChecks className="h-4 w-4" strokeWidth={1.75} />
-        </Button>
-
         {/* A mark is journalled on this device the moment it is made, so
             "pending" is never "at risk". A failed vault write is still worth
             saying out loud: until it lands, other devices cannot see the mark. */}
         {markSaveState === 'failed' && (
           <span
-            className="shrink-0 px-1 text-[11px] text-destructive"
+            className="shrink-0 px-1 text-caption text-destructive"
             title="Your marks are kept on this device and will be written to the vault when it can be reached."
           >
             Marks not synced
@@ -1658,20 +1672,11 @@ export default function PdfDocumentBlock({
 
         <div className="mx-1.5 h-4 w-px shrink-0 bg-border/60" />
 
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="w-8 border border-transparent px-0"
-          onClick={() => setFocusMode((prev) => !prev)}
-          title={focusMode ? 'Leave focus mode (Esc)' : 'Focus mode — full screen reading'}
-        >
-          {focusMode ? <Minimize2 className="h-4 w-4" strokeWidth={1.75} /> : <Maximize2 className="h-4 w-4" strokeWidth={1.75} />}
-        </Button>
+        <ReaderFocusButtonBlock focusMode={focusMode} onToggle={toggleFocusMode} />
     </>
   )
 
-  const docked = toolbarHost !== null && !autoHideChrome
+  const docked = toolbarHost !== null && !focusMode
 
   /* Link peeks and jumps. Hovering a citation or figure reference shows a crop
      of where it points (PdfLinkPeekBlock); clicking jumps there and leaves a
@@ -1795,7 +1800,7 @@ export default function PdfDocumentBlock({
            alone. Dark mode gets a near-black desk with the sheets left white,
            which is also what Preview does — a dark *page* is the Night paper
            tone's job, not the surround's. */
-        'bg-white dark:bg-[#1c1c1e]',
+        'bg-white dark:bg-card',
         /* No background here: the root already paints the reading surround, and
            `bg-background` is a light grey in this theme, so focus mode was
            turning the white desk grey. */
@@ -1815,9 +1820,7 @@ export default function PdfDocumentBlock({
           the controls sit over the desk, not in a strip above it. The page
           column is padded to clear it at the top and scrolls under it after.
 
-          In focus mode it auto-hides on scroll-down and comes back on
-          scroll-up — the same state machine the iOS reader uses. Otherwise
-          it stays visible. */}
+          It never hides, in focus mode or out of it. */}
       {docked ? createPortal(
         <div className="flex items-center gap-0.5 [&_button]:h-8 [&_button]:rounded-full">
           {toolbarControls}
@@ -1826,11 +1829,8 @@ export default function PdfDocumentBlock({
       ) : (
       <div
         className={cn(
-          'absolute left-1/2 z-20 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-0.5 overflow-x-auto rounded-full border border-border/60 bg-background/85 px-1.5 py-1 shadow-[0_6px_24px_-8px_rgba(0,0,0,0.18)] backdrop-blur-xl [scrollbar-width:none]',
-          'transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]',
-          'dark:bg-[#2a2a2d]/85 dark:shadow-[0_6px_24px_-8px_rgba(0,0,0,0.6)]',
+          'absolute left-1/2 z-20 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-0.5 overflow-x-auto rounded-full border border-border/60 bg-glass/85 px-1.5 py-1 shadow-float backdrop-blur-xl [scrollbar-width:none]',
           electronRuntime && '[-webkit-app-region:no-drag]',
-          autoHideChrome && !chromeVisible && 'pointer-events-none -translate-y-[calc(100%+1rem)] opacity-0',
           '[&_button]:h-8 [&_button]:rounded-full',
         )}
         style={{
@@ -1863,17 +1863,16 @@ export default function PdfDocumentBlock({
              by the parent instead, where the transform cannot reach it. */
           'bg-transparent',
           /* The padding is only the top of the scroll: after the first
-             screen the pages run under the pill, which is what lets hiding
-             it give the pixels back. */
+             screen the pages run under the pill. */
         )}
         style={{
           touchAction: 'pan-x pan-y',
           ...(docked ? { paddingTop: topInset + 12, scrollPaddingTop: topInset + 12 } : null),
         }}
-        /* A tap on the page brings the chrome back, the way every native
+        /* A tap on the page brings the scrubber back, the way every native
            reader behaves. Only while immersive — on desktop a click in the
            page is a selection gesture, not a chrome gesture. */
-        onClick={focusMode ? toggleChrome : undefined}
+        onClick={focusMode ? toggleScrubber : undefined}
       >
         {loading && (
           <div className="flex h-full min-h-[200px] items-center justify-center text-sm text-muted-foreground">
@@ -1883,7 +1882,7 @@ export default function PdfDocumentBlock({
         )}
 
         {!loading && error && (
-          <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+          <div className="rounded-lg border border-destructive-vivid/40 bg-destructive-vivid/10 p-3 text-sm text-destructive-strong">
             {error}
           </div>
         )}
@@ -1977,7 +1976,7 @@ export default function PdfDocumentBlock({
                          as a page that failed rather than one that has not been
                          drawn yet — and while scrolling that is the majority of
                          what you see. */
-                      className="bg-white shadow-[0_1px_6px_rgba(0,0,0,0.20)] dark:bg-[#232326] dark:shadow-[0_1px_6px_rgba(0,0,0,0.6)]"
+                      className="bg-white shadow-page dark:bg-card"
                     />
                   )}
                 </div>
@@ -1987,25 +1986,11 @@ export default function PdfDocumentBlock({
           </div>
         )}
         {!loading && !error && electronRuntime && fileSizeBytes !== null && fileSizeBytes >= LARGE_PDF_BYTES_THRESHOLD_BLOCK && (
-          <p className="mx-auto mt-2 max-w-[40rem] text-center text-[11px] text-muted-foreground">
+          <p className="mx-auto mt-2 max-w-[40rem] text-center text-caption text-muted-foreground">
             Large PDF safety mode is active for Electron to reduce crash risk.
           </p>
         )}
       </div>
-
-      {notebookOpen && countsAsReading && (
-        <ReadingMarkListBlock
-          marks={marks}
-          topInset={topInset}
-          onClose={() => setNotebookOpen(false)}
-          onSelect={(entry) => {
-            const page = entry.mark.loc.page
-            if (!page) return
-            setPageNumber(page)
-            requestAnimationFrame(() => requestAnimationFrame(() => scrollToPage(page, true)))
-          }}
-        />
-      )}
 
       {selectionRect && (
         <ReadingMarkSelectionBarBlock
@@ -2074,8 +2059,7 @@ export default function PdfDocumentBlock({
       {backTarget && (
         <div
           className={cn(
-            'absolute left-1/2 z-20 flex -translate-x-1/2 items-center gap-0.5 rounded-full border border-border/60 bg-background/90 p-1 text-xs shadow-[0_6px_24px_-8px_rgba(0,0,0,0.18)] backdrop-blur-xl',
-            'dark:bg-[#2a2a2d]/90',
+            'absolute left-1/2 z-20 flex -translate-x-1/2 items-center gap-0.5 rounded-full border border-border/60 bg-glass/90 p-1 text-xs shadow-float backdrop-blur-xl',
             focusMode ? 'bottom-20' : 'bottom-5',
           )}
         >
@@ -2105,7 +2089,7 @@ export default function PdfDocumentBlock({
         <PdfPageScrubberBlock
           pageNumber={pageNumber}
           numPages={numPages}
-          visible={chromeVisible}
+          visible={scrubberVisible}
           onSeek={(page, immediate) => { setPageNumber(page); scrollToPage(page, immediate) }}
         />
       )}

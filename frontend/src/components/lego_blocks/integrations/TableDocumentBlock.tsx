@@ -942,7 +942,7 @@ function TableDocumentBlock({
                 onClick={() => setActiveSheetBlock(sheet.id)}
                 className={cn(
                   'rounded px-2 py-1 text-xs',
-                  draft.activeSheetId === sheet.id ? 'bg-primary text-primary-foreground' : 'border border-border/70 bg-background hover:bg-muted',
+                  draft.activeSheetId === sheet.id ? 'bg-raised font-semibold text-foreground shadow-picked' : 'border border-border/70 bg-background hover:bg-muted',
                 )}
               >
                 {sheet.name}
@@ -1008,7 +1008,7 @@ function TableDocumentBlock({
                       className="flex w-full items-center justify-between gap-3 border-b border-border/40 px-2.5 py-2 text-left text-xs last:border-b-0 hover:bg-muted/60"
                     >
                       <span className="min-w-0 truncate">{item.name}</span>
-                      <span className="shrink-0 text-[10px] text-muted-foreground">{item.id.slice(0, 8)}</span>
+                      <span className="shrink-0 text-micro text-muted-foreground">{item.id.slice(0, 8)}</span>
                     </button>
                   ))}
                 </div>
@@ -1016,13 +1016,13 @@ function TableDocumentBlock({
             )}
 
             {googlePickerError && (
-              <div className="rounded-md border border-destructive/30 bg-destructive/10 px-2.5 py-2 text-xs text-destructive">
+              <div className="rounded-md border border-destructive-vivid/30 bg-destructive-vivid/10 px-2.5 py-2 text-xs text-destructive-strong">
                 {googlePickerError}
               </div>
             )}
 
             {!hasGoogleConnection && (
-              <div className="text-[11px] text-muted-foreground">
+              <div className="text-caption text-muted-foreground">
                 Connect Google in Settings {'>'} Google Docs and Sheets only if you want Drive picker. Opening/editing sheets does not require OAuth setup here.
               </div>
             )}
@@ -1129,7 +1129,7 @@ function TableDocumentBlock({
       {(saveError || successMessage || conflict) && (
         <div className="border-t border-border/50 px-5 py-2.5 text-sm">
           {saveError && <div className="text-destructive">{saveError}</div>}
-          {successMessage && <div className="text-emerald-700 dark:text-emerald-300">{successMessage}</div>}
+          {successMessage && <div className="text-success">{successMessage}</div>}
           {conflict && (
             <button
               type="button"

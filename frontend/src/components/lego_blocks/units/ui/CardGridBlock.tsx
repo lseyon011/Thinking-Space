@@ -47,11 +47,11 @@ export function InfoCardBlock({
       {media && <div className="overflow-hidden border-b border-border/60">{media}</div>}
       <div className="flex flex-1 flex-col gap-1.5 p-3.5">
         <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0 text-[14px] font-medium leading-snug text-foreground">{title}</div>
+          <div className="min-w-0 text-reading font-medium leading-snug text-foreground">{title}</div>
           {badge && <div className="shrink-0">{badge}</div>}
         </div>
-        {description && <div className="line-clamp-3 text-[13px] leading-relaxed text-muted-foreground">{description}</div>}
-        {footer && <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1 pt-2 text-[12px] text-muted-foreground">{footer}</div>}
+        {description && <div className="line-clamp-3 text-body leading-relaxed text-muted-foreground">{description}</div>}
+        {footer && <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1 pt-2 text-label text-muted-foreground">{footer}</div>}
       </div>
     </>
   )
@@ -72,12 +72,12 @@ export function InfoCardBlock({
 }
 
 const MARK_TINTS = [
-  'bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-200',
-  'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-200',
-  'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-200',
-  'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-200',
-  'bg-violet-100 text-violet-700 dark:bg-violet-500/20 dark:text-violet-200',
-  'bg-teal-100 text-teal-700 dark:bg-teal-500/20 dark:text-teal-200',
+  'bg-info-vivid/15 text-link',
+  'bg-success-vivid/10 text-success-strong',
+  'bg-warning-vivid/10 text-warning-strong',
+  'bg-destructive-vivid/10 text-destructive-strong',
+  'bg-tone-violet-vivid/15 text-tone-violet',
+  'bg-tone-teal-vivid/15 text-tone-teal',
 ]
 
 /**

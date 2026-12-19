@@ -20,7 +20,7 @@ Code architecture follows lego blocks + orchestrators: reusable primitives in co
 - Reparent by updating YAML `parent` fields in affected files + syncing IndexedDB.
 - Add conflict-safe saves for thought editing (`mtime`/hash checks).
 - Avoid destructive migrations without rollback/recovery path.
-- No backend dependency for core features.
+- No backend: the Python one was removed (2026-12-18), and nothing may bring a server back for a feature.
 
 ## Frontend Architecture Contract
 
@@ -56,7 +56,7 @@ Code architecture follows lego blocks + orchestrators: reusable primitives in co
   "no barrels"). It is the only app import a personal tab may use. Everything it exports has
   an entry in `docs/personal-tabs/KIT.md`; `frontend/tests/kitCatalog.test.ts` keeps the two
   the same list.
-- A personal tab (`frontend/src/personal_extension/my-tabs/<id>/`, `starter-tabs/<id>/`) is one
+- A personal tab (`frontend/src/personal_extension/my-tabs/<id>/`, `starter-tabs/<id>/`, and the owner's `thinkingspace-personal/tabs/<id>/`) is one
   folder, found on disk (`personalTabsBlock.ts`). Adding one edits no file outside its folder.
   It imports only the kit, `react`, `lucide-react` and its own files, and keeps data only
   through the kit's data hooks. `npm run tabs:check` (`frontend/scripts/personal-tabs-check.mjs`)
@@ -82,6 +82,14 @@ Code architecture follows lego blocks + orchestrators: reusable primitives in co
 - Do not write a function that only forwards its arguments to one block and returns the result (`export function saveXOrch(x) { return saveXBlock(x) }`), nor a second name for a block (`export const xOrch = xBlock`). Import the block. If the call later gains a second step, write the orchestrator then.
 - A direct import must not pull a heavy library into startup or into opening a note ([STARTUP-PERFORMANCE.md](STARTUP-PERFORMANCE.md)).
 - Caution: keep service orchestrators thin. Move shared algorithms, scanners, adapters, and transformation logic into service lego blocks.
+
+## File Size
+
+- A source file (`.ts`, `.tsx`, `.css` in `frontend/src` and `frontend/electron/src`) stays at or under 1,000 lines. A longer one cannot be read in one go, so people and agents change it from a part of it.
+- The files already over that may shrink, never grow. `frontend/tests/fileSize.test.ts`, part of `npm run check`, compares each with its number in `frontend/tests/fileSizeBaseline.json`.
+- **It says a file is too long:** move a part with one job into its own block, hook or orchestrator. Do not raise the number, and do not cut a file in two at an arbitrary line.
+- **It says a file got shorter:** run `npm run size:tighten` in `frontend/` and commit the baseline. It refuses to save a higher number.
+- `npm run size` lists the files over the limit. Private folders are not counted; they are separate repositories.
 
 ## Orchestrator Template Rule
 

@@ -35,7 +35,7 @@ export default function HomeTileBlock({
           repeated mark on the screen, and a card this size already reads as
           something to tap. */}
       <span className="flex h-4 items-center justify-between gap-2">
-        <span className="truncate text-[11px] font-medium uppercase tracking-[0.12em] text-muted-foreground/60">
+        <span className="truncate text-caption font-medium uppercase tracking-[0.12em] text-muted-foreground/60">
           {label}
         </span>
         {accessory}
@@ -54,10 +54,10 @@ export const HOME_TILE_SHADOW_BLOCK = '0 1px 2px rgba(20,20,24,0.04), 0 10px 28p
 export function HomeTileFigureBlock({ figure, line }: { figure: ReactNode; line: ReactNode }) {
   return (
     <>
-      <span className="mt-4 block text-[28px] font-semibold leading-none tracking-[-0.03em] tabular-nums text-foreground">
+      <span className="mt-4 block text-display font-semibold leading-none tracking-[-0.03em] tabular-nums text-foreground">
         {figure}
       </span>
-      <span className="mt-2.5 block truncate text-[13px] text-muted-foreground">{line}</span>
+      <span className="mt-2.5 block truncate text-body text-muted-foreground">{line}</span>
     </>
   )
 }

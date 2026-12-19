@@ -5,6 +5,7 @@ import {
   formatUpdatedAgoBlock,
   type AiLimitsProviderBlock,
 } from '@/services/lego_blocks/units/aiLimitsModelBlock'
+import { weekUsedNoteBlock } from '@/services/lego_blocks/units/aiPlanUsageHistoryBlock'
 
 interface AiLimitsStripBlockProps {
   /** The one provider to show. The section's toggle picks it and names it. */
@@ -23,6 +24,12 @@ interface AiLimitsStripBlockProps {
   onConnectClaude: () => Promise<boolean>
   /** Undo for the Connect button. */
   onDisconnectClaude: () => Promise<boolean>
+  /**
+   * Points of the weekly limit used in the current week, every movement added
+   * up, when the history has them. Past the meter's own figure only when the
+   * meter was wiped early and filled again.
+   */
+  weekUsedPct?: number | null
 }
 
 // The host card's own text colours, so the strip follows whatever surface it
@@ -50,6 +57,7 @@ export default function AiLimitsStripBlock({
   statusLineMode,
   onConnectClaude,
   onDisconnectClaude,
+  weekUsedPct = null,
 }: AiLimitsStripBlockProps) {
   const { hostRef, isDark } = useDarkModeClassBlock()
   const heading = HEADING_COLOR_BLOCK
@@ -60,6 +68,7 @@ export default function AiLimitsStripBlock({
   // hours old.
   const asOf =
     provider.asOfMs != null ? `as of ${formatUpdatedAgoBlock(provider.asOfMs, nowMs)}` : null
+  const weekNote = weekUsedNoteBlock(weekUsedPct, provider.weekly?.usedPercent)
 
   return (
     <div ref={hostRef} role="group" aria-label={`${provider.label} usage limits`}>
@@ -92,6 +101,7 @@ export default function AiLimitsStripBlock({
               // On the week's caption line: the right-hand half, so the note
               // lands in the section's top-right corner.
               trailing={kind === 'weekly' ? asOf : null}
+              note={kind === 'weekly' ? weekNote : null}
             />
           ))}
         </div>
@@ -168,7 +178,7 @@ function ConnectInviteBlock({
 
   if (providerId !== 'claude') {
     return (
-      <p className="text-[11px]" style={{ color: muted }}>
+      <p className="text-caption" style={{ color: muted }}>
         Start Codex once to show limits
       </p>
     )
@@ -192,7 +202,7 @@ function ConnectInviteBlock({
   // publishes its limits with the first reply of a session.
   if (statusLineMode === 'ours' && !failed) {
     return (
-      <p className="text-[11px] leading-snug" style={{ color: muted }}>
+      <p className="text-caption leading-snug" style={{ color: muted }}>
         Connected. Send a message in Claude Code and your limits appear here.{' '}
         <button
           type="button"
@@ -221,7 +231,7 @@ function ConnectInviteBlock({
     }
     return (
       <div className="max-w-xl space-y-1.5">
-        <p className="text-[11px] leading-snug" style={{ color: muted }}>
+        <p className="text-caption leading-snug" style={{ color: muted }}>
           Thinking Space could not change Claude Code's settings file, so nothing was changed. Run
           this in Claude Code instead:
         </p>
@@ -229,7 +239,7 @@ function ConnectInviteBlock({
           type="button"
           onClick={copyCommand}
           title="Copy this command"
-          className="w-full rounded break-all px-2 py-1 text-left font-mono text-[10.5px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current"
+          className="w-full rounded break-all px-2 py-1 text-left font-mono text-micro transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current"
           style={{
             color: heading,
             background: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(28,25,23,0.05)',
@@ -237,7 +247,7 @@ function ConnectInviteBlock({
         >
           {command}
         </button>
-        <p className="text-[10.5px]" style={{ color: muted }}>
+        <p className="text-micro" style={{ color: muted }}>
           {copied ? 'Copied' : 'Click to copy · then send one message'}
         </p>
       </div>
@@ -246,7 +256,7 @@ function ConnectInviteBlock({
 
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-      <p className="max-w-md text-[11px] leading-snug" style={{ color: muted }}>
+      <p className="max-w-md text-caption leading-snug" style={{ color: muted }}>
         {statusLineMode === 'theirs'
           ? 'See your Claude session and weekly limits here. Connecting adds usage sharing to the status line you already have in Claude Code; what it shows stays exactly as it is.'
           : "See your Claude session and weekly limits here. Connecting adds a status line to Claude Code's settings."}
@@ -255,7 +265,7 @@ function ConnectInviteBlock({
         type="button"
         disabled={busy}
         onClick={() => run(onConnect)}
-        className="shrink-0 rounded-md px-3 py-1.5 text-[11px] font-medium leading-none transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current disabled:opacity-50"
+        className="shrink-0 rounded-md px-3 py-1.5 text-caption font-medium leading-none transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current disabled:opacity-50"
         style={{
           color: heading,
           background: isDark ? 'rgba(255,255,255,0.10)' : 'rgba(28,25,23,0.07)',

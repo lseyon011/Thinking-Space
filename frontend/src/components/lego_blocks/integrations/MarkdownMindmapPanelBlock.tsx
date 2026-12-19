@@ -415,12 +415,12 @@ export default function MarkdownMindmapPanelBlock({
         </div>
 
         {mindmapError && (
-          <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+          <div className="rounded-lg border border-destructive-vivid/30 bg-destructive-vivid/10 px-3 py-2 text-sm text-destructive-strong">
             {mindmapError}
           </div>
         )}
         {mindmapMessage && (
-          <div className="rounded-lg border border-emerald-200 dark:border-emerald-500/45 bg-emerald-50 dark:bg-emerald-500/20 px-3 py-2 text-sm text-emerald-700 dark:text-emerald-300">
+          <div className="rounded-lg border border-success-vivid/30 bg-success-vivid/10 px-3 py-2 text-sm text-success-strong">
             {mindmapMessage}
           </div>
         )}

@@ -1,3 +1,20 @@
+import plugin from 'tailwindcss/plugin'
+
+/* Focus rings only while someone moves around with the keyboard, not at any
+   key press (keyboardNavBlock.ts). Text fields always show theirs. `:where`
+   adds no specificity, so overrides keep working. */
+const KEYS = ':where(:root[data-keyboard-nav])'
+const TEXT_FIELD = ':where(input, textarea, select, [contenteditable])'
+
+/* A tone's four steps (index.css): bg-info-vivid, text-tone-violet, ... */
+const tone = (name) => ({
+  DEFAULT: `hsl(var(--${name}) / <alpha-value>)`,
+  strong: `hsl(var(--${name}-strong) / <alpha-value>)`,
+  vivid: `hsl(var(--${name}-vivid) / <alpha-value>)`,
+  solid: `hsl(var(--${name}-solid) / <alpha-value>)`,
+})
+const colour = (name) => `hsl(var(--${name}) / <alpha-value>)`
+
 /** @type {import('tailwindcss').Config} */
 export default {
   darkMode: ["class"],
@@ -44,13 +61,99 @@ export default {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
         },
+        destructive: {
+          ...tone('destructive'),
+          foreground: "hsl(var(--destructive-foreground))",
+        },
+        success: {
+          ...tone('success'),
+          foreground: "hsl(var(--success-foreground))",
+        },
+        warning: {
+          ...tone('warning'),
+          foreground: "hsl(var(--warning-foreground))",
+        },
+        info: tone('info'),
+        /* A link is the info tone by another name: text-link. */
+        link: colour('info'),
+        /* Categories (a project, a tag, a chart series): the hue says which, not how it went. */
+        tone: {
+          blue: tone('tone-blue'),
+          indigo: tone('tone-indigo'),
+          violet: tone('tone-violet'),
+          fuchsia: tone('tone-fuchsia'),
+          rose: tone('tone-rose'),
+          orange: tone('tone-orange'),
+          lime: tone('tone-lime'),
+          teal: tone('tone-teal'),
+          cyan: tone('tone-cyan'),
+          brown: tone('tone-brown'),
+          slate: tone('tone-slate'),
+        },
+        /* What is selected: units/ui/selectedStyleBlock.ts. */
+        selected: { quiet: colour('selected-quiet'), 'accent-icon': 'var(--selected-accent-icon)', 'accent-solid': 'var(--selected-accent-solid)', 'accent-digit': 'var(--selected-accent-digit)' },
+        sheet: colour('sheet'),
+        popover: colour('popover'),
+        ground: colour('ground'),
+        band: colour('band'),
+        raised: colour('raised'),
+        tile: colour('tile'),
+        glass: colour('glass'),
+        ink: { DEFAULT: colour('ink'), foreground: colour('ink-foreground') },
+      },
+      /* The type scale (docs/contracts/UI-STYLES.md). Steps are the pixel
+         sizes the app used most, so moving text-[11px] to text-caption keeps
+         the look. Size only: line height stays as each place sets it. */
+      fontSize: {
+        mini: "7px",
+        nano: "9px",
+        micro: "10px",
+        caption: "11px",
+        label: "12px",
+        body: "13px",
+        reading: "14px",
+        title: "15px",
+        lead: "16px",
+        section: "17px",
+        heading: "20px",
+        page: "24px",
+        display: "26px",
+        hero: "40px",
+      },
+      boxShadow: {
+        hairline: "var(--shadow-hairline)",
+        edge: "var(--shadow-edge)",
+        float: "var(--shadow-float)",
+        modal: "var(--shadow-modal)",
+        lift: "var(--shadow-lift)",
+        page: "var(--shadow-page)",
+        knob: "var(--shadow-knob)",
+        swatch: "var(--shadow-swatch)",
+        "inset-top": "var(--shadow-inset-top)",
+        "inset-both": "var(--shadow-inset-both)",
+        menu: "var(--shadow-menu)",
+        halo: "var(--shadow-halo)",
+        book: "var(--shadow-book)",
+        picked: "var(--shadow-picked)",
+        "picked-row": "var(--shadow-picked-row)",
+        "drop-before": "var(--shadow-drop-before)",
+        "drop-after": "var(--shadow-drop-after)",
       },
       borderRadius: {
         lg: "var(--radius)",
         md: "calc(var(--radius) - 2px)",
         sm: "calc(var(--radius) - 4px)",
+        /* By what a thing is (docs/contracts/UI-STYLES.md): what lies inside has the smaller corner. */
+        control: "calc(var(--radius) - 2px)",
+        panel: "calc(var(--radius) + 2px)",
+        dialog: "calc(var(--radius) + 6px)",
       },
     },
   },
-  plugins: [],
+  plugins: [
+    plugin(({ addVariant }) => {
+      addVariant('focus-visible', [`${KEYS} &:focus-visible`, `&${TEXT_FIELD}:focus-visible`])
+      addVariant('group-focus-visible', `${KEYS} :merge(.group):focus-visible &`)
+    }),
+  ],
 }

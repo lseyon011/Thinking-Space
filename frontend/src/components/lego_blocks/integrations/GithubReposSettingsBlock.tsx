@@ -61,13 +61,13 @@ export default function GithubReposSettingsBlock() {
       description={state?.desktop
         ? 'The GitHub repos your linked code folders were cloned from. A folder on this Mac is always read first. GitHub stands in when its drive is not mounted, and is how your other devices read the same code.'
         : 'Code repos this device reads from GitHub, so records can open their code and runs here. Repos linked as folders on your Mac appear on their own.'}
-      footnote="Read only, and only from api.github.com. Files show as text inside the app and nothing in them is ever run. Hidden files and likely secrets are never read or shown. The list of repos is shared between your devices. The token is not: each device keeps its own, and it is never written to the vault. Use a fine-grained token with read-only Contents access to just these repos."
+      footnote="Read only, and only from api.github.com. Files show as text inside the app and nothing in them is ever run. Hidden files and likely secrets are never read or shown. The list of repos is shared between your devices. The token is not: each device keeps its own, and it is never written to the vault. Use a fine-grained token with read-only Contents access to just these repos. One exception to read only: if you keep conversations in a repo of your own called threads, give the token Issues read and write there, and a tab can post in it."
     >
       <SettingsRowBlock
         stacked
         label="Access token"
         description={error && errorAt === 'token'
-          ? <span className="text-red-600 dark:text-red-400">{error}</span>
+          ? <span className="text-destructive">{error}</span>
           : saved ? `A token is saved${state?.token.hint ? ` (${state.token.hint})` : ''}. Removing it also deletes what was downloaded.` : 'Paste a GitHub token that can read the repos.'}
       >
         <div className="flex items-center gap-2">
@@ -94,7 +94,7 @@ export default function GithubReposSettingsBlock() {
           description={(
             <>
               {`${repo.branch} · ${repo.auto ? 'from a linked folder on your Mac' : 'added by hand'} · ${held(repo)}${repo.problem ? ` · ${repo.problem}` : ''}`}
-              {error && errorAt === repo.id && <span className="block text-red-600 dark:text-red-400">{error}</span>}
+              {error && errorAt === repo.id && <span className="block text-destructive">{error}</span>}
             </>
           )}
           control={(
@@ -108,7 +108,7 @@ export default function GithubReposSettingsBlock() {
       <SettingsRowBlock
         stacked
         label="Add another repo"
-        description={error && errorAt === null ? <span className="text-red-600 dark:text-red-400">{error}</span> : 'For a repo that is not a linked folder on your Mac. Its owner and name; leave the branch empty for the default one.'}
+        description={error && errorAt === null ? <span className="text-destructive">{error}</span> : 'For a repo that is not a linked folder on your Mac. Its owner and name; leave the branch empty for the default one.'}
       >
         <div className="flex flex-wrap items-center gap-2">
           <RepoTextFieldBlock ariaLabel="Repo, as owner/name" placeholder="owner/name" value={name} onChange={setName} className="min-w-0 flex-1" />

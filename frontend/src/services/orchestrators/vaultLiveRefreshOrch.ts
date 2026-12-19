@@ -2,20 +2,29 @@
  * Vault live refresh — keeps the IndexedDB cache in sync with external file
  * changes without requiring a manual refresh.
  *
- * Two signals feed a single debounced `smartSync` driver:
+ * Two signals feed one queue, worked through one item at a time:
  *  1. Window focus / document visibility — universal, fires when the user
- *     returns to Thinking Space after editing files elsewhere.
+ *     returns to Thinking Space after editing files elsewhere. Syncs the whole
+ *     vault: it is the net under #2, which can miss what iCloud brings in.
  *  2. Electron filesystem watcher (chokidar in the main process) — emits
- *     IPC events while the app is open, for true live updates.
+ *     IPC events while the app is open, for true live updates. Updates only the
+ *     files it named; the whole vault only when `syncChangedPaths` asks for it.
  *
  * Non-Electron platforms rely solely on #1.
+ *
+ * The app's own writes come back through the watcher too, and are let through on
+ * purpose: most saves do not update the cache themselves, so this is what indexes
+ * them. It cannot feed itself: `.thinking-space/` is not watched, and a note
+ * whose links were healed is not healed twice.
  */
 
+import { tellFailureBlock } from '@/services/lego_blocks/units/debugLogBlock'
+import { syncChangedPaths, type VaultPathChange } from './vaultChangedPathsSyncOrch'
 import { smartSync } from './vaultSyncOrch'
 import { isElectron } from '@/services/lego_blocks/integrations/fsBlock'
-import { wasRecentSelfWriteBlock } from '@/services/lego_blocks/units/selfWriteTrackerBlock'
+import { toVaultRelative } from '@/services/lego_blocks/integrations/vaultExternalChangeBlock'
 import { setManagedVaultGitignorePrefixes } from '@/services/lego_blocks/units/vaultGitignoreBlock'
-import { getSyncExcludedPathPrefixes } from '@/services/lego_blocks/units/vaultSyncExclusionsBlock'
+import { getStoredSyncExcludedPathPrefixes } from '@/services/lego_blocks/units/vaultSyncExclusionsBlock'
 
 type Trigger = 'focus' | 'visibility' | 'fs'
 
@@ -24,7 +33,7 @@ interface RefreshOptions {
   focusThrottleMs?: number
   /** Debounce (ms) for collapsing fs-event bursts. */
   fsDebounceMs?: number
-  /** Optional callback fired after each successful refresh. */
+  /** Called after each whole-vault sync that ran, not after an update of a few files. */
   onSynced?: (trigger: Trigger) => void
 }
 
@@ -36,12 +45,18 @@ export function startVaultLiveRefresh(
   const fsDebounceMs = options.fsDebounceMs ?? 800
   let lastFocusRunAt = 0
   let fsTimer: number | null = null
-  let inFlight = false
   let disposed = false
 
-  const run = async (trigger: Trigger, detail?: string) => {
-    if (disposed || inFlight) return
-    inFlight = true
+  // What is waiting. Nothing is dropped because a sync is running: the running
+  // one has already listed the vault, so it would not see the change.
+  const changedPaths = new Map<string, VaultPathChange>()
+  /** A reported path that is not under the vault root as this window knows it. */
+  let unplacedPath: string | null = null
+  let burstEnded = false
+  let vaultSyncWanted: { trigger: Trigger; detail?: string } | null = null
+  let working = false
+
+  const syncVault = async (trigger: Trigger, detail?: string) => {
     // One line per sync, naming what asked for it. A sync is a full vault walk
     // plus index writes, and "something is syncing every 12s all night" was
     // undiagnosable without this (2026-10-03).
@@ -50,10 +65,48 @@ export function startVaultLiveRefresh(
       await smartSync()
       options.onSynced?.(trigger)
     } catch (err) {
-      console.warn('[vaultLiveRefresh] sync failed', err)
-    } finally {
-      inFlight = false
+      tellFailureBlock('The vault could not be synced. Lists may be out of date; use Sync to try again.', err, 'Sync')
     }
+  }
+
+  const updateChangedPaths = async () => {
+    const changes = [...changedPaths.values()]
+    if (changes.length === 0) return
+    changedPaths.clear()
+    const last = changes[changes.length - 1]
+    const detail = `${last.kind} ${last.path}${changes.length > 1 ? ` (+${changes.length - 1})` : ''}`
+    try {
+      const outcome = await syncChangedPaths(changes)
+      if (outcome.status === 'needs-vault-sync') {
+        vaultSyncWanted ??= { trigger: 'fs', detail: `${detail}: ${outcome.reason}` }
+      } else if (outcome.changedSomething) {
+        console.info(`[vaultLiveRefresh] updated ${detail}`)
+      }
+    } catch (err) {
+      console.warn('[vaultLiveRefresh] update failed, syncing the vault instead', err)
+      vaultSyncWanted ??= { trigger: 'fs', detail }
+    }
+  }
+
+  const work = async () => {
+    if (working) return
+    working = true
+    while (!disposed && (burstEnded || vaultSyncWanted)) {
+      if (burstEnded) {
+        burstEnded = false
+        await updateChangedPaths()
+      } else if (vaultSyncWanted) {
+        const { trigger, detail } = vaultSyncWanted
+        vaultSyncWanted = null
+        await syncVault(trigger, detail)
+      }
+    }
+    working = false
+  }
+
+  const wantVaultSync = (trigger: Trigger, detail?: string) => {
+    vaultSyncWanted ??= { trigger, detail }
+    void work()
   }
 
   const onFocusOrVisible = (trigger: Trigger) => {
@@ -62,7 +115,7 @@ export function startVaultLiveRefresh(
     const now = Date.now()
     if (now - lastFocusRunAt < focusThrottleMs) return
     lastFocusRunAt = now
-    void run(trigger)
+    wantVaultSync(trigger)
   }
 
   const onWindowFocus = () => onFocusOrVisible('focus')
@@ -83,18 +136,22 @@ export function startVaultLiveRefresh(
       // like Webull. Fire-and-forget: this is best-effort — a missing entry
       // in .gitignore doesn't stop the app, and any writer error is already
       // swallowed inside setManagedVaultGitignorePrefixes.
-      void setManagedVaultGitignorePrefixes(getSyncExcludedPathPrefixes()).catch(() => undefined)
+      void setManagedVaultGitignorePrefixes(getStoredSyncExcludedPathPrefixes()).catch(() => undefined)
       unsubscribeFsWatch = window.electronAPI.onVaultWatchEvent((event) => {
-        // Suppress events caused by this app's own writes — every internal
-        // save (markdown editor, capability runner, auto-heal rewrites, etc.)
-        // already routes the new content through the in-process cache. The
-        // chokidar echo would otherwise re-walk the vault for nothing.
-        if (event?.path && wasRecentSelfWriteBlock(event.path)) return
+        const path = toVaultRelative(event.path, root)
+        if (path === null) {
+          unplacedPath = event.path
+        } else {
+          changedPaths.delete(path)
+          changedPaths.set(path, { kind: event.kind, path })
+        }
         if (fsTimer !== null) window.clearTimeout(fsTimer)
-        const detail = `${event?.kind ?? '?'} ${event?.path ?? '?'}`
         fsTimer = window.setTimeout(() => {
           fsTimer = null
-          void run('fs', detail)
+          burstEnded = true
+          if (unplacedPath !== null) vaultSyncWanted ??= { trigger: 'fs', detail: `outside ${root}: ${unplacedPath}` }
+          unplacedPath = null
+          void work()
         }, fsDebounceMs)
       })
     }

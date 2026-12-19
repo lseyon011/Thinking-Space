@@ -10,16 +10,14 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { cn } from '@/lib/utils'
+import { useHoverGoneBlock } from '@/components/lego_blocks/hooks/shared/useHoverGoneBlock'
+import { windowLeftSinceBlock } from '@/services/lego_blocks/units/hoverGoneBlock'
 import { deviceCanHoverBlock } from '@/services/lego_blocks/units/hoverCapabilityBlock'
 
 // The app's hover tooltip: a dark card anchored to the *cursor*, not to the
-// trigger's box. That distinction is the whole reason this exists — the explorer
-// row it was built for is full-width, so a box-anchored tooltip would fling
-// itself far from where you are actually pointing. It opens on a delay, follows
+// trigger's box: on a full-width row or strip a box-anchored tooltip would
+// fling itself far from where you are actually pointing. It opens on a delay, follows
 // the cursor position at open time, and clamps into the viewport before paint.
-//
-// Extracted from VaultExplorerBlock so other hover surfaces (the density strip)
-// speak the same language instead of inventing a second tooltip.
 
 const SHOW_DELAY_MS = 400
 const CURSOR_OFFSET = { x: 18, y: 32 }
@@ -32,8 +30,6 @@ interface Props {
   /** The hover target. Cloned to attach the mouse handlers, so it must be a
    *  single element that forwards DOM props. */
   children: ReactElement
-  /** Fired once when the tooltip is about to open — for lazy-loading content. */
-  onOpen?: () => void
   /** Opens immediately instead of after the delay. For surfaces where the
    *  tooltip *is* the readout (the density strip) rather than extra detail. */
   instant?: boolean
@@ -46,7 +42,6 @@ interface Props {
 export default function CursorTooltipBlock({
   content,
   children,
-  onOpen,
   instant = false,
   onMove,
   className,
@@ -56,6 +51,7 @@ export default function CursorTooltipBlock({
   const cursorRef = useRef({ x: 0, y: 0 })
   const showTimerRef = useRef<number | null>(null)
   const tipRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<Element | null>(null)
 
   const clearShowTimer = () => {
     if (showTimerRef.current != null) {
@@ -70,9 +66,11 @@ export default function CursorTooltipBlock({
     // overlays are mouse/trackpad-only chrome.
     if (!deviceCanHoverBlock()) return
     cursorRef.current = { x: event.clientX, y: event.clientY }
+    triggerRef.current = event.currentTarget
     clearShowTimer()
+    const enteredAt = performance.now()
     const open = () => {
-      onOpen?.()
+      if (windowLeftSinceBlock(enteredAt)) return
       setPos(cursorRef.current)
       setVisible(true)
     }
@@ -86,13 +84,18 @@ export default function CursorTooltipBlock({
     // While open, the card tracks the cursor — on a strip you are reading a
     // different bucket with every pixel, so a card frozen where you entered
     // would be labelling the wrong bar.
-    if (visible && instant) setPos({ x: event.clientX, y: event.clientY })
+    // A scroll or a key closed it under a pointer that is still here: the next move brings it back.
+    if (!instant || !deviceCanHoverBlock()) return
+    setPos({ x: event.clientX, y: event.clientY })
+    if (!visible) setVisible(true)
   }
 
   const handleLeave = () => {
     clearShowTimer()
     setVisible(false)
   }
+
+  useHoverGoneBlock(visible, handleLeave, triggerRef)
 
   useEffect(() => () => clearShowTimer(), [])
 
@@ -127,8 +130,8 @@ export default function CursorTooltipBlock({
               ref={tipRef}
               role="tooltip"
               className={cn(
-                'pointer-events-none fixed z-[70] max-w-[340px] rounded-lg border border-white/10 bg-zinc-900/95',
-                'px-3 py-2.5 text-[12.5px] leading-relaxed text-zinc-100 shadow-xl shadow-black/40 backdrop-blur-sm',
+                'pointer-events-none fixed z-[70] max-w-[340px] rounded-lg border border-white/10 bg-ink/95',
+                'px-3 py-2.5 text-body leading-relaxed text-ink-foreground shadow-xl shadow-black/40 backdrop-blur-sm',
                 className,
               )}
               style={{ left: pos.x + CURSOR_OFFSET.x, top: pos.y + CURSOR_OFFSET.y }}

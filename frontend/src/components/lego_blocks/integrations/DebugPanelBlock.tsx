@@ -4,6 +4,7 @@ import {
   readReadingTraceBlock,
   readReadingLiveStateBlock,
 } from '@/services/lego_blocks/units/readingTraceBlock'
+import { EmptyStateBlock } from '@/components/lego_blocks/units/ui/StateBlock'
 import type { DebugLogEntryBlock, DebugLogLevel } from '@/services/lego_blocks/units/debugLogBlock'
 import { useVisibleIntervalBlock } from '../hooks/shared/useVisibleIntervalBlock'
 import {
@@ -66,24 +67,24 @@ const LEVEL_CONFIG: Record<DebugLogLevel, {
 }> = {
   error: {
     icon: AlertCircle,
-    badge: 'bg-red-500/15 dark:bg-red-500/25 text-red-600 dark:text-red-300 border-red-500/30',
-    text: 'text-red-500 dark:text-red-400',
-    rail: 'bg-red-500',
-    bg: 'hover:bg-red-500/[0.04]',
+    badge: 'bg-destructive-vivid/15 text-destructive-strong border-destructive-vivid/30',
+    text: 'text-destructive',
+    rail: 'bg-destructive-vivid',
+    bg: 'hover:bg-destructive-vivid/[0.04]',
   },
   warn: {
     icon: AlertTriangle,
-    badge: 'bg-amber-500/15 dark:bg-amber-500/25 text-amber-700 dark:text-amber-300 border-amber-500/30',
-    text: 'text-amber-600 dark:text-amber-400',
-    rail: 'bg-amber-500',
-    bg: 'hover:bg-amber-500/[0.04]',
+    badge: 'bg-warning-vivid/15 text-warning-strong border-warning-vivid/30',
+    text: 'text-warning',
+    rail: 'bg-warning-vivid',
+    bg: 'hover:bg-warning-vivid/[0.04]',
   },
   info: {
     icon: Info,
-    badge: 'bg-blue-500/15 dark:bg-blue-500/25 text-blue-700 dark:text-blue-300 border-blue-500/30',
-    text: 'text-blue-600 dark:text-blue-400',
-    rail: 'bg-blue-500',
-    bg: 'hover:bg-blue-500/[0.04]',
+    badge: 'bg-tone-blue-vivid/15 text-tone-blue border-tone-blue-vivid/30',
+    text: 'text-tone-blue',
+    rail: 'bg-tone-blue-vivid',
+    bg: 'hover:bg-tone-blue-vivid/[0.04]',
   },
   debug: {
     icon: Info,
@@ -150,26 +151,26 @@ function LogEntry({ entry }: { entry: DebugLogEntryBlock }) {
 
         <div className="min-w-0 flex-1">
           <div className="mb-1 flex flex-wrap items-center gap-1.5">
-            <span className={`inline-flex items-center rounded-md border px-1.5 py-px text-[10px] font-semibold uppercase tracking-[0.06em] ${cfg.badge}`}>
+            <span className={`inline-flex items-center rounded-md border px-1.5 py-px text-micro font-semibold uppercase tracking-[0.06em] ${cfg.badge}`}>
               {entry.level}
             </span>
             {entry.source && (
-              <span className="rounded-md bg-muted/60 px-1.5 py-px font-mono text-[10px] text-muted-foreground">
+              <span className="rounded-md bg-muted/60 px-1.5 py-px font-mono text-micro text-muted-foreground">
                 {entry.source}
               </span>
             )}
-            <span className="ml-auto font-mono text-[10px] tabular-nums text-muted-foreground/60">
+            <span className="ml-auto font-mono text-micro tabular-nums text-muted-foreground/60">
               {formatTime(entry.timestamp)}
             </span>
           </div>
 
-          <p className="break-words text-[13px] leading-snug text-foreground/90">{message}</p>
+          <p className="break-words text-body leading-snug text-foreground/90">{message}</p>
 
           {hasExtra && (
             <button
               type="button"
               onClick={() => setExpanded(v => !v)}
-              className="mt-1.5 inline-flex items-center gap-0.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+              className="mt-1.5 inline-flex items-center gap-0.5 text-caption text-muted-foreground transition-colors hover:text-foreground"
             >
               {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
               {expanded ? 'Hide details' : 'Show details'}
@@ -179,12 +180,12 @@ function LogEntry({ entry }: { entry: DebugLogEntryBlock }) {
           {expanded && (
             <div className="mt-2 space-y-2">
               {entry.details && (
-                <pre className="whitespace-pre-wrap break-words rounded-md border border-border/40 bg-muted/30 px-3 py-2 font-mono text-[11px] leading-relaxed text-muted-foreground">
+                <pre className="whitespace-pre-wrap break-words rounded-md border border-border/40 bg-muted/30 px-3 py-2 font-mono text-caption leading-relaxed text-muted-foreground">
                   {humanizeMessageBlock(entry.details)}
                 </pre>
               )}
               {entry.stack && (
-                <pre className="whitespace-pre-wrap break-words rounded-md border border-red-500/20 bg-red-500/[0.06] px-3 py-2 font-mono text-[11px] leading-relaxed text-red-600/90 dark:text-red-300/80">
+                <pre className="whitespace-pre-wrap break-words rounded-md border border-destructive-vivid/20 bg-destructive-vivid/[0.06] px-3 py-2 font-mono text-caption leading-relaxed text-destructive/90">
                   {entry.stack}
                 </pre>
               )}
@@ -198,7 +199,7 @@ function LogEntry({ entry }: { entry: DebugLogEntryBlock }) {
           aria-label="Copy entry"
           className="mt-0.5 shrink-0 rounded-md p-1 text-muted-foreground/50 opacity-0 transition-all hover:bg-muted/60 hover:text-foreground group-hover:opacity-100"
         >
-          {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
+          {copied ? <Check className="h-3 w-3 text-success-vivid" /> : <Copy className="h-3 w-3" />}
         </button>
       </div>
     </div>
@@ -218,8 +219,8 @@ function ReadingTraceTabBlock({
 }) {
   const color = (outcome: string) => {
     if (outcome === 'error' || outcome === 'gate-blocked') return 'text-destructive'
-    if (outcome === 'wrote' || outcome === 'merged') return 'text-emerald-500'
-    if (outcome === 'below-floor') return 'text-amber-500'
+    if (outcome === 'wrote' || outcome === 'merged') return 'text-success-vivid'
+    if (outcome === 'below-floor') return 'text-warning-vivid'
     return 'text-muted-foreground'
   }
   return (
@@ -314,7 +315,7 @@ function MetricRow({ label, value, sub }: { label: string; value: string; sub?: 
       <span className="text-xs text-muted-foreground">{label}</span>
       <div className="text-right">
         <span className="font-mono text-xs text-foreground/90">{value}</span>
-        {sub && <span className="ml-1.5 font-mono text-[10px] text-muted-foreground/60">{sub}</span>}
+        {sub && <span className="ml-1.5 font-mono text-micro text-muted-foreground/60">{sub}</span>}
       </div>
     </div>
   )
@@ -323,7 +324,7 @@ function MetricRow({ label, value, sub }: { label: string; value: string; sub?: 
 function MetricSection({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="rounded-lg border border-border/40 bg-muted/20 px-3 py-2">
-      <p className="mb-1 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground/50">{title}</p>
+      <p className="mb-1 text-micro font-semibold uppercase tracking-widest text-muted-foreground/50">{title}</p>
       <div className="divide-y divide-border/30">{children}</div>
     </div>
   )
@@ -343,14 +344,14 @@ function UsageBar({
   const safeTotal = total > 0 ? total : 1
   const usedPct = Math.round((used / safeTotal) * 100)
   const totalPct = Math.min(100, Math.round((total / safeTotal) * 100))
-  const usedColor = usedPct > 80 ? 'bg-red-500' : usedPct > 60 ? 'bg-yellow-400' : 'bg-blue-400'
+  const usedColor = usedPct > 80 ? 'bg-destructive-vivid' : usedPct > 60 ? 'bg-warning-vivid' : 'bg-tone-blue-vivid'
   return (
     <div className="mt-2 space-y-1">
       <div className="relative h-2 w-full overflow-hidden rounded-full bg-muted/50">
         <div className={`absolute left-0 top-0 h-full rounded-full opacity-30 ${usedColor}`} style={{ width: `${totalPct}%` }} />
         <div className={`absolute left-0 top-0 h-full rounded-full ${usedColor}`} style={{ width: `${usedPct}%` }} />
       </div>
-      <div className="flex justify-between text-[10px] text-muted-foreground/60">
+      <div className="flex justify-between text-micro text-muted-foreground/60">
         <span>{usedLabel}</span>
         <span>{usedPct}% of {totalLabel}</span>
       </div>
@@ -398,14 +399,14 @@ function FrameRecorderSection() {
           onChange={e => setLabel(e.target.value)}
           placeholder="what are you doing?"
           disabled={recording}
-          className="min-w-0 flex-1 rounded border border-border/50 bg-background px-2 py-1 text-[11px] disabled:opacity-50"
+          className="min-w-0 flex-1 rounded border border-border/50 bg-background px-2 py-1 text-caption disabled:opacity-50"
         />
         <button
           type="button"
           onClick={recording ? stop : start}
-          className={`shrink-0 rounded px-2.5 py-1 text-[11px] font-medium ${
+          className={`shrink-0 rounded px-2.5 py-1 text-caption font-medium ${
             recording
-              ? 'bg-red-500/15 text-red-600 dark:text-red-300'
+              ? 'bg-destructive-vivid/15 text-destructive-strong'
               : 'bg-primary text-primary-foreground'
           }`}
         >
@@ -415,7 +416,7 @@ function FrameRecorderSection() {
           <button
             type="button"
             onClick={() => { clearFrameRecordingsBlock(); setRecordings([]) }}
-            className="shrink-0 rounded px-2 py-1 text-[11px] text-muted-foreground hover:bg-accent/60"
+            className="shrink-0 rounded px-2 py-1 text-caption text-muted-foreground hover:bg-accent/60"
           >
             Clear
           </button>
@@ -423,13 +424,13 @@ function FrameRecorderSection() {
       </div>
 
       {recording && (
-        <div className="pb-2 text-[11px] text-muted-foreground">
+        <div className="pb-2 text-caption text-muted-foreground">
           Recording — pan or drag now, then press Stop.
         </div>
       )}
 
       {recordings.length === 0 && !recording && (
-        <div className="pb-1 text-[11px] leading-relaxed text-muted-foreground">
+        <div className="pb-1 text-caption leading-relaxed text-muted-foreground">
           Records rAF deltas while you drive the canvas. Nothing runs until you
           press Record. Compare the same action at both zoom extremes.
         </div>
@@ -438,19 +439,19 @@ function FrameRecorderSection() {
       {recordings.map((r, i) => (
         <div key={`${r.startedAt}-${i}`} className="border-b border-border/30 py-1.5 last:border-0">
           <div className="flex items-baseline justify-between gap-2">
-            <span className="truncate text-[11px] font-medium">{r.label}</span>
-            <span className={`shrink-0 font-mono text-[11px] tabular-nums ${
-              r.fps >= 55 ? 'text-emerald-600 dark:text-emerald-400'
-                : r.fps >= 40 ? 'text-amber-600 dark:text-amber-400'
-                  : 'text-red-600 dark:text-red-400'
+            <span className="truncate text-caption font-medium">{r.label}</span>
+            <span className={`shrink-0 font-mono text-caption tabular-nums ${
+              r.fps >= 55 ? 'text-success'
+                : r.fps >= 40 ? 'text-warning'
+                  : 'text-destructive'
             }`}>
               {r.fps.toFixed(0)} fps
             </span>
           </div>
-          <div className="mt-0.5 font-mono text-[10px] tabular-nums text-muted-foreground">
+          <div className="mt-0.5 font-mono text-micro tabular-nums text-muted-foreground">
             p50 {r.p50.toFixed(1)} · p95 {r.p95.toFixed(1)} · worst {r.worst.toFixed(0)}ms
           </div>
-          <div className="font-mono text-[10px] tabular-nums text-muted-foreground">
+          <div className="font-mono text-micro tabular-nums text-muted-foreground">
             {r.longFrames} dropped{r.hitches > 0 ? ` · ${r.hitches} hitches` : ''} of {r.frames}
           </div>
         </div>
@@ -561,14 +562,14 @@ function PerformanceTab() {
                   <p className="truncate text-xs text-foreground/90">
                     {processMetric.name || processMetric.serviceName || processMetric.type}
                   </p>
-                  <p className="font-mono text-[10px] text-muted-foreground/60">
+                  <p className="font-mono text-micro text-muted-foreground/60">
                     pid {processMetric.pid} · {processMetric.type}
                     {processMetric.threads != null ? ` · ${processMetric.threads} threads` : ''}
                   </p>
                 </div>
                 <div className="shrink-0 text-right">
                   <p className="font-mono text-xs text-foreground/90">{fmtPercent(processMetric.cpuPercent)}</p>
-                  <p className="font-mono text-[10px] text-muted-foreground/60">{fmtBytes(processMetric.workingSetBytes)}</p>
+                  <p className="font-mono text-micro text-muted-foreground/60">{fmtBytes(processMetric.workingSetBytes)}</p>
                 </div>
               </div>
             ))}
@@ -616,7 +617,7 @@ function PerformanceTab() {
         </MetricSection>
       )}
 
-      <p className="text-right text-[10px] text-muted-foreground/40">Refreshes every second · tick {tick}</p>
+      <p className="text-right text-micro text-muted-foreground/40">Refreshes every second · tick {tick}</p>
     </div>
   )
 }
@@ -697,8 +698,8 @@ export default function DebugPanelBlock({ entries, isOpen, onClose, onClear }: D
         aria-label="Debug console"
         aria-hidden={!isOpen}
         data-ltm-sheet={isOpen ? '' : undefined} style={{ width: `min(96vw, ${sheet.width}px)` }}
-        className={`fixed right-0 top-0 z-[89] flex h-full flex-col border-l border-border/60 bg-background/95 shadow-2xl backdrop-blur-xl transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-          isOpen ? 'translate-x-0' : 'translate-x-full'
+        className={`fixed right-0 top-0 z-[89] flex h-full flex-col border-l border-border/60 bg-background/95 backdrop-blur-xl transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          isOpen ? 'translate-x-0 shadow-2xl' : 'translate-x-full'
         }`}
       >
         {/* Header */}
@@ -715,7 +716,7 @@ export default function DebugPanelBlock({ entries, isOpen, onClose, onClear }: D
                 aria-label="Copy visible entries"
                 className="rounded p-1.5 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
               >
-                {copiedAll ? <Check className="h-3.5 w-3.5 text-green-400" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedAll ? <Check className="h-3.5 w-3.5 text-success-vivid" /> : <Copy className="h-3.5 w-3.5" />}
               </button>
               <button
                 type="button"
@@ -759,9 +760,9 @@ export default function DebugPanelBlock({ entries, isOpen, onClose, onClear }: D
                 {tab.id === 'performance' && <Cpu className="h-3 w-3 shrink-0" />}
                 {tab.label}
                 {count > 0 && (
-                  <span className={`rounded px-1 py-px text-[10px] tabular-nums font-semibold ${
+                  <span className={`rounded px-1 py-px text-micro tabular-nums font-semibold ${
                     hasErrors
-                      ? 'bg-red-500/20 text-red-400'
+                      ? 'bg-destructive-vivid/20 text-destructive-vivid'
                       : isActive
                         ? 'bg-muted text-muted-foreground'
                         : 'bg-muted/50 text-muted-foreground'
@@ -789,10 +790,7 @@ export default function DebugPanelBlock({ entries, isOpen, onClose, onClear }: D
               className="ltm-nav-scroll min-h-0 flex-1 overflow-y-auto"
             >
               {filtered.length === 0 ? (
-                <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
-                  <Bug className="h-8 w-8 text-muted-foreground/30" />
-                  <p className="text-sm text-muted-foreground/60">No {activeTab === 'all' ? '' : activeTab + ' '}entries yet</p>
-                </div>
+                <EmptyStateBlock fill compact icon={Bug} title={`No ${activeTab === 'all' ? '' : `${activeTab} `}entries yet`} />
               ) : (
                 <div>
                   {filtered.map(entry => <LogEntry key={entry.id} entry={entry} />)}
@@ -802,7 +800,7 @@ export default function DebugPanelBlock({ entries, isOpen, onClose, onClear }: D
 
             {/* Footer — auto-scroll toggle */}
             <div className="flex shrink-0 items-center justify-between border-t border-border/40 px-4 py-2">
-              <span className="text-[11px] text-muted-foreground/60">
+              <span className="text-caption text-muted-foreground/60">
                 {filtered.length} entr{filtered.length === 1 ? 'y' : 'ies'}
               </span>
               <button
@@ -813,7 +811,7 @@ export default function DebugPanelBlock({ entries, isOpen, onClose, onClear }: D
                     return !v
                   })
                 }}
-                className={`text-[11px] transition-colors ${autoScroll ? 'text-blue-400 hover:text-blue-300' : 'text-muted-foreground/60 hover:text-muted-foreground'}`}
+                className={`text-caption transition-colors ${autoScroll ? 'text-tone-blue-vivid hover:text-tone-blue-strong' : 'text-muted-foreground/60 hover:text-muted-foreground'}`}
               >
                 {autoScroll ? 'Auto-scroll on' : 'Auto-scroll off'}
               </button>

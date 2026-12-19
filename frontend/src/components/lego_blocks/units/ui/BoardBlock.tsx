@@ -71,23 +71,23 @@ export function BoardBlock<T>({
               setOver(null)
             }}
             className={cn(
-              'flex flex-col gap-2 rounded-xl bg-zinc-200/50 p-2 transition-colors dark:bg-zinc-900/60',
+              'flex flex-col gap-2 rounded-panel bg-border/50 p-2 transition-colors',
               isPhone ? 'w-full' : 'w-[272px] shrink-0',
-              over === column.id && 'bg-zinc-300/60 dark:bg-zinc-800',
+              over === column.id && 'bg-muted-foreground/25',
             )}
           >
             <header className="flex items-center justify-between gap-2 px-1.5 pt-1">
-              <h3 className="text-[12px] font-semibold text-foreground">
+              <h3 className="text-label font-semibold text-foreground">
                 {column.title}
                 <span className="ml-1.5 font-normal tabular-nums text-muted-foreground">{cards.length}</span>
               </h3>
               {onAdd && (
-                <button type="button" aria-label={`Add to ${column.title}`} onClick={() => onAdd(column.id)} className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground">
+                <button type="button" aria-label={`Add to ${column.title}`} onClick={() => onAdd(column.id)} className="rounded-control p-1 text-muted-foreground hover:bg-muted hover:text-foreground">
                   <Plus className="h-4 w-4" />
                 </button>
               )}
             </header>
-            {cards.length === 0 && <p className="px-1.5 pb-2 pt-1 text-[12px] text-muted-foreground/80">{emptyText}</p>}
+            {cards.length === 0 && <p className="px-1.5 pb-2 pt-1 text-label text-muted-foreground/80">{emptyText}</p>}
             {cards.map((item) => {
               const key = itemKey(item)
               const moves = columns.filter(target => target.id !== column.id).map(target => ({
@@ -110,16 +110,16 @@ export function BoardBlock<T>({
                   }}
                   className={cn(
                     WORKSPACE_PANEL_CLASS_BLOCK,
-                    'group flex items-start gap-1 rounded-lg p-2.5',
+                    'group flex items-start gap-1 rounded-control p-2.5',
                     !isPhone && 'cursor-grab active:cursor-grabbing',
                     dragging === key && 'opacity-40',
                   )}
                 >
                   {onCardClick ? (
-                    <button type="button" onClick={() => onCardClick(item)} className="flex min-w-0 flex-1 flex-col items-stretch rounded text-left text-[13px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                    <button type="button" onClick={() => onCardClick(item)} className="flex min-w-0 flex-1 flex-col items-stretch rounded text-left text-body focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                       {renderCard(item)}
                     </button>
-                  ) : <div className="min-w-0 flex-1 text-[13px]">{renderCard(item)}</div>}
+                  ) : <div className="min-w-0 flex-1 text-body">{renderCard(item)}</div>}
                   {moves.length > 0 && <OverflowMenuButtonBlock entries={moves} title="Move" className="-mr-1 -mt-1 shrink-0 p-1" />}
                 </article>
               )

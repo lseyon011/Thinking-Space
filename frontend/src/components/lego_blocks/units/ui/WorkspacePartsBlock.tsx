@@ -1,5 +1,6 @@
-import type { ReactNode } from 'react'
+import type { ComponentType, ReactNode } from 'react'
 import { cn } from '@/lib/utils'
+import { FOCUS_RING_CLASS_BLOCK, SELECTED_CLASS_BLOCK } from '@/components/lego_blocks/units/ui/selectedStyleBlock'
 
 // The visual parts every workspace tab is built from, macOS-native in feel:
 // white grouped panels on a soft grey ground, small grey section labels,
@@ -19,47 +20,92 @@ export const WORKSPACE_CHART_TOOLTIP_STYLE_BLOCK = {
 export const WORKSPACE_CHART_TOOLTIP_LABEL_STYLE_BLOCK = { color: 'hsl(var(--muted-foreground))' }
 
 
-export const WORKSPACE_PANEL_CLASS_BLOCK = 'rounded-xl bg-white shadow-[0_0_0_0.5px_rgba(0,0,0,0.09)] dark:bg-zinc-900 dark:shadow-[0_0_0_0.5px_rgba(255,255,255,0.1)]'
+export const WORKSPACE_PANEL_CLASS_BLOCK = 'rounded-panel bg-card shadow-hairline'
 
 export function WorkspacePanelBlock({ children, className, id }: { children: ReactNode; className?: string; id?: string }) {
   return <div id={id} className={cn(WORKSPACE_PANEL_CLASS_BLOCK, className)}>{children}</div>
 }
 
-export function WorkspaceSectionLabelBlock({ children, trailing, className }: { children: ReactNode; trailing?: ReactNode; className?: string }) {
+/** The label over a part of a page, in sentence case. `large` for a page's own sections
+ *  (TabSectionBlock), a step above what is in them; the usual size inside a dense page. */
+export function WorkspaceSectionLabelBlock({ children, trailing, large = false, className }: { children: ReactNode; trailing?: ReactNode; large?: boolean; className?: string }) {
   return (
-    <div className={cn('mx-1 mb-1.5 flex min-h-[24px] flex-wrap items-center justify-between gap-2', className)}>
-      <p className="text-[11px] font-semibold uppercase tracking-[0.02em] text-zinc-500 dark:text-zinc-400">{children}</p>
+    <div className={cn('mb-1.5 flex min-h-[24px] flex-wrap items-center justify-between gap-2', className)}>
+      <p className={cn('font-semibold text-foreground', large ? 'text-title tracking-tight' : 'text-body')}>{children}</p>
       {trailing}
     </div>
   )
 }
 
-export function WorkspaceSegmentedBlock<T extends string>({ options, value, onChange, ariaLabel }: {
-  options: Array<{ value: T; label: string; count?: number }>
+/** A label that turns semibold when selected, kept at its semibold width so nothing beside it moves. */
+export function KeepWidthBlock({ children }: { children: string }) {
+  return (
+    <span data-text={children} className="inline-grid after:invisible after:h-0 after:overflow-hidden after:font-semibold after:content-[attr(data-text)]">
+      {children}
+    </span>
+  )
+}
+
+export interface WorkspaceSegmentedOptionBlock<T extends string> {
+  value: T
+  label: string
+  count?: number
+  /** `warn` draws the count as an amber mark: something here needs a look. */
+  countTone?: 'warn'
+  icon?: ComponentType<{ className?: string }>
+  /** Tooltip; the label when left out. */
+  title?: string
+}
+
+/** The one segmented control: a value switch for two to five choices that
+ *  are always visible. `sm` is the toolbar size; `md` and `lg` are the same
+ *  control at form-row and touch scale. */
+export function WorkspaceSegmentedBlock<T extends string>({ options, value, onChange, ariaLabel, size = 'sm', equalWidths = false, disabled = false, className }: {
+  options: Array<WorkspaceSegmentedOptionBlock<T>>
   value: T
   onChange: (value: T) => void
   ariaLabel: string
+  size?: 'sm' | 'md' | 'lg'
+  /** Every choice as wide as the widest, so the raised one keeps its size as it moves. */
+  equalWidths?: boolean
+  disabled?: boolean
+  className?: string
 }) {
   return (
-    <div role="group" aria-label={ariaLabel} className="inline-flex gap-0.5 rounded-[7px] bg-zinc-200/70 p-0.5 dark:bg-zinc-800">
-      {options.map(option => (
-        <button
-          key={option.value}
-          type="button"
-          aria-pressed={value === option.value}
-          onClick={() => onChange(option.value)}
-          className={cn(
-            'rounded-[5px] px-2.5 py-0.5 text-xs transition-colors',
-            // A soft ring for the keyboard only; a click shouldn't leave an outline.
-            'outline-none focus-visible:ring-2 focus-visible:ring-sky-500/40',
-            value === option.value
-              ? 'bg-white text-zinc-900 shadow-[0_1px_2px_rgba(0,0,0,0.12)] dark:bg-zinc-600 dark:text-white'
-              : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-white',
-          )}
-        >
-          {option.label}{option.count !== undefined && <span className="ml-1 tabular-nums opacity-60">{option.count}</span>}
-        </button>
-      ))}
+    <div
+      role="group"
+      aria-label={ariaLabel}
+      className={cn(
+        'inline-flex shrink-0 gap-0.5 rounded-[7px] bg-border/70 p-0.5',
+        size !== 'sm' && 'rounded-control',
+        equalWidths && 'inline-grid auto-cols-fr grid-flow-col',
+        className,
+      )}
+    >
+      {options.map(option => {
+        const Icon = option.icon
+        return (
+          <button
+            key={option.value}
+            type="button"
+            aria-pressed={value === option.value}
+            disabled={disabled}
+            onClick={() => onChange(option.value)}
+            title={option.title ?? option.label}
+            className={cn(
+              'inline-flex items-center justify-center gap-1 rounded-[5px] transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+              size === 'sm' ? 'px-2.5 py-0.5 text-xs' : size === 'md' ? 'h-8 rounded-sm px-3 text-body' : 'h-10 rounded-sm px-4 text-title',
+              FOCUS_RING_CLASS_BLOCK,
+              value === option.value
+                ? SELECTED_CLASS_BLOCK
+                : 'text-muted-foreground hover:text-foreground',
+            )}
+          >
+            {Icon && <Icon className="h-3.5 w-3.5" />}
+            <KeepWidthBlock>{option.label}</KeepWidthBlock>{option.count !== undefined && <span className={cn('ml-1 tabular-nums', option.countTone === 'warn' ? 'rounded-full bg-warning-vivid/20 px-1.5 text-micro font-medium text-warning-strong' : 'opacity-60')}>{option.count}</span>}
+          </button>
+        )
+      })}
     </div>
   )
 }
@@ -73,11 +119,11 @@ export function WorkspaceFactRowBlock({ label, value, sub, tone, divided }: {
   divided?: boolean
 }) {
   return (
-    <div className={cn('flex items-baseline justify-between gap-4 py-2 tabular-nums', divided && 'mt-2 border-t border-zinc-200/80 dark:border-zinc-800')}>
-      <span className="text-zinc-500 dark:text-zinc-400">{label}</span>
+    <div className={cn('flex items-baseline justify-between gap-4 py-2 tabular-nums', divided && 'mt-2 border-t border-border/80')}>
+      <span className="text-muted-foreground">{label}</span>
       <span className="text-right">
-        <span className={cn('font-medium', tone === 'up' && 'text-emerald-600 dark:text-emerald-400', tone === 'down' && 'text-red-600 dark:text-red-400')}>{value}</span>
-        {sub && <span className="block text-xs text-zinc-500 dark:text-zinc-400">{sub}</span>}
+        <span className={cn('font-medium', tone === 'up' && 'text-success', tone === 'down' && 'text-destructive')}>{value}</span>
+        {sub && <span className="block text-xs text-muted-foreground">{sub}</span>}
       </span>
     </div>
   )

@@ -85,18 +85,18 @@ export default function MarkdownTableOfContentsBlock({
       >
         <ListTree className="h-3.5 w-3.5" />
         <span>Contents</span>
-        <span className="rounded bg-background/80 px-1 py-0.5 text-[10px] leading-none text-muted-foreground">
+        <span className="rounded bg-background/80 px-1 py-0.5 text-micro leading-none text-muted-foreground">
           {items.length}
         </span>
       </button>
 
       {open && (
-        <div className="absolute left-0 top-full z-40 mt-2 w-[min(22rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-border/70 bg-card shadow-2xl">
+        <div className="ltm-popover absolute left-0 top-full z-40 mt-2 w-[min(22rem,calc(100vw-2rem))] overflow-hidden rounded-xl">
           <div className="border-b border-border/50 px-3 py-2.5">
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <div className="text-sm font-semibold text-foreground">Table of Contents</div>
-                <div className="truncate text-[11px] text-muted-foreground">
+                <div className="truncate text-caption text-muted-foreground">
                   {items.length > 0
                     ? `${headingCountLabel}${activeItem ? ` • current: ${activeItem.title}` : ''}`
                     : 'Add markdown headings to build an outline.'}
@@ -105,7 +105,7 @@ export default function MarkdownTableOfContentsBlock({
               <button
                 type="button"
                 onClick={() => setOpen(false)}
-                className="rounded-md px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                className="rounded-md px-2 py-1 text-caption text-muted-foreground hover:bg-muted hover:text-foreground"
               >
                 Close
               </button>

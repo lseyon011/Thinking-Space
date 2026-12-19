@@ -10,18 +10,19 @@
 // yours: the rest of the market catching up behind it is said quietly, in
 // companies, never as a count of fetches.
 import { useEffect, useState, type ReactNode } from 'react'
-import { ChevronRight, RefreshCw, Square, X } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
+import { type WorkspaceSegmentedOptionBlock } from '@/components/lego_blocks/units/ui/WorkspacePartsBlock'
 import { cn } from '@/lib/utils'
-import { SYNC_ACTION as ACTION, SYNC_INK as INK, SYNC_TONE_DOT as DOT, SyncLineBlock, SyncSheetFrameBlock, syncWhenBlock as whenBlock } from './SyncSheetPartsBlock'
+import { SYNC_ACTION as ACTION, SyncLineBlock, syncWhenBlock as whenBlock } from '@/components/lego_blocks/units/ui/SyncSheetPartsBlock'
+import { SyncPanelBlock, type SyncRecentGroupBlock, type SyncRowBlock } from '@/components/lego_blocks/units/ui/SyncPanelBlock'
 import { useF9SyncBlock } from '../hooks/useF9AppSyncBlock'
 import { WebullApiAccessCheckBlock } from '../integrations/WebullApiAccessCheckBlock'
 import type {
-  F9SyncCellStateBlock,
   F9SyncDatasetViewBlock,
   F9SyncEngineBlock,
   F9SyncSnapshotBlock,
 } from '@/personal_extension/services/orchestrators/f9SyncOrch'
-import type { F9SyncScopeBlock, F9SyncTallyBlock } from '@/personal_extension/services/lego_blocks/units/f9SyncPlanBlock'
+import type { F9SyncScopeBlock } from '@/personal_extension/services/lego_blocks/units/f9SyncPlanBlock'
 
 type SheetTabBlock = F9SyncScopeBlock | 'account'
 
@@ -72,38 +73,8 @@ function lineTextBlock(head: ReturnType<typeof headlineBlock>): string {
   return head.text.replace(/ to bring up to date$/, ' to update')
 }
 
-const CELL: Record<F9SyncCellStateBlock, string> = {
-  fresh: 'bg-zinc-700 dark:bg-zinc-300',
-  due: 'bg-zinc-300 dark:bg-zinc-700',
-  never: 'bg-zinc-200 dark:bg-zinc-800',
-  failed: 'bg-red-500',
-  waiting: 'bg-sky-300 dark:bg-sky-800',
-  working: 'bg-[#3b6fb6] dark:bg-sky-400 animate-pulse motion-reduce:animate-none',
-}
-const CELL_WORD: Record<F9SyncCellStateBlock, string> = { fresh: 'up to date', due: 'due', never: 'not fetched yet', failed: 'failed', waiting: 'waiting', working: 'fetching now' }
-
-/** One mark per company of yours: the dataset's state at a glance, and which company is behind. */
-function CellsBlock({ cells }: { cells: F9SyncDatasetViewBlock['cells'] }) {
-  return (
-    <div className="mt-1.5 flex flex-wrap gap-[2px]" role="img" aria-label={`${cells.filter(c => c.state === 'fresh').length} of ${cells.length} up to date`}>
-      {cells.map(c => <span key={c.ticker} title={`${c.ticker}: ${CELL_WORD[c.state]}`} className={cn('h-[9px] w-[5px] rounded-[1.5px]', CELL[c.state])} />)}
-    </div>
-  )
-}
-
-/** The whole market is too many for a mark each: one bar, split by share. */
-function ShareBarBlock({ t }: { t: F9SyncTallyBlock }) {
-  const pct = (n: number) => `${t.total > 0 ? (n / t.total) * 100 : 0}%`
-  return (
-    <div className="mt-1.5 flex h-[5px] overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800" role="img" aria-label={`${t.fresh} of ${t.total} up to date`}>
-      <span className="bg-zinc-700 dark:bg-zinc-300" style={{ width: pct(t.fresh) }} />
-      <span className="bg-red-500" style={{ width: pct(t.failed) }} />
-    </div>
-  )
-}
-
-function DatasetRowBlock({ v, scope, canSync, onRun }: { v: F9SyncDatasetViewBlock; scope: F9SyncScopeBlock; canSync: boolean; onRun: () => void }) {
-  const [open, setOpen] = useState(false)
+/** One kind of data, as the sync sheet's row: for yours a mark per company, for the market a bar. */
+function datasetRowBlock(v: F9SyncDatasetViewBlock, scope: F9SyncScopeBlock, canSync: boolean, onRun: () => void): SyncRowBlock {
   const tally = scope === 'yours' ? v.yours : v.everyone
   const failures = scope === 'yours' ? v.failures.filter(f => f.yours) : v.failures
   const waiting = scope === 'yours' ? v.waitingYours : v.waiting
@@ -111,46 +82,25 @@ function DatasetRowBlock({ v, scope, canSync, onRun }: { v: F9SyncDatasetViewBlo
   const mine = v.working !== null && v.cells.some(c => c.ticker === v.working)
   const fetching = v.working !== null && (scope === 'everyone' || mine)
   const busy = fetching || waiting > 0
-  const status = fetching ? (v.working ? `Fetching ${v.working}` : 'Running')
-    : waiting > 0 ? `${waiting} waiting`
-      : tally.lastAt ? whenBlock(tally.lastAt) : 'Not yet'
-  return (
-    <div className="group -mx-2 rounded-lg px-2 py-2 hover:bg-zinc-500/[0.06]">
-      <div className="flex items-baseline gap-2">
-        <p className="min-w-0 flex-1 truncate text-[13px] text-zinc-900 dark:text-zinc-100" title={`${v.about}. Runs ${CADENCE[v.cadence]}.`}>{v.label}</p>
-        {tally.failed > 0 && !busy && (
-          <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open} className="inline-flex shrink-0 items-center text-[11px] text-red-600 hover:underline focus:outline-none focus-visible:underline dark:text-red-400">
-            {tally.failed} failed<ChevronRight className={cn('h-3 w-3 transition-transform', open && 'rotate-90')} />
-          </button>
-        )}
-        <span className={cn('shrink-0 text-[11px] tabular-nums', busy ? INK : 'text-zinc-500 dark:text-zinc-400')}>{status}</span>
-        <button
-          type="button"
-          onClick={onRun}
-          disabled={!canSync || !v.available || busy}
-          aria-label={`Fetch ${v.label} now`}
-          title={canSync ? `Fetch ${v.label.toLowerCase()} now, for ${scope === 'yours' ? 'your businesses' : 'the whole market'}` : 'Fetching needs the desktop app'}
-          className={cn(ACTION, 'shrink-0 self-center p-1 opacity-50 focus-visible:opacity-100 group-hover:opacity-100 disabled:opacity-30')}
-        >
-          <RefreshCw className={cn('h-3 w-3', fetching && 'animate-spin motion-reduce:animate-none')} />
-        </button>
-      </div>
-      {scope === 'yours' ? v.cells.length > 0 && <CellsBlock cells={v.cells} /> : tally.total > 1 && <ShareBarBlock t={tally} />}
-      {open && failures.length > 0 && (
-        <ul className="mt-2 space-y-1 border-l border-red-500/40 pl-2.5">
-          {failures.map(f => (
-            <li key={f.ticker} className="flex gap-2 text-[11px] leading-snug">
-              <span className="w-12 shrink-0 font-medium text-zinc-800 dark:text-zinc-200">{f.ticker || 'Job'}</span>
-              <span className="min-w-0 flex-1 break-words text-zinc-500 dark:text-zinc-400">{f.error}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  )
+  return {
+    id: v.id,
+    label: v.label,
+    about: `${v.about}. Runs ${CADENCE[v.cadence]}.`,
+    status: fetching ? (v.working ? `Fetching ${v.working}` : 'Running') : waiting > 0 ? `${waiting} waiting` : tally.lastAt ? whenBlock(tally.lastAt) : 'Not yet',
+    busy,
+    spinning: fetching,
+    failures: tally.failed > 0 ? failures.map(f => ({ key: f.ticker, label: f.ticker || 'Job', error: f.error })) : [],
+    ...(scope === 'yours' ? { marks: v.cells.map(c => ({ key: c.ticker, title: c.ticker, state: c.state })) } : { share: tally }),
+    run: {
+      label: `Fetch ${v.label} now`,
+      title: canSync ? `Fetch ${v.label.toLowerCase()} now, for ${scope === 'yours' ? 'your businesses' : 'the whole market'}` : 'Fetching needs the desktop app',
+      disabled: !canSync || !v.available || busy,
+      onClick: onRun,
+    },
+  }
 }
 
-function SyncPanelBlock({ engine, snap, anchor, account, tab, onTab, onClose }: {
+function F9SyncSheetBlock({ engine, snap, anchor, account, tab, onTab, onClose }: {
   engine: F9SyncEngineBlock
   snap: F9SyncSnapshotBlock
   anchor: DOMRect
@@ -177,87 +127,61 @@ function SyncPanelBlock({ engine, snap, anchor, account, tab, onTab, onClose }: 
     if (!group.events.some(x => x.dataset === e.dataset)) group.events.push(e)
     byCompany.set(e.ticker, group)
   }
-  const recent = [...byCompany.entries()].slice(0, 30)
-    .map(([ticker, g]) => ({ ticker, at: g.at, events: [...g.events].sort((a, b) => (order.get(a.dataset) ?? 99) - (order.get(b.dataset) ?? 99)) }))
   const wordBlock = (e: (typeof snap.recent)[number]) =>
     e.state === 'failed' ? e.detail ?? 'Failed' : e.state === 'retrying' ? `Will try again${e.detail ? `: ${e.detail}` : ''}`
       : e.detail ?? (e.state === 'not-covered' ? 'Not covered' : e.state === 'no-new' ? 'Nothing new' : 'Saved')
-  const share = snap.run && snap.run.total > 0 ? snap.run.done / snap.run.total : 0
-  const tabs: Array<[SheetTabBlock, string]> = [
-    ['yours', `My businesses ${snap.companies.yours}`],
-    ['everyone', `Whole market ${snap.companies.everyone}`],
-    ...(account ? [['account', 'Webull account'] as [SheetTabBlock, string]] : []),
+  const recent: SyncRecentGroupBlock[] = [...byCompany.entries()].slice(0, 30).map(([ticker, g]) => ({
+    key: ticker,
+    label: ticker || 'Value Line back issues',
+    at: g.at,
+    lines: [...g.events].sort((a, b) => (order.get(a.dataset) ?? 99) - (order.get(b.dataset) ?? 99))
+      .map(e => ({ key: e.dataset, label: labelOf(e.dataset), text: wordBlock(e), ...(e.state === 'failed' ? { tone: 'bad' as const } : e.state === 'retrying' ? { tone: 'warn' as const } : {}) })),
+  }))
+  const tabs: Array<WorkspaceSegmentedOptionBlock<SheetTabBlock>> = [
+    { value: 'yours', label: 'My businesses', count: snap.companies.yours },
+    { value: 'everyone', label: 'Whole market', count: snap.companies.everyone },
+    ...(account ? [{
+      value: 'account' as const,
+      label: 'Webull account',
+      ...(account.warnings > 0 ? { count: account.warnings, countTone: 'warn' as const } : {}),
+    }] : []),
   ]
   return (
-    <SyncSheetFrameBlock anchor={anchor} label="Sync" onClose={onClose}>
-      <div className="relative px-5 pb-3 pt-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="flex items-center gap-2 text-[17px] font-semibold text-zinc-900 dark:text-zinc-50">
-              <span className={cn('h-2 w-2 shrink-0 rounded-full', DOT[head.tone])} />{head.text}
-            </p>
-            <p className="mt-0.5 truncate pl-4 text-[12px] tabular-nums text-zinc-500 dark:text-zinc-400">{head.sub}</p>
-          </div>
-          <div className="flex shrink-0 items-center gap-0.5">
-            {snap.run && (
-              <button type="button" onClick={() => engine.stop()} title="End this sync after the companies being fetched; the rest stays due" className={cn(ACTION, 'inline-flex items-center gap-1 px-2 py-1 text-[12px] font-medium')}>
-                <Square className="h-2.5 w-2.5 fill-current" />Stop
-              </button>
-            )}
-            <button type="button" onClick={onClose} aria-label="Close" className="rounded-md p-1 text-zinc-400 hover:bg-zinc-500/10 hover:text-zinc-600 focus:outline-none focus-visible:ring-1 focus-visible:ring-sky-500/50 dark:hover:text-zinc-200"><X className="h-4 w-4" /></button>
-          </div>
-        </div>
-        <div className="mt-3 flex items-center gap-2">
-          <div className="inline-flex rounded-lg bg-zinc-500/10 p-0.5 text-[12px]" role="tablist">
-            {tabs.map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={tab === id}
-                onClick={() => onTab(id)}
-                className={cn('inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 tabular-nums focus:outline-none focus-visible:ring-1 focus-visible:ring-sky-500/50',
-                  tab === id ? 'bg-white font-medium text-zinc-900 shadow-sm dark:bg-zinc-700 dark:text-zinc-50' : 'text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200')}
-              >
-                {label}
-                {id === 'account' && account && account.warnings > 0 && <span className="rounded-full bg-amber-500/20 px-1.5 text-[10.5px] font-medium text-amber-700 dark:text-amber-300">{account.warnings}</span>}
-              </button>
-            ))}
-          </div>
-          {tab !== 'account' && (
-            <button
-              type="button"
-              disabled={!snap.canSync}
-              onClick={() => { void engine.syncNow(scope) }}
-              title={scope === 'yours' ? 'What is due or failed for your businesses, and a fresh quote' : 'What is due or failed for every watched company, yours included'}
-              className={cn(ACTION, 'ml-auto px-2 py-1 text-[12px] font-medium')}
-            >
-              {scope === 'yours' ? 'Sync my businesses' : 'Sync the whole market'}
-            </button>
-          )}
-        </div>
-        {/* The run's progress, along the heading's lower edge */}
-        <div className="absolute inset-x-0 bottom-0 h-px bg-zinc-200 dark:bg-zinc-800">
-          {snap.run && <div className="h-full bg-[#3b6fb6] transition-[width] duration-300 dark:bg-sky-400" style={{ width: `${Math.round(share * 100)}%` }} />}
-        </div>
-      </div>
-
+    <SyncPanelBlock
+      anchor={anchor}
+      onClose={onClose}
+      tone={head.tone}
+      headline={head.text}
+      sub={head.sub}
+      progress={snap.run ? (snap.run.total > 0 ? snap.run.done / snap.run.total : 0) : null}
+      stop={{ title: 'End this sync after the companies being fetched; the rest stays due', onClick: () => engine.stop() }}
+      tabs={{ label: 'What to sync', options: tabs, value: tab, onChange: value => onTab(value as SheetTabBlock) }}
+      action={tab === 'account' ? undefined : {
+        label: scope === 'yours' ? 'Sync my businesses' : 'Sync the whole market',
+        title: scope === 'yours' ? 'What is due or failed for your businesses, and a fresh quote' : 'What is due or failed for every watched company, yours included',
+        disabled: !snap.canSync,
+        onClick: () => { void engine.syncNow(scope) },
+      }}
+      rows={rows.map(v => datasetRowBlock(v, scope, snap.canSync, () => { void engine.sync({ scope, mode: 'force', datasets: [v.id] }) }))}
+      notices={snap.notices}
+      recent={{ heading: snap.run ? 'Coming in' : 'Last came in', empty: 'Nothing yet. Each company shows here, with what was saved for it.', groups: recent }}
+    >
       {tab === 'account' && account ? (
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
           <div className="mb-3 flex items-start gap-3">
-            <div className="min-w-0 flex-1 text-[12px] leading-snug">
-              <p className="text-zinc-700 dark:text-zinc-300">
+            <div className="min-w-0 flex-1 text-label leading-snug">
+              <p className="text-foreground/80">
                 {webullBusy ? 'Pulling from Webull…' : account.fetchedAt ? `Positions last pulled from Webull ${whenBlock(account.fetchedAt)}.` : 'Positions have not been pulled from Webull yet.'}
               </p>
-              <p className="text-zinc-500 dark:text-zinc-400">Pulled every six hours in the background, and when Overall Positions opens after half an hour. It never asks Webull to sign in again on its own.</p>
-              {webullFailure && !webullBusy && <p className="mt-1 text-red-600 dark:text-red-400">{webullFailure.error}</p>}
+              <p className="text-muted-foreground">Pulled every six hours in the background, and when Overall Positions opens after half an hour. It never asks Webull to sign in again on its own.</p>
+              {webullFailure && !webullBusy && <p className="mt-1 text-destructive">{webullFailure.error}</p>}
             </div>
             <button
               type="button"
               disabled={!webull?.available || webullBusy}
               onClick={() => { void engine.sync({ scope: 'everyone', mode: 'force', datasets: ['webull-account'] }) }}
               title="Pull positions and balances now. If the sign-in has run out, Webull sends a prompt to your phone."
-              className={cn(ACTION, 'inline-flex shrink-0 items-center gap-1 px-2 py-1 text-[12px] font-medium')}
+              className={cn(ACTION, 'inline-flex shrink-0 items-center gap-1 px-2 py-1 text-label font-medium')}
             >
               <RefreshCw className={cn('h-3 w-3', webullBusy && 'animate-spin motion-reduce:animate-none')} />Pull from Webull
             </button>
@@ -265,39 +189,8 @@ function SyncPanelBlock({ engine, snap, anchor, account, tab, onTab, onClose }: 
           {account.details}
           <WebullApiAccessCheckBlock />
         </div>
-      ) : (
-        <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-3">
-            {rows.map(v => (
-              <DatasetRowBlock key={v.id} v={v} scope={scope} canSync={snap.canSync} onRun={() => { void engine.sync({ scope, mode: 'force', datasets: [v.id] }) }} />
-            ))}
-            {snap.notices.map(n => <p key={n} className="mt-2 rounded-lg bg-amber-500/10 px-2.5 py-1.5 text-[11px] leading-snug text-amber-800 dark:text-amber-300">{n}</p>)}
-          </div>
-          <div className="min-h-0 shrink-0 overflow-y-auto border-t border-zinc-200 px-5 py-3 md:w-[340px] md:border-l md:border-t-0 dark:border-zinc-800">
-            <p className="mb-1.5 text-[12px] font-medium text-zinc-700 dark:text-zinc-300">{snap.run ? 'Coming in' : 'Last came in'}</p>
-            {recent.length === 0 && <p className="text-[12px] leading-snug text-zinc-500 dark:text-zinc-400">Nothing yet. Each company shows here, with what was saved for it.</p>}
-            <ul className="divide-y divide-zinc-200/70 dark:divide-zinc-800">
-              {recent.map(g => (
-                <li key={g.ticker} className="py-2 first:pt-0.5">
-                  <p className="flex items-baseline justify-between gap-2">
-                    <span className="text-[12.5px] font-semibold text-zinc-900 dark:text-zinc-100">{g.ticker || 'Value Line back issues'}</span>
-                    <span className="shrink-0 text-[11px] tabular-nums text-zinc-400 dark:text-zinc-500">{whenBlock(g.at)}</span>
-                  </p>
-                  <dl className="mt-0.5 space-y-0.5">
-                    {g.events.map(e => (
-                      <div key={e.dataset} className="flex items-baseline gap-2 text-[11.5px] leading-snug">
-                        <dt className="w-[104px] shrink-0 truncate text-zinc-500 dark:text-zinc-400" title={labelOf(e.dataset)}>{labelOf(e.dataset)}</dt>
-                        <dd className={cn('min-w-0 flex-1 break-words', e.state === 'failed' ? 'text-red-600 dark:text-red-400' : e.state === 'retrying' ? 'text-amber-600 dark:text-amber-400' : 'text-zinc-700 dark:text-zinc-300')}>{wordBlock(e)}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
-      )}
-    </SyncSheetFrameBlock>
+      ) : undefined}
+    </SyncPanelBlock>
   )
 }
 
@@ -332,7 +225,7 @@ export function F9SyncLineBlock({ account }: { account?: F9SyncAccountBlock }) {
         spinning: Boolean(snap.run) && snap.left.yours > 0,
         onClick: () => { void engine.syncNow('yours') },
       }}
-      sheet={(anchor, close) => <SyncPanelBlock engine={engine} snap={snap} anchor={anchor} account={account} tab={tab} onTab={setTab} onClose={close} />}
+      sheet={(anchor, close) => <F9SyncSheetBlock engine={engine} snap={snap} anchor={anchor} account={account} tab={tab} onTab={setTab} onClose={close} />}
     />
   )
 }

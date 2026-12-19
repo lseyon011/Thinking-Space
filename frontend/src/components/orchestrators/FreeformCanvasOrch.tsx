@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 import { Grip, Maximize2, Minimize2, Minus, Plus } from 'lucide-react'
+import { BOARD_CENTRE_EVENT_BLOCK } from '@/components/lego_blocks/units/ui/boardCentreBlock'
 
 // A board as a canvas, the way Freeform shows one: the board itself is the canvas.
 // (First built for F9's gap records; nothing in it is about gaps.)
@@ -272,6 +273,24 @@ export default function FreeformCanvasOrch({
     })
   }, [clamp, setView])
 
+  // A box asked to be in the middle (centreOnBoardBlock): the board moves by the box's distance from the view's middle, at any zoom.
+  useEffect(() => {
+    const el = viewportRef.current
+    if (!el) return
+    const onCentre = (e: Event) => {
+      if (!(e.target instanceof Element)) return
+      e.preventDefault()
+      stopGlide()
+      const view = el.getBoundingClientRect()
+      const box = e.target.getBoundingClientRect()
+      const dx = view.left + view.width / 2 - (box.left + box.width / 2)
+      const dy = view.top + view.height / 2 - (box.top + box.height / 2)
+      setView((prev) => clamp({ ...prev, x: prev.x + dx, y: prev.y + dy }), true)
+    }
+    el.addEventListener(BOARD_CENTRE_EVENT_BLOCK, onCentre)
+    return () => el.removeEventListener(BOARD_CENTRE_EVENT_BLOCK, onCentre)
+  }, [clamp, setView, stopGlide])
+
   // Wheel has to be a non-passive listener so the page does not scroll too.
   useEffect(() => {
     const el = viewportRef.current
@@ -504,7 +523,7 @@ export default function FreeformCanvasOrch({
       }}
       className={cn(
         'cursor-grab touch-none overflow-hidden active:cursor-grabbing',
-        bare && !expanded ? 'bg-transparent' : 'bg-white dark:bg-zinc-950',
+        bare && !expanded ? 'bg-transparent' : 'bg-sheet',
         // By hand a drag moves the board; it must not also start selecting
         // text or raise the long-press menu.
         byHandScreen && 'select-none [-webkit-touch-callout:none]',
@@ -538,7 +557,7 @@ export default function FreeformCanvasOrch({
         <div
           style={{ width: board.side * mapScale + 12, height: board.side * mapScale + 12 }}
           onPointerDown={(e) => e.stopPropagation()}
-          className="absolute bottom-16 right-4 overflow-hidden rounded-lg border border-zinc-200 bg-white/95 p-1.5 shadow-sm backdrop-blur dark:border-zinc-800 dark:bg-zinc-900/95"
+          className="absolute bottom-16 right-4 overflow-hidden rounded-lg border border-border bg-card/95 p-1.5 shadow-sm backdrop-blur"
         >
           <div
             role="presentation"
@@ -552,7 +571,7 @@ export default function FreeformCanvasOrch({
           >
             {mapBoxEls}
             <div
-              className="absolute rounded-[2px] border border-zinc-800/70 bg-zinc-900/5 dark:border-zinc-200/70"
+              className="absolute rounded-[2px] border border-foreground/65 bg-foreground/5"
               style={{
                 left: mapView.left,
                 top: mapView.top,
@@ -564,33 +583,33 @@ export default function FreeformCanvasOrch({
         </div>
       )}
 
-      <div onPointerDown={(e) => e.stopPropagation()} className="absolute bottom-4 right-4 flex items-center gap-1 rounded-full border border-zinc-200 bg-white/90 px-1.5 py-1 text-[12px] text-zinc-600 shadow-sm backdrop-blur dark:border-zinc-800 dark:bg-zinc-900/90 dark:text-zinc-300">
+      <div onPointerDown={(e) => e.stopPropagation()} className="absolute bottom-4 right-4 flex items-center gap-1 rounded-full border border-border bg-card/90 px-1.5 py-1 text-label text-muted-foreground shadow-sm backdrop-blur">
         <button
           type="button"
           onClick={toggleDots}
           aria-pressed={dotsOn}
           title={dotsOn ? 'Dots off' : 'Dots on'}
-          className={cn('rounded-full p-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800', dotsOn && 'text-zinc-900 dark:text-zinc-50')}
+          className={cn('rounded-full p-1.5 hover:bg-muted', dotsOn && 'text-foreground')}
         >
           <Grip className="h-3.5 w-3.5" />
         </button>
-        <span className="mx-0.5 h-4 w-px bg-zinc-200 dark:bg-zinc-700" />
-        <button type="button" onClick={() => zoomButton(1 / 1.2)} aria-label="Zoom out" className="rounded-full p-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800">
+        <span className="mx-0.5 h-4 w-px bg-border" />
+        <button type="button" onClick={() => zoomButton(1 / 1.2)} aria-label="Zoom out" className="rounded-full p-1.5 hover:bg-muted">
           <Minus className="h-3.5 w-3.5" />
         </button>
-        <button type="button" onClick={() => setView(startFor(board, board.viewW, board.contentW))} title="Back to full size" className="min-w-[3.25rem] rounded-full px-1 py-1 tabular-nums hover:bg-zinc-100 dark:hover:bg-zinc-800">
+        <button type="button" onClick={() => setView(startFor(board, board.viewW, board.contentW))} title="Back to full size" className="min-w-[3.25rem] rounded-full px-1 py-1 tabular-nums hover:bg-muted">
           {Math.round(view.scale * 100)}%
         </button>
-        <button type="button" onClick={() => zoomButton(1.2)} aria-label="Zoom in" className="rounded-full p-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800">
+        <button type="button" onClick={() => zoomButton(1.2)} aria-label="Zoom in" className="rounded-full p-1.5 hover:bg-muted">
           <Plus className="h-3.5 w-3.5" />
         </button>
-        <span className="mx-0.5 h-4 w-px bg-zinc-200 dark:bg-zinc-700" />
+        <span className="mx-0.5 h-4 w-px bg-border" />
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
           title={expanded ? 'Exit full screen (Esc)' : 'Full screen'}
           aria-label={expanded ? 'Exit full screen' : 'Full screen'}
-          className="rounded-full p-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+          className="rounded-full p-1.5 hover:bg-muted"
         >
           {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
         </button>

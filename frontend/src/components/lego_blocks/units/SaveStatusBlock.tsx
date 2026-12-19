@@ -168,7 +168,7 @@ export function SaveStatusBlock({
         // visible row instead (below), and the browser's own ring is off.
         clickable && 'group cursor-pointer outline-none hover:text-foreground',
         status === 'failed'
-          ? 'font-medium text-amber-600 dark:text-amber-400'
+          ? 'font-medium text-warning'
           : confirming && status === 'saved'
             ? 'text-foreground'
             : 'text-muted-foreground',
@@ -187,7 +187,7 @@ export function SaveStatusBlock({
         >
           {kind === 'saved' && confirming && status === 'saved'
             // Keyed so a second ⌘S mid-animation replays it from the start.
-            ? <SaveConfirmIcon key={confirmToken} className={cn(iconClass, 'ltm-save-confirm text-emerald-500')} />
+            ? <SaveConfirmIcon key={confirmToken} className={cn(iconClass, 'ltm-save-confirm text-success-vivid')} />
             : iconFor(kind)}
           {!compact && saveStatusLabelBlock(kind, location)}
         </span>

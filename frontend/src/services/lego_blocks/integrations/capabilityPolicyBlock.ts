@@ -25,6 +25,8 @@ const DESTRUCTIVE_CAPABILITIES = new Set<CapabilityName>([
  * One list, exported, used by both.
  */
 export const WRITE_CAPABILITIES = new Set<CapabilityName>([
+  'drawing.new',
+  'drawing.build',
   'daily.log_insight',
   'write_note',
   'patch_note_frontmatter',
@@ -44,7 +46,6 @@ export const WRITE_CAPABILITIES = new Set<CapabilityName>([
   'todos.create',
   'todos.toggle',
   'tools.excalidraw.format',
-  'tools.pdf.convert',
   'tools.transcript.clean_save',
   'telegram.send_message',
   'telegram.open_conversation',

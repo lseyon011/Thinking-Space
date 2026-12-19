@@ -11,6 +11,7 @@ This folder is everything an agent needs to build one.
 | [DESIGN.md](DESIGN.md) | how to decide what goes on the page, and the checks before calling it done |
 | [DATA.md](DATA.md) | how a tab keeps what the person gives it, and which structure to pick |
 | [STARTERS.md](STARTERS.md) | the working tabs to copy from |
+| [TESTS.md](TESTS.md) | how a tab tests its own code, against real documents kept out of every repository |
 
 To build one, follow the skill: `.claude/skills/build-personal-tab/SKILL.md`. It is the step-by-step version of these files. An agent that cannot load skills reads that file directly.
 
@@ -47,11 +48,13 @@ frontend/src/personal_extension/
     CLAUDE.md               ← the rules for an agent working on these tabs, and the person's own rules
     README.md               ← one line per tab (the skill keeps it)
     docs/                   ← workflows/, reference/, history/: the same layout as the app's docs
-  starter-tabs/             ← sample tabs that ship with the app; shown by the dev server, or when
+  starter-tabs/             ← sample tabs that ship with the app; shown only when
                               Settings → Developer → "Show sample tabs" is on
 ```
 
 The app finds every `my-tabs/<id>/tab.tsx` by itself (`frontend/src/components/lego_blocks/units/personalTabsBlock.ts`) and gives it a rail icon, an address (`/tab/<id>`) and an entry in ⌘K. **Adding a tab never edits a file outside `my-tabs/`.** That is why app updates cannot conflict with a tab.
+
+The app's owner has no `my-tabs/`: their private repository, `thinkingspace-personal/`, is already there, so their tabs are in its `tabs/<id>/`, found and checked the same way. If that folder exists in the checkout, put a tab there, commit it there, and do not create another repository.
 
 A tab's data is not in this folder. It is in the vault: under `personal-tabs/<id>/`, or in a folder the person already keeps for that part of their life ([DATA.md](DATA.md)).
 

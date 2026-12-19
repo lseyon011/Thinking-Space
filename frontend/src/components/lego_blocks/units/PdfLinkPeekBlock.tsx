@@ -134,7 +134,7 @@ export default function PdfLinkPeekBlock({
       data-pdf-link-peek=""
       aria-label={`${KIND_LABELS_BLOCK[target.linkKind]} on page ${target.pageNumber}`}
       className={cn(
-        'fixed z-[85] rounded-xl border border-border/70 bg-background/95 shadow-[0_12px_40px_-12px_rgba(0,0,0,0.35)] backdrop-blur-xl',
+        'ltm-popover fixed z-[85] rounded-xl',
         'transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)]',
         shown ? 'translate-y-0 opacity-100' : (below ? '-translate-y-1 opacity-0' : 'translate-y-1 opacity-0'),
       )}
@@ -147,7 +147,7 @@ export default function PdfLinkPeekBlock({
         className="mx-auto overflow-hidden rounded-md ring-1 ring-inset ring-black/5 dark:ring-white/10"
         style={{ width: imageW, height: imageH, background: PDF_PAPER_THEME_BACKGROUNDS_BLOCK[paperTheme] }}
       />
-      <div className="flex items-center justify-between px-1 pt-2 text-[11px] text-muted-foreground" style={{ height: FOOTER_PX_BLOCK }}>
+      <div className="flex items-center justify-between px-1 pt-2 text-caption text-muted-foreground" style={{ height: FOOTER_PX_BLOCK }}>
         <span>
           <span className="font-medium text-foreground/80">{KIND_LABELS_BLOCK[target.linkKind]}</span>
           {' · '}page {target.pageNumber}

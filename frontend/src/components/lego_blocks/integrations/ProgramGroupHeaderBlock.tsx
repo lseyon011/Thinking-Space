@@ -26,7 +26,7 @@ export function ProgramGroupHeaderBlock({
           'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 transition-colors',
           allowEdit
             ? 'border border-border/60 bg-muted/25 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground'
-            : 'bg-zinc-800/90 text-sm font-semibold text-white hover:bg-zinc-700',
+            : 'bg-ink/90 text-sm font-semibold text-white hover:bg-ink/80',
         )}
         onClick={onToggle}
         title={collapsed ? 'Expand group' : 'Collapse group'}
@@ -35,7 +35,7 @@ export function ProgramGroupHeaderBlock({
         <span>{name}</span>
         <span
           className={cn(
-            'rounded-full px-1.5 py-0 text-[10px] leading-none',
+            'rounded-full px-1.5 py-0 text-micro leading-none',
             allowEdit
               ? 'border border-border/70 text-muted-foreground'
               : 'bg-white/20 text-white',

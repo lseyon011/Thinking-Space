@@ -10,11 +10,13 @@ import {
 } from 'react'
 import { SWIPE_NAVIGATE_EVENT_BLOCK } from '@/components/lego_blocks/hooks/useWorkspaceTabHistoryBlock'
 import { Check, ChevronLeft, Link2, ExternalLink, Globe, Loader2, RotateCw, X } from 'lucide-react'
-import { copyTextToClipboard } from '@/components/lego_blocks/units/BacklogListDomainBlock'
+import { copyTextToClipboardBlock } from '@/services/lego_blocks/units/clipboardBlock'
 import { startWebviewShortcutRelayBlock } from '@/services/lego_blocks/units/webviewShortcutRelayBlock'
 import { startWebviewMagnifierBlock } from '@/services/lego_blocks/units/webviewPinchZoomBlock'
 import { startWebviewSiteCleanupBlock } from '@/services/lego_blocks/units/webviewSiteCleanupBlock'
 import { useElectronWebviewLoadErrorBlock } from '@/components/lego_blocks/hooks/shared/useElectronWebviewLoadErrorBlock'
+import { useWebviewColorSchemeBlock } from '@/components/lego_blocks/hooks/shared/useWebviewColorSchemeBlock'
+import { useWebviewSiteCheckBlock } from '@/components/lego_blocks/hooks/shared/useWebviewSiteCheckBlock'
 import { useRouteActivityBlock } from '@/components/lego_blocks/hooks/shared/useRouteActivityBlock'
 import { useWindowActivityBlock } from '@/components/lego_blocks/hooks/shared/useWindowActivityBlock'
 import { readUrlShortcutOrch } from '@/services/orchestrators/urlShortcutOrch'
@@ -30,6 +32,7 @@ import {
   type InlineWebViewTheme,
 } from '@/services/lego_blocks/units/inlineWebViewBlock'
 import { useUIThemeBlock } from '@/components/lego_blocks/units/UIThemeBlock'
+import { FOCUS_RING_CLASS_BLOCK } from '@/components/lego_blocks/units/ui/selectedStyleBlock'
 import { cn } from '@/lib/utils'
 import { getCurrentWorkspaceProfileBlock } from '@/services/lego_blocks/units/profileContextBlock'
 
@@ -62,8 +65,12 @@ interface UrlDocumentBlockProps {
   partition?: string
   /** Hide the URL bar (e.g. when top chrome provides a header toggle). */
   hideHeader?: boolean
+  /** Larger buttons (F9's reading side) */
+  roomy?: boolean
   /** Suspend the native WKWebView (iOS) — use when a native-layer overlay (e.g. drawer) is open. */
   suspended?: boolean
+  /** The look the page is asked for, where this place has a mode of its own (the home canvas). Left out: the app's. */
+  pageColorScheme?: 'dark' | 'light'
   /** Receives a scroller for the embedded page, letting a keyboard-driven
    *  parent scroll the document without the user clicking into it.
    *
@@ -71,6 +78,10 @@ interface UrlDocumentBlockProps {
    *  Stays null for the iOS native overlay and for the plain <iframe> fallback
    *  (cross-origin — the parent cannot script it). */
   scrollerRef?: MutableRefObject<UrlDocumentScrollerBlock | null>
+  /** The site answered with a "verify you are human" check that did not finish (desktop only) */
+  onCheckUnfinished?: () => void
+  /** The page itself arrived, not a check (desktop only) */
+  onPageLoaded?: () => void
 }
 
 /** Scrolls the embedded document by `deltaPx` (negative scrolls up). */
@@ -114,8 +125,12 @@ function UrlDocumentBlock({
   className,
   partition,
   hideHeader,
+  roomy = false,
   suspended,
   scrollerRef,
+  onCheckUnfinished,
+  onPageLoaded,
+  pageColorScheme,
 }: UrlDocumentBlockProps) {
   const [resolvedUrl, setResolvedUrl] = useState<string | null>(directUrl ?? null)
   const [loading, setLoading] = useState(!directUrl)
@@ -130,7 +145,7 @@ function UrlDocumentBlock({
   // webviews already inherit this via nativeTheme.themeSource (uiThemeOrch);
   // iOS needs it pushed to the native WKWebView's overrideUserInterfaceStyle.
   const { resolvedColorMode } = useUIThemeBlock()
-  const inlineWebViewTheme: InlineWebViewTheme = resolvedColorMode === 'dark' ? 'dark' : 'light'
+  const inlineWebViewTheme: InlineWebViewTheme = pageColorScheme ?? (resolvedColorMode === 'dark' ? 'dark' : 'light')
   // Latest theme, read at open time without re-triggering the mount effect.
   const inlineWebViewThemeRef = useRef(inlineWebViewTheme)
   inlineWebViewThemeRef.current = inlineWebViewTheme
@@ -182,6 +197,15 @@ function UrlDocumentBlock({
     webviewRef,
     resolvedUrl,
     logSource: 'webview',
+  })
+  useWebviewColorSchemeBlock({ webviewRef, scheme: isElectronRuntime && electronGuestMounted ? pageColorScheme : undefined, instance: String(electronWebviewInstanceKey), url: resolvedUrl })
+  useWebviewSiteCheckBlock({
+    enabled: isElectronRuntime && isTrusted && electronGuestMounted,
+    webviewRef,
+    url: resolvedUrl,
+    instance: electronWebviewInstanceKey,
+    onUnfinished: onCheckUnfinished,
+    onLoaded: onPageLoaded,
   })
 
   // Strip Electron/app tokens so webview looks like a plain Chrome browser to sites like Gmail.
@@ -401,7 +425,7 @@ function UrlDocumentBlock({
   const [linkCopied, setLinkCopied] = useState(false)
   const copyLink = useCallback(async () => {
     if (!resolvedUrl) return
-    await copyTextToClipboard(resolvedUrl)
+    await copyTextToClipboardBlock(resolvedUrl)
     setLinkCopied(true)
     window.setTimeout(() => setLinkCopied(false), 1500)
   }, [resolvedUrl])
@@ -437,64 +461,69 @@ function UrlDocumentBlock({
     )
   }
 
+  const barButton = cn('shrink-0 text-muted-foreground', roomy
+    ? cn('inline-flex h-[30px] w-[30px] items-center justify-center rounded-lg transition-colors hover:bg-muted hover:text-foreground', FOCUS_RING_CLASS_BLOCK)
+    : 'rounded-md p-1 hover:bg-muted/80 hover:text-foreground')
+  const barIcon = roomy ? 'h-4 w-4' : 'h-3.5 w-3.5'
+
   return (
     <div className={cn('flex h-full min-h-0 flex-col', className)}>
       {/* URL bar */}
       {!hideHeader && (
-        <div className="ts-doc-header flex shrink-0 items-center gap-2 border-b border-border/50 px-4 py-2">
+        <div className={cn('ts-doc-header flex shrink-0 items-center', roomy ? 'h-11 gap-0.5 pl-4 pr-3' : 'gap-2 border-b border-border/50 px-4 py-2')}>
           {isElectronRuntime && (
             <button
               type="button"
               onClick={handleGoBack}
               disabled={!canGoBack}
-              className="shrink-0 rounded-md p-1 text-muted-foreground hover:bg-muted/80 hover:text-foreground disabled:opacity-30 disabled:pointer-events-none"
+              className={cn(barButton, 'disabled:pointer-events-none disabled:opacity-30')}
               title="Go back"
             >
-              <ChevronLeft className="h-3.5 w-3.5" />
+              <ChevronLeft className={barIcon} />
             </button>
           )}
-          <Globe className="h-3.5 w-3.5 shrink-0 text-blue-500" />
-          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{displayUrl}</span>
+          <Globe className="h-3.5 w-3.5 shrink-0 text-tone-blue-vivid" />
+          <span className={cn('min-w-0 flex-1 truncate text-muted-foreground', roomy ? 'mx-2 text-body' : 'text-xs')}>{displayUrl}</span>
           <button
             type="button"
             onClick={handleReload}
-            className="shrink-0 rounded-md p-1 text-muted-foreground hover:bg-muted/80 hover:text-foreground"
+            className={barButton}
             title="Reload"
           >
-            <RotateCw className="h-3.5 w-3.5" />
+            <RotateCw className={barIcon} />
           </button>
           <button
             type="button"
             onClick={() => { void copyLink() }}
-            className="shrink-0 rounded-md p-1 text-muted-foreground hover:bg-muted/80 hover:text-foreground"
+            className={barButton}
             title={linkCopied ? 'Copied' : 'Copy link'}
             aria-label="Copy link"
           >
-            {linkCopied ? <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" /> : <Link2 className="h-3.5 w-3.5" />}
+            {linkCopied ? <Check className={cn(barIcon, 'text-success')} /> : <Link2 className={barIcon} />}
           </button>
           <button
             type="button"
             onClick={openExternal}
-            className="shrink-0 rounded-md p-1 text-muted-foreground hover:bg-muted/80 hover:text-foreground"
+            className={barButton}
             title="Open in external browser"
           >
-            <ExternalLink className="h-3.5 w-3.5" />
+            <ExternalLink className={barIcon} />
           </button>
           {showCloseButton && onClose && (
             <button
               type="button"
               onClick={onClose}
-              className="shrink-0 rounded-md p-1 text-muted-foreground hover:bg-muted/80 hover:text-foreground"
+              className={barButton}
               title="Close"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className={barIcon} />
             </button>
           )}
         </div>
       )}
 
       {/* Content area */}
-      <div ref={contentAreaRef} className="relative min-h-0 flex-1 overflow-hidden">
+      <div ref={contentAreaRef} className={cn('relative min-h-0 flex-1 overflow-hidden', roomy && 'border-t border-border dark:mx-3 dark:mb-3 dark:rounded-xl dark:border-t-0')}>
         {/* The site would not load: say so here, with the ways out */}
         {pageLoadError && (
           <div className="absolute inset-0 z-10 flex items-center justify-center bg-background p-6">
@@ -544,7 +573,7 @@ function UrlDocumentBlock({
             key={reloadKey}
             title={displayTitle}
             src={resolvedUrl!}
-            className="absolute inset-0 bg-background"
+            className="absolute inset-0 h-full w-full bg-background"
             sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
           />
         )}

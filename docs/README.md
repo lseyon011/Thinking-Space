@@ -45,6 +45,7 @@ Status (what is in progress or next) is in none of them. It lives in the organiz
 | [contracts/ASSIGNMENT.md](contracts/ASSIGNMENT.md) | giving every AI session a disposition |
 | [contracts/HIGHLIGHTS.md](contracts/HIGHLIGHTS.md) | the reading highlights store |
 | [contracts/DIAGRAM-FORMATS.md](contracts/DIAGRAM-FORMATS.md) | the model, run and method diagram file formats |
+| [contracts/UI-STYLES.md](contracts/UI-STYLES.md) | named colours, font sizes and shadows; the style-drift check |
 | [contracts/IOS-NATIVE-CHROME.md](contracts/IOS-NATIVE-CHROME.md) | native iPhone chrome, sync indicator, settings roaming |
 
 ## Personal tabs (a workspace built for one person)
@@ -56,6 +57,7 @@ Status (what is in progress or next) is in none of them. It lives in the organiz
 | [personal-tabs/DESIGN.md](personal-tabs/DESIGN.md) | deciding what goes on a tab; the checklist before calling it done |
 | [personal-tabs/DATA.md](personal-tabs/DATA.md) | how a tab keeps data, and which structure to pick |
 | [personal-tabs/STARTERS.md](personal-tabs/STARTERS.md) | the working tabs to copy from |
+| [personal-tabs/TESTS.md](personal-tabs/TESTS.md) | testing a tab; real documents through `TAB_FIXTURES_DIR` |
 
 The step-by-step version is the skill `.claude/skills/build-personal-tab/SKILL.md`.
 

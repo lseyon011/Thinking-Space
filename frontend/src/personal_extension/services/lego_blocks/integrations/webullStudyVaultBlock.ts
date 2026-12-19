@@ -2,8 +2,9 @@
 // Source patterns (watchlist now uses a nested folder per ticker):
 //   <executionRoot>/watchlist/*.md                       — legacy flat watchlist records
 //   <executionRoot>/watchlist/<ticker>/<ticker>-study.md — nested watchlist records
-//   <executionRoot>/<TICKER>/<ticker>-study.md           — held company study records
+//   <executionRoot>/companies/<TICKER>/<ticker>-study.md — held company study records
 
+import { f9CompaniesRootBlock, f9CompanyFolderBlock, f9CompanyRelativeFolderBlock } from '@/personal_extension/services/lego_blocks/units/f9CompanyFolderBlock'
 import { getFileContent, listFolderEntries } from '@/services/orchestrators/fileSystemOrch'
 import {
   parseWebullStudyRecordBlock,
@@ -105,13 +106,14 @@ export async function scanWebullStudyVaultBlock(executionRoot: string): Promise<
     }
   }
 
-  // 2) Held records: <root>/<TICKER>/<ticker>-study.md
-  for (const folder of rootEntries.folders) {
+  // 2) Held records: <root>/companies/<TICKER>/<ticker>-study.md
+  const companyEntries = await listFolderEntries(f9CompaniesRootBlock(trimmedRoot)).catch(() => ({ folders: [] as string[], files: [] as string[] }))
+  for (const folder of companyEntries.folders) {
     if (!isTickerFolderNameBlock(folder)) continue
-    const tickerEntries = await listFolderEntries(`${trimmedRoot}/${folder}`)
+    const tickerEntries = await listFolderEntries(f9CompanyFolderBlock(trimmedRoot, folder))
     const studyFile = pickStudyFileNameBlock(tickerEntries.files, folder)
     if (!studyFile) continue
-    const loaded = await readRecordBlock(trimmedRoot, `${folder}/${studyFile}`, 'held-folder', warnings)
+    const loaded = await readRecordBlock(trimmedRoot, `${f9CompanyRelativeFolderBlock(folder)}/${studyFile}`, 'held-folder', warnings)
     if (loaded) out.push(loaded)
   }
 

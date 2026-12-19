@@ -84,6 +84,8 @@ import {
 } from '@/services/lego_blocks/integrations/obsidianWikilinkBlock'
 import {
   buildInlineTextDiffSessionBlock,
+  buildLineStartOffsetsBlock,
+  lineStartFromOffsetsBlock,
   renderInlineTextDiffBlock,
   type InlineTextDiffDecisionBlock,
   type InlineTextDiffRenderedHunkBlock,
@@ -91,6 +93,7 @@ import {
 } from '@/services/lego_blocks/units/inlineTextDiffBlock'
 import { buildWordDiffOpsBlock, type WordDiffOpBlock } from '@/services/lego_blocks/units/lineDiffBlock'
 import { cn } from '@/lib/utils'
+import { cachedEditorThemeBlock } from '@/components/lego_blocks/units/editorThemeCacheBlock'
 
 interface MarkdownRichEditorBlockProps {
   value: string
@@ -286,20 +289,6 @@ function appendInlineDiffWordPreviewBlock(
     }
     container.append(span)
   }
-}
-
-function buildLineStartOffsetsBlock(content: string): number[] {
-  const offsets = [0]
-  for (let index = 0; index < content.length; index += 1) {
-    if (content[index] === '\n') offsets.push(index + 1)
-  }
-  return offsets
-}
-
-function lineStartFromOffsetsBlock(offsets: number[], line: number, fallback: number): number {
-  if (line <= 0) return 0
-  if (line >= offsets.length) return fallback
-  return offsets[line]
 }
 
 function hunkLabelBlock(hunk: InlineTextDiffRenderedHunkBlock): string {
@@ -869,7 +858,7 @@ const MarkdownRichEditorBlockInner = forwardRef<MarkdownRichEditorBlockHandle, M
   }, [acceptInlineDiffHunk, inlineDiffRender, rejectInlineDiffHunk, resetInlineDiffHunk, updateInlineDiffHunkAfterLines, value])
 
   const extensions = useMemo(() => {
-    const uiTheme = EditorView.theme({
+    const uiTheme = cachedEditorThemeBlock({
       '&': {
         display: 'flex',
         flexDirection: 'column',
@@ -1653,7 +1642,7 @@ const MarkdownRichEditorBlockInner = forwardRef<MarkdownRichEditorBlockHandle, M
             )}
             <span className={cn(
               'text-xs',
-              aiStateBusy ? 'text-amber-700 dark:text-amber-300' : 'text-muted-foreground',
+              aiStateBusy ? 'text-warning' : 'text-muted-foreground',
             )}>
               {`State: ${aiStateLabel}`}
             </span>
@@ -1671,8 +1660,8 @@ const MarkdownRichEditorBlockInner = forwardRef<MarkdownRichEditorBlockHandle, M
             {assistResultPill && (
               <span className={cn(
                 'inline-flex h-8 items-center rounded-md border px-2 text-xs',
-                assistResultPill.tone === 'success' && 'border-emerald-500/40 bg-emerald-500/10 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300',
-                assistResultPill.tone === 'error' && 'border-destructive/40 bg-destructive/10 text-destructive',
+                assistResultPill.tone === 'success' && 'border-success-vivid/40 bg-success-vivid/10 text-success-strong',
+                assistResultPill.tone === 'error' && 'border-destructive-vivid/40 bg-destructive-vivid/10 text-destructive-strong',
                 assistResultPill.tone === 'neutral' && 'border-border/60 bg-background text-muted-foreground',
               )}>
                 {assistResultPill.text}
@@ -1761,14 +1750,14 @@ const MarkdownRichEditorBlockInner = forwardRef<MarkdownRichEditorBlockHandle, M
                   <button
                     type="button"
                     onClick={acceptAllInlineDiffHunks}
-                    className="inline-flex h-8 items-center rounded-md border border-emerald-500/50 bg-emerald-500/10 dark:bg-emerald-500/20 px-3 text-xs text-emerald-700 dark:text-emerald-300"
+                    className="inline-flex h-8 items-center rounded-md border border-success-vivid/50 bg-success-vivid/10 px-3 text-xs text-success-strong"
                   >
                     Accept all
                   </button>
                   <button
                     type="button"
                     onClick={rejectAllInlineDiffHunks}
-                    className="inline-flex h-8 items-center rounded-md border border-destructive/50 bg-destructive/10 px-3 text-xs text-destructive"
+                    className="inline-flex h-8 items-center rounded-md border border-destructive-vivid/50 bg-destructive-vivid/10 px-3 text-xs text-destructive-strong"
                   >
                     Reject all
                   </button>
@@ -1812,7 +1801,7 @@ const MarkdownRichEditorBlockInner = forwardRef<MarkdownRichEditorBlockHandle, M
           )}
 
           {assistError && (
-            <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+            <div className="rounded-lg border border-destructive-vivid/30 bg-destructive-vivid/10 px-3 py-2 text-sm text-destructive-strong">
               {assistError}
             </div>
           )}

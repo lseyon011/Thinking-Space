@@ -31,18 +31,44 @@ input=$(cat)
 ts_home="${USERPROFILE:-$HOME}"
 ts_home="${ts_home//\\//}"
 
+# Is this reading new, or an idle window repainting an old one?
+#
+# Claude Code repaints the status line of every open session, idle or not, and
+# an idle session repaints with the limits it last heard — hours old, its
+# five-hour window often already gone. Written to the shared file and the log
+# below, those figures overwrote live ones (an empty session meter, half the
+# weekly figure on the card) and put false drops in the history.
+#
+# The session's transcript is written whenever it talks to Claude, so its age is
+# the age of these figures. Older than five minutes (the log's own cadence) and
+# this run only refreshes the session's own copy. No transcript to look at —
+# a missing path, or a stat that fails — and the reading counts as new, as it
+# always did.
+transcript=$(printf '%s' "$input" | sed -n 's/.*"transcript_path" *: *"\([^"]*\)".*/\1/p' | head -1)
+reading_is_new=1
+if [ -n "$transcript" ] && [ -f "$transcript" ]; then
+  # GNU stat first (Linux, Git Bash), then BSD (macOS).
+  spoke_at=$(stat -c %Y "$transcript" 2>/dev/null || stat -f %m "$transcript" 2>/dev/null)
+  case "$spoke_at" in
+    '' | *[!0-9]*) ;;
+    *) [ $(($(date +%s) - spoke_at)) -gt 300 ] && reading_is_new='' ;;
+  esac
+fi
+
 out="$ts_home/.thinking-space/claude-limits.json"
 mkdir -p "$(dirname "$out")"
 # Stored verbatim rather than filtered: no jq needed for the part that matters,
 # and the app picks out what it needs. Write-then-rename because the app reads
 # this on window focus and must never catch a half-written file.
-printf '%s' "$input" > "$out.tmp" && mv "$out.tmp" "$out"
+[ -z "$reading_is_new" ] || { printf '%s' "$input" > "$out.tmp" && mv "$out.tmp" "$out"; }
 
 # Per-session copy, keyed by session id.
 #
 # The file above is last-writer-wins: with two Claude Code sessions open, each
-# overwrites the other. That is harmless for rate limits (account-wide, same
-# number from any session) but makes every session-scoped field in the payload —
+# overwrites the other. Not even rate limits survive that: an idle session
+# repaints with figures it heard a day ago, so the app reads every session's
+# copy and keeps the newest (claudeLimitsMergeBlock.ts). It also makes every
+# session-scoped field in the payload —
 # cost, context window, session name, lines changed — a coin flip between
 # whichever rendered most recently. Keyed by session, they all become readable.
 #
@@ -130,7 +156,7 @@ case "$session_id" in
     ;;
 esac
 case "$last_t" in *[!0-9]* | '') last_t='' ;; esac
-if [ -z "$last_t" ] || [ $((now - last_t)) -ge 300 ] || [ "$sig" != "${last_sig:-}" ]; then
+if [ -n "$reading_is_new" ] && { [ -z "$last_t" ] || [ $((now - last_t)) -ge 300 ] || [ "$sig" != "${last_sig:-}" ]; }; then
   line=''
 
   if command -v jq >/dev/null 2>&1; then

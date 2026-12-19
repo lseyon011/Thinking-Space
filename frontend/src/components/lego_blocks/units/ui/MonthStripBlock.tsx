@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { WorkspacePanelBlock, WorkspaceSegmentedBlock } from '@/components/lego_blocks/units/ui/WorkspacePartsBlock'
 
 // The month strip: a column per month on one baseline, each thing that
@@ -55,28 +55,36 @@ export default function MonthStripBlock({ title, note, items, className, startAt
     }).filter(month => !startAtFirst || month.key >= [...byMonth.keys()].sort()[0])
   }, [dated, year, startAtFirst])
 
+  // Too narrow for a whole year: it opens on the latest month with anything in it, not on an empty January.
+  const strip = useRef<HTMLDivElement>(null)
+  const latest = months.reduce((last, month, index) => month.items.length > 0 ? index : last, 0)
+  useLayoutEffect(() => {
+    const box = strip.current
+    if (box) box.scrollLeft = (latest + 1) * (box.scrollWidth / months.length) - box.clientWidth
+  }, [latest, months.length, year])
+
   if (dated.length === 0) return null
 
   const dayWord = (day: string) => new Date(`${day.slice(0, 10)}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 
   return (
-    <WorkspacePanelBlock className={`flex flex-col px-5 pb-3 pt-4 text-[13px] ${className ?? ''}`}>
+    <WorkspacePanelBlock className={`flex flex-col px-5 pb-3 pt-4 text-body ${className ?? ''}`}>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <p className="font-semibold">{title}</p>
         <div className="flex items-center gap-3">
-          {note && <p className="text-xs text-zinc-500 dark:text-zinc-400">{note}</p>}
+          {note && <p className="text-xs text-muted-foreground">{note}</p>}
           {years.length > 1 && (
             <WorkspaceSegmentedBlock ariaLabel="Year" value={year} onChange={setPickedYear} options={years.map((y) => ({ value: y, label: y }))} />
           )}
         </div>
       </div>
-      <div className="flex min-h-[200px] flex-1 overflow-x-auto overflow-y-hidden [scrollbar-width:thin]">
+      <div ref={strip} className="flex min-h-[200px] flex-1 overflow-x-auto overflow-y-hidden [scrollbar-width:thin]">
         <div className="flex w-full items-stretch" style={{ minWidth: months.length * MONTH_MIN_WIDTH_BLOCK }}>
           {months.map((month, index) => (
-            <div key={month.key} className={index > 0 ? 'flex flex-1 flex-col border-l-[0.5px] border-[#F4F4F6] dark:border-zinc-800/60' : 'flex flex-1 flex-col'}>
+            <div key={month.key} className={index > 0 ? 'flex flex-1 flex-col border-l-[0.5px] border-border/60' : 'flex flex-1 flex-col'}>
               <div className="flex flex-1 flex-col items-center justify-end gap-1 px-2 pb-2 pt-1">
                 {month.items.length > 0 && (
-                  <span className="mb-0.5 flex h-6 min-w-6 items-center justify-center rounded-full bg-zinc-100 px-1.5 text-[11px] font-semibold tabular-nums text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+                  <span className="mb-0.5 flex h-6 min-w-6 items-center justify-center rounded-full bg-muted px-1.5 text-caption font-semibold tabular-nums text-muted-foreground">
                     {month.items.length}
                   </span>
                 )}
@@ -95,8 +103,8 @@ export default function MonthStripBlock({ title, note, items, className, startAt
                   ))}
                 </div>
               </div>
-              <div className="border-t-[0.5px] border-[#E5E5EA] py-1.5 text-center dark:border-zinc-800">
-                <span className={month.items.length > 0 ? 'text-[11px] text-zinc-700 dark:text-zinc-200' : month.future ? 'text-[11px] text-zinc-200 dark:text-zinc-700' : 'text-[11px] text-zinc-300 dark:text-zinc-600'}>{month.label}</span>
+              <div className="border-t-[0.5px] border-border py-1.5 text-center">
+                <span className={month.items.length > 0 ? 'text-caption text-foreground/80' : month.future ? 'text-caption text-muted-foreground/30' : 'text-caption text-muted-foreground/45'}>{month.label}</span>
               </div>
             </div>
           ))}

@@ -8,6 +8,7 @@
 // evidence needed to pick a value.
 
 import { useCallback, useEffect, useState } from 'react'
+import { EmptyStateBlock } from '@/components/lego_blocks/units/ui/StateBlock'
 import { Button } from '@/components/lego_blocks/units/ui/button'
 import { cn } from '@/lib/utils'
 import {
@@ -132,7 +133,7 @@ export default function IntelligenceTuningBlock() {
             <summary className="cursor-pointer text-muted-foreground">
               Measured prefill cost on this machine
             </summary>
-            <table className="mt-2 w-full text-[11px] text-muted-foreground">
+            <table className="mt-2 w-full text-caption text-muted-foreground">
               <thead>
                 <tr className="text-left">
                   <th className="font-medium">Prompt</th>
@@ -150,7 +151,7 @@ export default function IntelligenceTuningBlock() {
                 ))}
               </tbody>
             </table>
-            <p className="mt-2 text-[11px] text-muted-foreground">
+            <p className="mt-2 text-caption text-muted-foreground">
               Throughput <em>falls</em> as the prompt grows, so cost rises faster than length.
               Apple M5 Max, Qwen3.8-27B 4bit.
             </p>
@@ -170,10 +171,11 @@ export default function IntelligenceTuningBlock() {
           )}
         </div>
         {jobs.length === 0 ? (
-          <div className="rounded-md border border-dashed border-border/50 p-3 text-xs text-muted-foreground">
-            Nothing running. Requests appear here while in flight — a model may think for as long as
-            it wants, so this is how you stop one that has gone too long.
-          </div>
+          <EmptyStateBlock
+            compact
+            title="Nothing running"
+            description="Requests appear here while in flight. A model may think for as long as it wants, so this is how you stop one that has gone too long."
+          />
         ) : (
           <div className="space-y-1">
             {jobs.map(job => (

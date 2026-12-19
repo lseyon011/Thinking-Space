@@ -1,0 +1,219 @@
+# UI Styles Contract (Enforced, 2026-12-16)
+
+Every screen uses the app's named styles. A colour, font size or shadow is
+chosen once, in `frontend/src/index.css` (the variables) and
+`frontend/tailwind.config.js` (the names), and screens use the names.
+
+## Why
+
+Most of the app was styled one value at a time: `text-zinc-500` here,
+`text-[12.5px]` there, a hand-tuned `shadow-[…]` somewhere else. Each choice
+was fine on its own; together they are why screens feel slightly unrelated,
+and why a theme (Kraft, Ink, the Settings colours) changes only part of the
+app. Two code surveys in December 2026 counted thousands of these, and found
+that `--destructive` was used by about 230 classes before it existed, so
+error text rendered with no colour at all.
+
+The look itself is not what this contract fixes. It keeps today's look and
+makes it one look: once every screen reads the names, changing the look is a
+change to one file.
+
+## The names
+
+| Need | Use | Not |
+|---|---|---|
+| text, secondary text | `text-foreground`, `text-muted-foreground` | `text-zinc-500`, `text-gray-600` |
+| surfaces | `bg-background`, `bg-card`, `bg-muted`, `bg-accent`; plus the six below | `bg-zinc-100`, `bg-[#f5f5f5]` |
+| lines | `border-border` (the default), `divide-border`; a fainter row line is `border-border/60` | `border-gray-200`, `border-[#EFEFF2]` |
+| a link | `text-link`, `hover:text-info-strong` | `text-sky-700 dark:text-sky-400` |
+| status | `success`, `warning`, `destructive`, `info` (running, selected, focus), each in four steps, below | `text-red-600`, `bg-emerald-50`, `border-amber-300` |
+| a category (a project, a tag, a chart series) | `tone-blue`, `indigo`, `violet`, `fuchsia`, `rose`, `orange`, `brown`, `lime`, `teal`, `cyan`, `slate`, in the same four steps: `text-tone-violet` | `text-violet-700 dark:text-violet-300` |
+| font size | `text-nano` 9px, `micro` 10, `caption` 11, `label` 12, `body` 13, `reading` 14, `title` 15, `lead` 16, `section` 17, `heading` 20, `page` 24, `display` 26, `hero` 40 (and `mini` 7, for a number drawn inside an icon); Tailwind's `text-3xl` / `4xl` between them | `text-[11.5px]` |
+| shadow | `shadow-hairline` (a 0.5px edge), `edge` (a sidebar's or pinned column's side), `lift` (the picked part of a switch), `float` (a popover or toolbar), `menu` (a menu with its own edge), `modal` (a dialog), or `shadow-sm` / `md` / `lg` | `shadow-[0_6px_24px…]` |
+
+Single-purpose shadows: `page` (a PDF page), `knob` and `swatch` (a marker,
+a colour dot), `inset-top` and `inset-both` (an opened row), `drop-before` and
+`drop-after` (where a dragged row lands), `picked` (something selected), `halo` (a lit box), `book` (a cover).
+
+**The four steps of a status or category.** The same step is right in light and
+dark, so no `dark:` partner is written:
+
+| Step | For | Example |
+|---|---|---|
+| plain | text on the page | `text-success`, `text-tone-teal` |
+| `-strong` | text on its own pale fill | `bg-warning/10 text-warning-strong` |
+| `-vivid` | a dot, bar, ring, icon; with an alpha, a soft fill or line | `bg-success-vivid`, `bg-info-vivid/10`, `border-warning-vivid/50` |
+| `-solid` | a fill under white text | `bg-tone-teal-solid text-white` |
+
+Never put white text on a plain step: it turns pale in dark mode.
+
+**The six other surfaces:** `sheet` (a white page, near black in dark),
+`ground` (what sheets lie on), `band` (an opaque row strip that covers what
+scrolls under it), `raised` (the picked part of a switch), `glass` (a floating
+toolbar, as `bg-glass/85` with a blur) and `ink` with `text-ink-foreground`
+(dark in both modes: tooltips, consoles). On `ink`, `foreground` and
+`muted-foreground` are wrong: they follow the theme and the surface does not.
+
+**The themes.** Classic (the default), Kraft, Ink and Moon
+(`uiThemeBlock.ts`; a person picks one in Settings). A theme only gives other
+values to the same names, in `frontend/src/themes/<name>.css`; a screen never
+asks which theme is on. Moon takes its colours from the Home scene: navy from
+the night sky, text from the suit, blue from the visor, and the same moon by
+day in light mode. The creature's orange is not a name, so it cannot be mistaken
+for a warning. `frontend/tests/themeContrast.test.ts` works out every theme's
+contrast, light and dark: 4.5:1 for text, 3:1 for a focus ring, and that what is
+selected stands out from what it lies on. A new theme is
+checked by being in the list.
+
+**What is selected** has one look, from `units/ui/selectedStyleBlock.ts`. Never a
+solid block of the text colour: that is the main action button's, and only its.
+
+| Where | Class | Look |
+|---|---|---|
+| a rail icon, a sidebar row, the explorer's open file, the top tab | `SELECTED_ROW_CLASS_BLOCK`, `SELECTED_FILE_CLASS_BLOCK`, `SELECTED_TAB_CLASS_BLOCK` | **a white tile with dark text, by day and at night** (`bg-tile`; Kraft's own cream). By day a hairline and a soft shadow show it, a little firmer in Classic and Kraft; at night the fill does, with no shadow |
+| a switch's picked choice | `SELECTED_CLASS_BLOCK` | a raised surface: `raised` with `shadow-picked`; in the dark a lighter fill, no shadow |
+| on a white panel: a list, a tree in a dialog | `SELECTED_ON_PANEL_CLASS_BLOCK` (a fill alone: `bg-selected-quiet`) | a quiet tint |
+| a filter that is on, among others ("Unread", "By theme") | `filterChipClassBlock(on)` | a pale `info` chip; a grey one when off |
+
+A tile carries `ltm-tile`: inside it every colour name has its light value, at night
+too (`themes/selection.css`, `themes/tones.css`), so a count, a dot or an icon in a
+selected row reads without a rule of its own. Do not put a `dark:` colour in one.
+
+The only colour on the open file's tile is its number's disc, or its icon: the colour
+picked in Settings, else the Mac's accent, brought down just far enough for a white
+digit (`--selected-accent-solid`). Yellow stays bright and takes a dark digit, since a
+dark yellow is mud.
+
+Anurag chose the tile for every theme on 2026-12-17, after seeing a grey fill, flat
+tints and solid black and white in its place, and the white one for the dark after
+seeing it beside a lighter grey. A tint of the accent under the whole file row was
+tried the same day and turned down. If it hardly shows somewhere, firm up
+its edge (`--shadow-picked-row`), not the ground under it.
+
+**A hover label or card** ends with the hover, however that ends. Labels are
+`units/ui/tooltip.tsx`, a card at the cursor is `CursorTooltipBlock`; anything else
+that opens on a hover calls `useHoverGoneBlock(open, close)`. It closes when the
+pointer leaves the window or enters an embedded page, when the window loses focus or
+is hidden, on a scroll under it and on a key. A label opens for the pointer or for
+Tab, never for focus the program moved. `tests/hoverLabel.test.tsx` has each case.
+
+The label is semibold and the icon takes the text colour, so it never rests on
+colour alone. No mark or line on the edge: four of them on one screen read as
+stray brackets (2026-12-17). A scrolling list clips sideways as well as up and
+down: give one that holds a raised row at least 4px of its own padding on all
+sides (`-mx-1.5 px-1.5` moves nothing), or the shadow is sliced flat. Where the row is only as wide as its words, wrap
+them in `KeepWidthBlock`, so going semibold moves nothing. Focus has its own
+ring, all the way round (`FOCUS_RING_CLASS_BLOCK`).
+
+Half-pixel sizes go to the nearest step. When a step really is missing, add
+it to `tailwind.config.js` and to this table; do not write a one-off.
+
+**Palette files.** Three files are many colours on purpose, and the check skips
+their colours (not their sizes or shadows): `tagBlock.ts` (tag colours, hashed
+from the name), `chipColorBlock.ts` (chip colours) and `boardPaletteBlock.ts`
+(the canvas boards' fills, sampled from Freeform). A palette file is plain data
+in a `.ts` file, starts with the line `// style-drift: palette`, and is named
+here; a test fails if it is not. Reach for the `tone-` names first: a chart's
+series or a project's colour is not a palette file.
+
+## Corners: three sizes
+
+`rounded-control` (10px) for what is pressed or typed in: a button, a field, a row, a
+selected tile. `rounded-panel` (14px) for what holds them: a card, a list, an opened
+menu's frame. `rounded-dialog` (18px) for a dialog. What lies inside has the smaller
+corner; Tailwind's `rounded-lg` and `rounded-xl` are the same 12px here, so a button
+had its panel's corner. `rounded-full` for pills, dots and avatars, `rounded` for a
+checkbox or a badge.
+
+## States and edges
+
+- A native `<select>` needs no class for its arrow, hover, focus or disabled look: `src/themes/controls.css` draws them for all, and it still opens the system's menu. Never set a background image or `appearance` on one.
+- A title, its note and its footnote start exactly at the left edge of the panel under them: no `px-1` or `mx-1` on them.
+- Controls that share a row share a height.
+- A second line never repeats the first: `TableCellBlock` leaves out a `secondary` equal to its `primary`.
+- Words on a chart never lie behind a bar. An upright mark with no `labelAt` has its words above the plot.
+- A strip that is wider than its place opens where something is, not at its empty start.
+
+## What pops up over the page
+
+Only errors (`popsUpBlock`). A `console.warn` goes to the debug panel, counted on its button in the menu, and reaches nobody by itself. So a save, sync or post that did not go through is never only a warning: say it on the screen where it happened, or with `tellFailureBlock` in plain words.
+
+## Moments: one small picture
+
+A page with nothing else to show gets Home's Clawd, small and still, standing on the page itself with no scene or box around him (`ClawdMomentBlock`), and gets him from `StateBlock.tsx`, never by hand: nothing yet (he thinks of the page's icon), all done (`done`, his flag), still loading after 0.9 s (asleep, over the placeholder rows). All three take the same room. His bubble has the page's colours, so it is never a white block in the dark. Never in a `compact` state, a working list or panel, or an error: an error is plain words and a way to try again. Placeholder rows do not pulse.
+
+## Motion
+
+Things open once, in 140 to 190ms, with opacity, `scale` and `translate` only
+(`themes/motion.css`), and not at all with reduced motion. A dialog grows from where it
+was asked for (`ltm-opens` with `useOpensFromBlock`), a menu from the corner it hangs
+on (`ltm-popover` does it), a side panel from its edge. Under them lies `ltm-scrim`, a
+plain dim: blurring the whole window is redone for every change beneath it. Nothing
+loops, and nothing moves in a list or a table because of data.
+
+## Type: four levels
+
+| What | Class | Piece that has it |
+|---|---|---|
+| the page's title | `text-page`, bold | `TabPageBlock` |
+| a section of a page | `text-title`, semibold | `TabSectionBlock` |
+| a section inside a dense page, a panel's group | `text-body`, semibold | `WorkspaceSectionLabelBlock` |
+| a label, a count, a date beside something | `text-label` (12px), medium or plain, `muted-foreground` | `StatBlock`, a panel's head |
+
+Reading text is `text-body` or `text-reading` (13 to 14px). Below 12px only for a
+true detail: a digit in a circle, an axis, a badge. A label is in sentence case, never
+in capitals: capitals made every small label on a page as loud as the next. Numbers
+that stand under each other, or that change, are `tabular-nums`.
+
+## The check
+
+`frontend/tests/styleDrift.test.ts`, part of `npm run check`, counts six
+kinds per file: fixed greys, fixed status colours, pixel font sizes, hex
+values, one-off shadows and labels in capitals (`frontend/scripts/style-drift.mjs`). It compares
+them with `frontend/tests/styleDriftBaseline.json`:
+
+- **A count rose, or a new file has any:** use the names above.
+- **A count fell:** run `npm run style:tighten` in `frontend/` and commit the
+  baseline, so the count cannot creep back.
+
+The baseline only goes down. Never raise it to make a change pass. Do not
+add a file to it by hand either. The private folder
+(`personal_extension/thinkingspace-personal`) is a separate repository and is
+not counted here: it has its own guard and baseline in its `tests/`, run by
+the same `npx vitest run` (`style-drift.mjs --root <folder> --baseline <file>`).
+
+`npm run style:drift` prints the totals and the files with the most.
+
+`npm run style:migrate -- --write` does the swaps that keep the look by
+itself: the six named pixel sizes, and a fixed grey, status colour or shadow
+that comes with its own dark partner in the same class string
+(`text-zinc-500 dark:text-zinc-400` becomes `text-muted-foreground`). What it
+leaves (a lone grey, an odd size such as `text-[10.5px]`) changes how dark mode
+or a theme looks, so a person picks the name. `--judged` applies the names
+picked once for every screen (2026-12-17): a lone grey by its shade (400 is
+`muted-foreground/70`, 500–600 `muted-foreground`, 700–900 `foreground` at
+80/90/100), the black selected pill as `bg-foreground text-background`,
+status text and soft fills as `success`/`warning`/`destructive` with their
+alpha, a pale box (`bg-red-50`) as `/10`, a half-pixel size to the nearest
+name. `--tones` (the same day) applies the rest: links, status dots, category
+hues, always-dark fills, white sheets, the Mac hex greys, the gap boards' hex
+colours and every odd size and shadow, from the tables in the script. Read the
+diff after it: a class split over two strings keeps its dark partner, and a
+pale fill on something that floats must become opaque by hand. Pass a folder to
+run it on the private repository, `--skip=<regex>` to leave files alone.
+
+**A menu, a list that opens, a card under the pointer** is `ltm-popover`
+(`themes/popover.css`) plus its radius and padding, never its own fill, border
+and shadow. In the dark a shadow does not show, so the surface is lighter than
+the page and has a hairline, and what is hovered or picked in it is lighter
+again. A new dark theme sets `--popover`; `tests/themeContrast.test.ts` checks it.
+
+A line that is cut off at the right (`truncate`, `line-clamp-*`) never has
+`leading-none`, its own or a parent's: the box hides the bottoms of g, y and p
+too. Our named sizes set no line height, so `leading-tight` or more goes with
+them (`tests/clippedText.test.ts`).
+
+`cn()` (`frontend/src/lib/utils.ts`) must know every named font size and
+shadow, or tailwind-merge reads `text-body` as a colour and drops it beside
+`text-muted-foreground`. A new name goes in `tailwind.config.js` and in `cn()`;
+`frontend/tests/cnNamedStyles.test.ts` fails until both have it.

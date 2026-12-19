@@ -66,6 +66,13 @@ export interface LimitLedgerEntryBlock {
   pct: number
   /** True when this share came from dividing an overlap. */
   split: boolean
+  /**
+   * When the window this movement belongs to resets, epoch seconds, or null
+   * when its readings carried no reset time. Movements with one value make up
+   * one window's use: past 100% when the provider wiped the meter early and it
+   * filled again.
+   */
+  resetsAt: number | null
 }
 
 export interface LimitLedgerBlock {
@@ -202,6 +209,8 @@ interface IntervalBlock {
   delta: number
   /** True when the reading opened a window we had not seen before. */
   fresh: boolean
+  /** The window's reset time, as first seen (epoch seconds), or null. */
+  resetsAt: number | null
   spenders: Array<{ sid: string; spend: number; model: string | null; uncertain: boolean }>
 }
 
@@ -383,7 +392,7 @@ function intervalsForKindBlock(
       })
     }
 
-    out.push({ t: s.t, kind, delta, fresh, spenders })
+    out.push({ t: s.t, kind, delta, fresh, resetsAt: instance.resetsAt, spenders })
     prevT = s.t
   }
   return out
@@ -471,10 +480,10 @@ export function buildLimitLedgerBlock(input: LimitSampleBlock[]): LimitLedgerBlo
   const entries: LimitLedgerEntryBlock[] = []
   for (const interval of intervals) {
     if (!(interval.delta > 0)) continue
-    const { t, kind, spenders } = interval
+    const { t, kind, spenders, resetsAt } = interval
 
     if (spenders.length === 0) {
-      entries.push({ t, sid: null, kind, pct: interval.delta, split: false })
+      entries.push({ t, sid: null, kind, pct: interval.delta, split: false, resetsAt })
       continue
     }
 
@@ -493,13 +502,13 @@ export function buildLimitLedgerBlock(input: LimitSampleBlock[]): LimitLedgerBlo
     let attributable = interval.delta
     if (allRated && isOutsideUsageBlock(interval.delta, total)) {
       attributable = total
-      entries.push({ t, sid: null, kind, pct: interval.delta - total, split: false })
+      entries.push({ t, sid: null, kind, pct: interval.delta - total, split: false, resetsAt })
     }
 
     const split = spenders.length > 1 || attributable !== interval.delta
     spenders.forEach((s, i) => {
       const pct = total > 0 ? (attributable * weights[i]) / total : 0
-      if (pct > 0) entries.push({ t, sid: s.sid, kind, pct, split })
+      if (pct > 0) entries.push({ t, sid: s.sid, kind, pct, split, resetsAt })
     })
   }
 
@@ -616,6 +625,9 @@ export function formatLimitShareBlock(share: SessionLimitShareBlock): {
 const numberOrNullBlock = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) ? value : null
 
+/** Stands in for a session id on a row taken from `/usage`; see below. */
+export const USAGE_COMMAND_SAMPLE_SID_BLOCK = 'usage-command'
+
 /**
  * Rows of the Claude usage log (`ai-usage-log/claude/<month>.jsonl`), as the
  * status line writes them.
@@ -625,6 +637,13 @@ const numberOrNullBlock = (value: unknown): number | null =>
  * payload under a `payload` key. Rows that name no session are dropped — there
  * is nobody to attribute them to, and the next row that does will carry the
  * same account-wide value.
+ *
+ * The exception is a row the app wrote from Claude Code's `/usage`
+ * (`src: 'usage-command'`), taken when no status line is reporting — the
+ * desktop app never runs one, so for someone who works only there these are
+ * the only readings. They name no session and carry no spend, so they mark how
+ * far the meter moved without ever being a spender: what they reveal is
+ * attributed to the sessions that did spend, or filed as unattributed.
  */
 export function parseClaudeUsageLogBlock(text: string): LimitSampleBlock[] {
   const out: LimitSampleBlock[] = []
@@ -660,7 +679,12 @@ export function parseClaudeUsageLogBlock(text: string): LimitSampleBlock[] {
     } else {
       sample = {
         t,
-        sid: typeof row.sid === 'string' ? row.sid : '',
+        sid:
+          typeof row.sid === 'string'
+            ? row.sid
+            : row.src === USAGE_COMMAND_SAMPLE_SID_BLOCK
+              ? USAGE_COMMAND_SAMPLE_SID_BLOCK
+              : '',
         session: numberOrNullBlock(row.fh),
         sessionResetsAt: numberOrNullBlock(row.fhr),
         weekly: numberOrNullBlock(row.sd),

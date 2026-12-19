@@ -27,17 +27,15 @@ const STUDY_LABEL_BLOCK: Record<WebullStudyStateBlock, string> = {
 }
 
 /** ● studied · ◐ due for review · ○ not studied */
-function StudyMarkerBlock({ state, onDark }: { state: WebullStudyStateBlock; onDark?: boolean }) {
+function StudyMarkerBlock({ state }: { state: WebullStudyStateBlock }) {
   return (
     <span
       aria-label={STUDY_LABEL_BLOCK[state]}
       className={cn(
         'h-[7px] w-[7px] shrink-0 rounded-full',
-        state === 'current' && (onDark ? 'bg-white dark:bg-zinc-900' : 'bg-emerald-500'),
-        state === 'due' && (onDark
-          ? 'bg-[linear-gradient(90deg,#fff_50%,transparent_50%)] ring-1 ring-white dark:bg-[linear-gradient(90deg,#18181b_50%,transparent_50%)] dark:ring-zinc-900'
-          : 'bg-[linear-gradient(90deg,#f59e0b_50%,transparent_50%)] ring-1 ring-amber-500'),
-        state === 'none' && (onDark ? 'ring-1 ring-white/70 dark:ring-zinc-900/70' : 'ring-1 ring-zinc-400/70 dark:ring-zinc-500'),
+        state === 'current' && 'bg-success-vivid',
+        state === 'due' && 'bg-[linear-gradient(90deg,#f59e0b_50%,transparent_50%)] ring-1 ring-warning-vivid',
+        state === 'none' && 'ring-1 ring-muted-foreground/50',
       )}
     />
   )
@@ -49,7 +47,7 @@ function CompanyAvatarBlock({ company, executionRoot, className }: { company: We
   }
   const initial = (company.name ?? company.ticker ?? '?').charAt(0).toUpperCase()
   return (
-    <span className={cn(className, 'flex items-center justify-center rounded-full bg-zinc-200 text-[9px] font-semibold text-zinc-600 dark:bg-zinc-700 dark:text-zinc-200')}>
+    <span className={cn(className, 'flex items-center justify-center rounded-full bg-border text-nano font-semibold text-muted-foreground')}>
       {initial}
     </span>
   )
@@ -94,6 +92,8 @@ export default function WebullSidebarBlock({
     {
       id: 'views',
       label: 'Webull',
+      // The iPhone's large title already says which tab this is.
+      phoneLabel: '',
       items: views.map(view => ({ id: view.id, label: view.label, icon: view.icon, active: view.active, onSelect: view.onSelect })),
     },
     {
@@ -117,10 +117,10 @@ export default function WebullSidebarBlock({
             title: `${company.name ?? company.ticker ?? ''} · ${STUDY_LABEL_BLOCK[company.studyState]}`,
             leading: <CompanyAvatarBlock company={company} executionRoot={executionRoot} className="h-4 w-4" />,
             phoneLeading: <CompanyAvatarBlock company={company} executionRoot={executionRoot} className="h-[22px] w-[22px]" />,
-            trailing: (onDark: boolean) => (
+            trailing: (
               <>
                 {share(company)}
-                <StudyMarkerBlock state={company.studyState} onDark={onDark} />
+                <StudyMarkerBlock state={company.studyState} />
               </>
             ),
             phoneTrailing: (

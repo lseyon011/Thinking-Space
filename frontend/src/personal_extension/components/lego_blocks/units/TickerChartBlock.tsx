@@ -1,3 +1,4 @@
+import { f9CompanyFolderBlock } from '@/personal_extension/services/lego_blocks/units/f9CompanyFolderBlock'
 import { useEffect, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { getVaultFS } from '@/services/lego_blocks/integrations/fsBlock'
@@ -26,7 +27,7 @@ export default function TickerChartBlock({ ticker, executionRoot, className }: T
     let cancelled = false
     setData(null)
     if (!executionRoot || !ticker) return
-    const folder = `${executionRoot.replace(/\/+$/, '')}/${ticker.toUpperCase()}`
+    const folder = f9CompanyFolderBlock(executionRoot, ticker)
     const fs = getVaultFS()
     void Promise.all([fs.read(`${folder}/prices.csv`).catch(() => null), fs.read(`${folder}/bands.yaml`).catch(() => null)]).then(([prices, bands]) => {
       if (cancelled) return
@@ -41,7 +42,7 @@ export default function TickerChartBlock({ ticker, executionRoot, className }: T
   if (!data || data.points.length < 2) return null
   return (
     <div className={cn('flex h-[220px] w-full', className)}>
-      <F9PriceChartBlock points={data.points} bands={data.bands} idKey={`study-${ticker}`} className="h-full w-full" />
+      <F9PriceChartBlock points={data.points} bands={data.bands} className="h-full w-full" />
     </div>
   )
 }

@@ -20,6 +20,8 @@ interface AiLimitsMeterBlockProps {
   nowMs: number
   /** Quiet text for the far end of the name's line (the strip's "as of"). */
   trailing?: string | null
+  /** A quiet line under the bar, for what the bar cannot show. */
+  note?: string | null
 }
 
 const TONE_COLOR_BLOCK = {
@@ -65,6 +67,7 @@ export default function AiLimitsMeterBlock({
   textColor,
   nowMs,
   trailing = null,
+  note = null,
 }: AiLimitsMeterBlockProps) {
   const trackColor = isDark ? 'rgba(255,255,255,0.10)' : 'rgba(28,25,23,0.08)'
   // The name, and on the same quiet line the strip's note ("as of 2m ago"),
@@ -74,7 +77,7 @@ export default function AiLimitsMeterBlock({
   // the whole strip.
   const name = (
     <p
-      className="mb-3 flex items-baseline justify-between gap-3 text-[10.5px] leading-none"
+      className="mb-3 flex items-baseline justify-between gap-3 text-micro leading-none"
       style={{ color: mutedColor }}
     >
       <span>{KIND_LABEL_BLOCK[kind]}</span>
@@ -90,7 +93,7 @@ export default function AiLimitsMeterBlock({
         {name}
         <div className="flex items-center gap-x-2.5 leading-none">
           <span className={`${BAR_CLASS_BLOCK} rounded-full`} style={{ background: trackColor }} />
-          <span className="text-[11px] tabular-nums" style={{ color: mutedColor }}>
+          <span className="text-caption tabular-nums" style={{ color: mutedColor }}>
             —
           </span>
         </div>
@@ -112,7 +115,7 @@ export default function AiLimitsMeterBlock({
       {name}
       <div className="flex items-center gap-x-2.5 leading-none">
         {remaining && (
-          <span className="text-[11px] tabular-nums whitespace-nowrap" style={{ color: mutedColor }}>
+          <span className="text-caption tabular-nums whitespace-nowrap" style={{ color: mutedColor }}>
             {remaining}
           </span>
         )}
@@ -137,19 +140,24 @@ export default function AiLimitsMeterBlock({
           />
         </span>
 
-        <span className="text-[11px] tabular-nums" style={{ color: textColor }}>
+        <span className="text-caption tabular-nums" style={{ color: textColor }}>
           {Math.round(window.usedPercent)}%
         </span>
 
         {resetAt && (
           <span
-            className="ml-1 text-[11px] tabular-nums whitespace-nowrap"
+            className="ml-1 text-caption tabular-nums whitespace-nowrap"
             style={{ color: mutedColor }}
           >
             {resetAt}
           </span>
         )}
       </div>
+      {note && (
+        <p className="mt-2 text-caption leading-snug" style={{ color: mutedColor }}>
+          {note}
+        </p>
+      )}
     </div>
   )
 }

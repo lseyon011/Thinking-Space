@@ -129,10 +129,10 @@ export default function AppRebuildBlock() {
               key={i}
               className={
                 entry.type === 'success'
-                  ? 'text-emerald-400'
+                  ? 'text-success-vivid'
                   : entry.type === 'error'
-                  ? 'text-red-400'
-                  : 'text-zinc-300'
+                  ? 'text-destructive-vivid'
+                  : 'text-ink-foreground/80'
               }
             >
               {entry.message}
@@ -143,8 +143,8 @@ export default function AppRebuildBlock() {
       )}
 
       {isDone && builtAppPath && (
-        <div className="space-y-2 rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3">
-          <p className="text-sm font-medium text-emerald-600 dark:text-emerald-400">
+        <div className="space-y-2 rounded-md border border-success-vivid/30 bg-success-vivid/5 p-3">
+          <p className="text-sm font-medium text-success">
             Build succeeded
           </p>
           <p className="text-xs text-muted-foreground font-mono truncate">{builtAppPath}</p>

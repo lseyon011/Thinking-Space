@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronRight, Folder, FolderOpen, Loader2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { SELECTED_FILE_CLASS_BLOCK } from '@/components/lego_blocks/units/ui/selectedStyleBlock'
 import { explorerBaseFileIconBlock, explorerFileIconColorBlock } from '@/components/lego_blocks/units/explorerFileIconBlock'
 
 // The Explorer's tree, in its look, for a folder that can only be read: folders
@@ -91,11 +92,11 @@ export default function ReadOnlyFileTreeBlock({ root, reveal = null, load, selec
           aria-expanded={open}
           data-tree-path={folderPath}
           onClick={() => toggle(folderPath)}
-          className={cn('ltm-explorer-row ltm-explorer-folder-row group relative flex w-full items-center gap-1 rounded-md px-2 py-1.5 text-left text-[13px] text-foreground/90 transition-colors hover:bg-muted/70', open && 'bg-muted/50')}
+          className={cn('ltm-explorer-row ltm-explorer-folder-row group relative flex w-full items-center gap-1 rounded-md px-2 py-1.5 text-left text-body text-foreground/90 transition-colors hover:bg-muted/70', open && 'bg-muted/50')}
           style={{ paddingLeft: `${8 + depth * 14}px` }}
         >
           <ChevronRight className={cn('h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
-          <Icon className="ltm-explorer-glyph ltm-explorer-folder-icon h-3.5 w-3.5 shrink-0 text-blue-500" />
+          <Icon className="ltm-explorer-glyph ltm-explorer-folder-icon h-3.5 w-3.5 shrink-0 text-tone-blue-vivid" />
           {guides(depth)}
           <span className="truncate">{name}</span>
         </button>,
@@ -112,17 +113,18 @@ export default function ReadOnlyFileTreeBlock({ root, reveal = null, load, selec
           type="button"
           aria-current={isSelected ? 'true' : undefined}
           data-tree-path={filePath}
+          data-selected={isSelected ? 'true' : undefined}
           onClick={() => onSelect(filePath)}
           className={cn(
-            'ltm-explorer-row ltm-explorer-file-row group relative flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] text-foreground/80 transition-colors hover:bg-muted/70',
-            isSelected && 'bg-[var(--ltm-explorer-selected-color,#c73773)] text-white hover:bg-[var(--ltm-explorer-selected-color,#c73773)]',
+            'ltm-explorer-row ltm-explorer-file-row group relative flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-body text-foreground/80 transition-colors hover:bg-muted/70',
+            isSelected && SELECTED_FILE_CLASS_BLOCK,
           )}
           style={{ paddingLeft: `${26 + depth * 14}px` }}
         >
           {guides(depth)}
           <Icon className={cn('ltm-explorer-glyph ltm-explorer-file-icon h-3.5 w-3.5 shrink-0', explorerFileIconColorBlock(file.name, isSelected))} />
           <span className="min-w-0 flex-1 truncate">{file.name}</span>
-          <span className={cn('shrink-0 text-[10px]', isSelected ? 'text-white/80' : 'text-muted-foreground')}>{formatSize(file.size)}</span>
+          <span className={cn('shrink-0 text-micro', isSelected ? 'font-normal text-foreground/75' : 'text-muted-foreground')}>{formatSize(file.size)}</span>
         </button>,
       )
     }

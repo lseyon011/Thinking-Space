@@ -42,6 +42,23 @@ export default defineConfig({
   },
   plugins: [
     react(),
+    // A dev server reads the Tailwind and PostCSS configs only when it starts: one left running across a change
+    // to them served the old styles for days, every named size falling back to 16 px (2026-12-18). It restarts
+    // itself on such a change instead, so the page in the browser always matches the code.
+    {
+      name: 'thinking-space-restart-on-style-config',
+      apply: 'serve' as const,
+      configureServer(server) {
+        const configs = ['tailwind.config.js', 'postcss.config.js'].map(name => path.resolve(__dirname, name))
+        server.watcher.add(configs)
+        server.watcher.on('change', (file) => {
+          if (configs.includes(path.resolve(file))) {
+            server.config.logger.info(`${path.basename(file)} changed: restarting so the styles match`)
+            void server.restart()
+          }
+        })
+      },
+    },
     modelDiagramEnginePlugin(),
     isPagesBuild && {
       name: 'thinking-space-pages-csp',
@@ -57,12 +74,6 @@ export default defineConfig({
   },
   server: {
     port: 5173,
-    proxy: {
-      '/api': {
-        target: 'http://localhost:8000',
-        changeOrigin: true,
-      },
-    },
   },
   build: {
     // Skip gzip size computation — saves ~3s per build and removes the size wall in output
@@ -71,7 +82,17 @@ export default defineConfig({
     chunkSizeWarningLimit: 10000,
     // Use esnext for local builds — Electron ships a recent Chromium, no legacy transforms needed
     target: isLocalBuild ? 'esnext' : undefined,
+    // With two entry pages the module-preload polyfill becomes a shared chunk the app's
+    // first screen would preload (docs/contracts/STARTUP-PERFORMANCE.md). Electron's
+    // Chromium preloads modules natively, so its build needs no polyfill at all.
+    modulePreload: buildTarget === 'electron' ? { polyfill: false } : undefined,
     rollupOptions: {
+      // The desktop app also builds its document reader page (document-reader.html):
+      // the PDF, spreadsheet and zip readers, run in a sandboxed hidden window. Only
+      // that page imports them statically, so the app's own startup never loads them.
+      input: buildTarget === 'electron'
+        ? { main: path.resolve(__dirname, 'index.html'), documentReader: path.resolve(__dirname, 'document-reader.html') }
+        : undefined,
       output: {
         // Split heavy vendor dependencies into separate chunks for better caching
         // and smaller initial bundle size

@@ -3,6 +3,7 @@
 // Five at first, all twenty on request; a row opens to its error or preview.
 
 import { useEffect, useState } from 'react'
+import { EmptyStateBlock } from '@/components/lego_blocks/units/ui/StateBlock'
 import { Button } from '@/components/lego_blocks/units/ui/button'
 import {
   clearTelemetryBlock,
@@ -22,9 +23,9 @@ function formatLatency(ms: number): string {
 }
 
 function statusPill(status: TelemetryEntry['status']): string {
-  if (status === 'ok') return 'bg-emerald-500/10 dark:bg-emerald-500/20 text-emerald-500'
-  if (status === 'cache-hit') return 'bg-blue-500/10 dark:bg-blue-500/20 text-blue-500'
-  return 'bg-red-500/10 dark:bg-red-500/20 text-red-500'
+  if (status === 'ok') return 'bg-success-vivid/10 text-success-vivid'
+  if (status === 'cache-hit') return 'bg-tone-blue-vivid/10 text-tone-blue-vivid'
+  return 'bg-destructive-vivid/10 text-destructive-strong'
 }
 
 export default function IntelligenceRecentRequestsBlock() {
@@ -39,9 +40,11 @@ export default function IntelligenceRecentRequestsBlock() {
   return (
     <div className="space-y-2">
       {telemetry.length === 0 ? (
-        <div className="rounded-md border border-dashed border-border/50 p-3 text-xs text-muted-foreground">
-          No background tasks yet. Session titles, digests and the Feed&apos;s AI reader appear here as they run.
-        </div>
+        <EmptyStateBlock
+          compact
+          title="No background tasks yet"
+          description="Session titles, digests and the Feed's AI reader appear here as they run."
+        />
       ) : (
         <div className="space-y-1">
           {shown.map(entry => (
@@ -52,7 +55,7 @@ export default function IntelligenceRecentRequestsBlock() {
                 onClick={() => setExpandedId(expandedId === entry.id ? null : entry.id)}
               >
                 <div className="flex min-w-0 items-center gap-2">
-                  <span className={cn('rounded-full px-1.5 py-0.5 text-[10px]', statusPill(entry.status))}>{entry.status}</span>
+                  <span className={cn('rounded-full px-1.5 py-0.5 text-micro', statusPill(entry.status))}>{entry.status}</span>
                   <span className="font-medium">{entry.taskId}</span>
                   <span className="truncate text-muted-foreground">· {entry.model || entry.providerId}</span>
                 </div>
@@ -60,8 +63,8 @@ export default function IntelligenceRecentRequestsBlock() {
                   {entry.reasoning && (
                     <span
                       className={cn(
-                        'rounded-full px-1.5 py-0.5 text-[10px]',
-                        entry.reasoning === 'on' ? 'bg-amber-500/10 text-amber-600 dark:bg-amber-500/20 dark:text-amber-500' : 'bg-muted text-muted-foreground',
+                        'rounded-full px-1.5 py-0.5 text-micro',
+                        entry.reasoning === 'on' ? 'bg-warning-vivid/10 text-warning-strong' : 'bg-muted text-muted-foreground',
                       )}
                       title={entry.reasoning === 'on' ? 'Hidden reasoning ran: it shares this request’s token budget' : 'Hidden reasoning off: a single-shot answer'}
                     >
@@ -76,15 +79,15 @@ export default function IntelligenceRecentRequestsBlock() {
               {expandedId === entry.id && (
                 <div className="mt-2 space-y-1 border-t border-border/40 pt-2">
                   {entry.error && (
-                    <div className="text-red-500">
-                      <span className="font-mono text-[10px] uppercase">{entry.error.kind}</span>
+                    <div className="text-destructive">
+                      <span className="font-mono text-micro uppercase">{entry.error.kind}</span>
                       <span> · {entry.error.message}</span>
                     </div>
                   )}
                   {entry.responsePreview && (
                     <div>
-                      <div className="text-[10px] uppercase text-muted-foreground">Response preview</div>
-                      <pre className="whitespace-pre-wrap text-[10px]">{entry.responsePreview}</pre>
+                      <div className="text-micro uppercase text-muted-foreground">Response preview</div>
+                      <pre className="whitespace-pre-wrap text-micro">{entry.responsePreview}</pre>
                     </div>
                   )}
                 </div>

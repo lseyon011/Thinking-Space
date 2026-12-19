@@ -65,24 +65,24 @@ export default function LinkedCodeFolderSheetBlock({ folderId, name, start, init
   return createPortal(
     <div onPointerDown={stop} onMouseDown={stop} onClick={stop} onDoubleClick={stop} onWheel={stop}>
       {/* Above any sheet it opens from (the si-research board panel is z-121). */}
-      <div className="fixed inset-0 z-[130] bg-background/60 backdrop-blur-sm" onClick={onClose} />
+      <div className="fixed inset-0 z-[130] ltm-scrim" onClick={onClose} />
       <div role="dialog" aria-label={`${name} files`} data-ltm-sheet="" style={{ maxWidth: width }} className={cn('fixed inset-y-0 right-0 z-[131] flex w-full animate-slide-in border-l border-border bg-background shadow-2xl', resizing && 'select-none')}>
         <SheetResizeHandleBlock {...handle} />
         <nav aria-label="Files" className="flex w-[280px] shrink-0 flex-col border-r border-border/60">
           <div className="flex h-12 shrink-0 items-center gap-1 border-b border-border/60 px-3">
-            <p className="min-w-0 flex-1 truncate text-[13px] font-medium" title={`${name}/${start}`}>{name}</p>
+            <p className="min-w-0 flex-1 truncate text-body font-medium" title={`${name}/${start}`}>{name}</p>
             <button type="button" aria-label="Close" onClick={onClose} className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"><X className="h-4 w-4" /></button>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
             {error
-              ? <p className="p-2 text-[13px] text-muted-foreground">{error}</p>
+              ? <p className="p-2 text-body text-muted-foreground">{error}</p>
               : reveal !== null && <ReadOnlyFileTreeBlock root="" reveal={reveal} load={load} selected={file} onSelect={setFile} formatSize={fileSizeWordBlock} />}
           </div>
         </nav>
         <section className="min-w-0 flex-1">
           {file
             ? <MarkdownDocumentBlock key={file} path={linkedDocumentPathBlock(folderId, file, 'code')} initialMode="view" className="h-full" />
-            : <p className="p-5 text-[13px] text-muted-foreground">Choose a file to read it.</p>}
+            : <p className="p-5 text-body text-muted-foreground">Choose a file to read it.</p>}
         </section>
       </div>
     </div>,

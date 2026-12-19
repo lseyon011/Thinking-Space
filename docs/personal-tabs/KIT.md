@@ -22,20 +22,33 @@ The pieces are F9's own, made general: F9 and every personal tab are built from 
 | put the page's answer in a few numbers beside it | `SummaryPanelBlock` in the page's `aside` |
 | divide a page into parts | `TabSectionBlock` |
 | put anything on a white panel | `WorkspacePanelBlock` |
+| say how fresh fetched data is, and fetch it again | `SyncLineBlock` in `sidebarFooter`, opening a `SyncPanelBlock` ([Data the tab fetches](#data-the-tab-fetches-by-itself)) |
 | show when things happened, month by month | `MonthStripBlock` |
 | give a thing with no picture a mark | `InitialMarkBlock` |
 | show things to compare across columns | `DataTableBlock` |
-| show things with a name and one detail | `ListGroupBlock` + `ListRowBlock` |
+| show a small grid of figures (years across, measures down), nothing to sort or open | `NumberGridBlock` |
+| show rows that sit under other rows | `childrenOf` on `DataTableBlock`, first cell in a `TableTreeCellBlock` |
+| fold a long table by year, with each year's totals | `groups` with `totals`, and `foldGroups`, on `DataTableBlock` |
+| show things with a name and one detail | `ListAndReadingBlock` | A page for going through things one after the other: the list at the left, the whole of what is picked at the right. It is the page itself, edge to edge, in place of `TabPageBlock`. Props `title`, `action` (one button by the title), `list`, `bar` (the line over what is read), and the reading as its children, which scrolls itself. On a narrow window it shows the list, then what was picked: `isReading` says which, `onBack` goes back. The arrow keys go through the rows. In `list` put `ReadingListGroupBlock`s (`heading`, `trailing`) holding `ReadingListRowBlock`s: `title` (as many lines as it takes), `detail`, `meta`, `dot` (`waiting`, `new`, `done`), `isPicked`, `isStrong`, `onClick` (told whether an arrow key brought it, so passing over a row need not count as reading it); with `expanded` a row folds the `inset` rows you put under it. | Comparing things by their values: a table. Something opened beside a page now and then: `ResizablePaneBlock`. |
+| `ListGroupBlock` + `ListRowBlock` |
 | show things browsed by sight | `CardGridBlock` + `InfoCardBlock` |
 | show things moving through stages | `BoardBlock` |
 | show things joined by what led to what, on a canvas you can move and zoom | `LinkedBoardBlock` on a `BoardSheetBlock`, inside a `BoardPageBlock` |
 | show what is selected on a board, beside it | `InspectorPanelBlock` in the frame's `inspector` |
+| go through a list and read each thing without leaving the page, as in a mail app | `ListAndReadingBlock` |
+| show something beside the page, as wide as the person drags it | `ResizablePaneBlock` in the frame's `inspector` |
+| show what an AI session is doing, or read its transcript | `useNamedSessionsBlock`, `SessionTranscriptBlock` |
+| show which AI sessions are open, or go to one in iTerm | `useOpenSessionsBlock` |
 | open one thing to read at length, over the page | `RecordPanelBlock` |
 | show a note's text with its lists, tables and code | `MarkdownTextBlock` |
 | show things by date | `CalendarMonthBlock` |
 | show what happened, in order | `TimelineBlock` |
 | show one important number | `StatBlock` in a `StatRowBlock` |
 | show a number changing over time | `ChartBlock` (`kind="line"`) |
+| show bars against a line, a target range, "today", a bar per gain or loss | `ChartBlock`: a series' `draw`, `colorOf`, `valueLabel`; `marks` |
+| show shares of one whole | `DonutChartBlock` |
+| name what a chart draws, in a heading of your own | `ChartLegendBlock` |
+| show where things stand, two to four figures in one quiet strip | `StatCellBlock` in a `StatStripBlock` |
 | show a small trend beside a number | `SparklineBlock` |
 | show progress toward something | `ProgressBarBlock` |
 | show the facts about one thing | `SummaryPanelBlock` (rows of label and value; `WorkspaceFactRowBlock` for one row) |
@@ -47,6 +60,7 @@ The pieces are F9's own, made general: F9 and every personal tab are built from 
 | add or edit one thing in a form | `SidePanelBlock` |
 | look at one row's full detail without leaving the page | `WorkspaceWidePanelBlock` |
 | ask a short question before going on | `DialogBlock` |
+| choose one of many by typing part of its name | `PickDialogBlock` |
 | confirm something that cannot be undone | `ConfirmDialogBlock` |
 | offer several actions | an `actions` list (`TabActionBlock[]`), drawn by `ActionBarBlock` |
 | offer a single action | `Button`, or `IconButtonBlock` when it is only an icon |
@@ -63,12 +77,16 @@ The pieces are F9's own, made general: F9 and every personal tab are built from 
 | keep one row a day | `defineTabLogOrch` with `key: 'day'` |
 | keep dated entries that are only added to | `defineTabJournalOrch` + `useTabJournalBlock` |
 | keep the tab's own choices | `useTabSettingsBlock` |
-| remember something for this visit only | `useSessionStateBlock` |
+| give the tab a page in Settings | `settings` in `tab.tsx`, drawn with `SettingsGroupBlock` + `SettingsRowBlock` |
+| keep which view is open or which thing is selected, so Back steps through it | `useTabPlaceBlock` |
+| remember something else for this visit only (a draft, what is folded) | `useSessionStateBlock` |
 | do something slow from a button | `useTabTaskBlock` |
 | ask the AI | `askTabAiOrch` |
 | read a web address | `fetchTabWebJsonOrch` / `fetchTabWebTextOrch` |
 | call a service that needs a key | `useTabSecretBlock` + `SecretFieldBlock` + `requestWithTabSecretOrch` |
 | find or open the person's notes | `searchTabVaultOrch`, `useOpenVaultFileBlock` |
+| keep original files (PDFs, statements, receipts): take them in, list, fingerprint, file them away | `dataFolders` in the manifest + `FileDropBlock`, `listTabFilesOrch`, `hashTabFileOrch`, `moveTabFileOrch` |
+| read a PDF's text with positions, a spreadsheet's cells, a zip's files (protected ones too) | `readTabPdfTextOrch`, `readTabSheetOrch`, `readTabZipOrch` + `useTabDocumentPasswordsBlock` |
 | let someone type in place (a note on a value, a cell, a box on a board) | `InlineEditorBlock` |
 | write a date, number or amount | the formatters: `formatTabDayBlock`, `formatTabNumberBlock`, … |
 
@@ -76,26 +94,29 @@ The pieces are F9's own, made general: F9 and every personal tab are built from 
 
 | Piece | What it is |
 |---|---|
-| `definePersonalTabBlock` | What `tab.tsx` default-exports: `{ id, label, icon, description, load, order }`. `id` must equal the folder's name. `load` is `() => import('./…TabOrch')`. |
-| `personalTabRouteBlock` | The address of a tab, from its id (`/tools/tab/<id>`). Rarely needed. |
+| `definePersonalTabBlock` | What `tab.tsx` default-exports: `{ id, label, icon, description, load, order, dataFolders, settings }`. `id` must equal the folder's name. `load` is `() => import('./…TabOrch')`. `dataFolders` is optional: see below. `settings` is optional too: `() => import('./…SettingsOrch')`, the tab's own page in Settings under "Your tabs" (see [The tab's page in Settings](#the-tabs-page-in-settings)). |
+| `personalTabRouteBlock` | The address of a tab, from its id (`/tab/<id>`). Rarely needed. |
 | `PersonalTabManifestBlock` | The type of that object. |
+| `TabDataFolderBlock` | One entry of `dataFolders`: `{ path, indexed }`. `path` is a vault folder the tab keeps files in besides its own `personal-tabs/<id>`; the file functions below work only inside those. `indexed: false` keeps the folder out of search, the graph and the hierarchy on every device, for files that are data, not notes. It is not added to the vault's `.gitignore`. |
 
 ## The tab's frame and its pages
 
 | Piece | Use it when | Not for |
 |---|---|---|
 | `TabWorkspaceBlock` | Always. It is the tab: the sidebar, the grey ground, the notices, the top bar's sidebar button, the iPhone's list-then-page flow. Props `tab` (the id), `title`, `sections`, `sidebarFooter`, `inspector` (a column at the right for what is selected on the page). With no `sections` there is no sidebar, only the page. | Nesting. One per tab. |
-| `WorkspaceNavSectionBlock` | The type of one sidebar section: `{ id, label, trailing, items, groups }`. `items` are the views (each a `WorkspaceNavItemBlock`: `id, label, icon, trailing, active, onSelect`). `groups` are folding groups of things (each a `WorkspaceNavGroupBlock`: `id, label, hint, count, items`), whose items take `leading` (an `InitialMarkBlock`) instead of `icon`. A group with `folds: false` never folds, and with `heading` its name is itself a link: for a few projects, each with its own views (si-research's sidebar). | — |
-| `TabPageBlock` | Each view and each thing's page. Props `title`, `description` (one line under it), `meta` (small text on the right), `actions`, `toolbar`, `aside` (the summary column). | Setting margins or the ground: the frame does that. |
+| `WorkspaceNavSectionBlock` | The type of one sidebar section: `{ id, label, trailing, items, empty, groups }`. `items` are the views (each a `WorkspaceNavItemBlock`: `id, label, icon, detail, trailing, active, onSelect`; `detail` is a second quiet line; `draggable` and `takes` let a row be dragged onto another, such as a topic onto a channel). Several sections, each with a `label` and a few `items`, is how a long list of views gets headings (Settings' sidebar). On the iPhone's list page each `label` is a heading too, unless it only repeats the tab's title; `phoneLabel` says something else there, or `''` for nothing. `empty` is the line shown when `items` has nothing in it. `groups` are folding groups of things (each a `WorkspaceNavGroupBlock`: `id, label, hint, count, items`; `startsOpen` shows it unfolded the first time, `foldedTrailing` is a mark seen only while it is folded, such as a dot for something new inside, and `heading` makes its name open a page while the arrow folds it), whose items take `leading` (an `InitialMarkBlock`) instead of `icon`. A group with `folds: false` never folds: for a few projects, each with its own views (si-research's sidebar). | — |
+| `TabPageBlock` | Each view and each thing's page. Props `title`, `description` (one line under it), `meta` (small text on the right), `actions`, `toolbar`, `aside` (the summary column). `onSheet` makes the page one white sheet, edge to edge, for content without panels of its own. | Setting margins or the ground: the frame does that. |
 | `TabSectionBlock` | A page has more than one part. `title` is the small grey label; `trailing` puts a control on its line. | Nesting. |
 | `WorkspacePanelBlock` | Anything of your own that should sit on a white panel. Give it padding (`className="p-4"`). | Pieces that already are panels (table, list, chart, summary). |
 | `WorkspaceSectionLabelBlock` | The small grey label alone, when `TabSectionBlock` does not fit. | — |
-| `WorkspaceSegmentedBlock` | Two to four choices that should all be visible, on a page: a range, a status. `options` are `{ value, label, count }`. | The tab's views: those go in the sidebar. More than four: `SelectFieldBlock`. |
+| `WorkspaceSegmentedBlock` | Two to four choices that should all be visible, on a page: a range, a status. `options` are `{ value, label, count?, icon?, title? }`; `size` is `sm` (toolbar), `md` (form row) or `lg` (touch); `equalWidths` makes every choice as wide as the widest; `disabled` greys the whole control; an option's `countTone: 'warn'` draws its count as an amber mark. The app's only segmented control. | The tab's views: those go in the sidebar. More than four: `SelectFieldBlock`. |
 | `WorkspaceFactRowBlock` | One label-and-value row inside your own panel. `tone` colours the value, `divided` starts a group. | A whole set of facts: `SummaryPanelBlock`. |
-| `SidePanelBlock` | Adding or editing one thing in a form. Props `title`, `eyebrow`, `onClose`, `actions`, `footer`, `onSubmit`, `panelKey`. For a form pass `onSubmit` and put `FormActionsBlock` in `footer`. | Reading one thing: it has its own page. A yes/no question. |
+| `SidePanelBlock` | Adding or editing one thing in a form. Props `title`, `eyebrow`, `description`, `headerAccessory`, `onClose`, `actions`, `footer`, `onSubmit`, `panelKey`. For a form pass `onSubmit` and put `FormActionsBlock` in `footer`. | Reading one thing: it has its own page. A yes/no question. |
 | `WorkspaceWidePanelBlock` | Looking at one row's full detail beside where you are, without leaving the page. Wide. | A form. |
-| `DialogBlock` | A short question or a one- to three-field form that must be answered first. | Anything long. |
+| `DialogBlock` | A short question or a one- to three-field form that must be answered first. `onSubmit` makes it a form (Enter submits); `busy` holds it open while work runs. | Anything long. |
+| `PickDialogBlock` | Choosing one out of many by typing part of its name: where to move a thing, which project. `options` are `PickOptionBlock`s (`{ value, label, detail, leading }`); arrows and Enter work. | A handful of fixed choices in a form: `SelectFieldBlock`. |
 | `ConfirmDialogBlock` | Something that cannot be put back: clearing a whole list, sending. `confirmLabel` is the verb ("Clear history"), never "OK". | Removing one item. The data hooks already offer Undo, which is better than asking. |
+| `useConfirmDialogBlock` | The same question as one awaited line inside a handler: `const { confirm, confirmDialog } = useConfirmDialogBlock()`, then `if (!await confirm({ title, description, confirmLabel, destructive })) return`. Draw `{confirmDialog}` once in the component. Its argument is a `ConfirmQuestionBlock`. | The browser's own `window.confirm`: never use that. |
 | `ActionBarBlock` | You have a list of actions and want the right ones shown as buttons and the rest in a menu. `TabPageBlock` and `SidePanelBlock` already use it for their `actions`. | — |
 | `TabActionBlock` | The type of one action: `{ key, label, onClick, icon, primary, destructive, disabled }`. At most one `primary` per bar. `destructive` ones always go in the menu. | — |
 | `IconButtonBlock` | A button that is only an icon. `label` is required (tooltip and screen reader). | A main action: give that a word. |
@@ -111,37 +132,88 @@ These are si-research's and F9's boards, made general. A board answers "how do t
 | `layoutLinkedBoardBlock` | Works out where each box goes, from `LinkedBoardNodeBlock`s (`id, day, parents`). Returns a `LinkedBoardLayoutBlock`. Wrap in `useMemo`. Places are never stored: they follow the links. | — |
 | `BoardSheetBlock` | The canvas a board sits on: drag to move, pinch or ctrl-scroll to zoom, a small map in the corner, dots that can be turned off. Pass `canvas`, `fill`, and `dots` / `onDotsChange` from `useBoardDotsBlock()`. | Anything that is not a board. |
 | `useBoardDotsBlock` | The person's dots setting, the same on every board: `const [dots, setDots] = useBoardDotsBlock()`. | — |
+| `centreOnBoardBlock` | Brings one box on a board to the middle of the view, as after a search picks it: `centreOnBoardBlock(element)`. The canvas moves to it at any zoom; a sheet that scrolls is scrolled. Call it after the box is drawn (open its branch first). | Showing where something is without moving the board: light it. |
 | `BoardPageBlock` | A view whose board is the whole page: one slim bar that never moves (title, actions) and the canvas under it, edge to edge. Pass `canvas`, `onBack={null}`, `backLabel=""`, `title`, `actions`. Use it in place of `TabPageBlock` for that view. | A page with other content than the board. |
+| `ResizablePaneBlock` | A column at the right, in `TabWorkspaceBlock`'s `inspector`, whose width the person drags: a conversation or a document beside the page. `paneId` (panes with one id share a width), `label`, `defaultWidth`. You draw what is in it. | Saying what is selected on a board: `InspectorPanelBlock`. |
 | `InspectorPanelBlock` | Something is selected on a board (or a row) and the person wants to see how it connects while still using the board. Goes in `TabWorkspaceBlock`'s `inspector`. Props `meta`, `title`, `action` (one button, usually "Read it"), `onClose`; inside it `InspectorSectionBlock`s ("Led here by", "Led to") holding `InspectorLinksBlock` (`InspectorLinkBlock[]`: `key, kind, label, note, onOpen`). | Reading at length, or a form. |
 | `RecordPanelBlock` | Opening one thing up to read, over the page: a wide panel whose title folds into its bar as you scroll, with the path down to the thing drawn beside it. Props `panelKey`, `viewKey`, `fill`, `kind`, `title`, `subtitle`, `date`, `outline` (`RecordPanelOutlineRowBlock[]`) with `levelWords`, `tabs`, `onBack`, `onClose`. Inside: `RecordPanelLeadBlock` (the one thing to take away), `RecordPanelSectionBlock`, `RecordPanelTextBlock`. | A form: `SidePanelBlock`. A thing that has its own page: go there. |
 | `MarkdownTextBlock` | Showing a note's text as written: paragraphs, lists, quotes, tables, code, links. Set the type size on a wrapper. | Editing. |
+| `markdownTableComponentsBlock` | You render markdown yourself (a page with its own headings or links) and its tables should look like the app's: spread it into react-markdown's `components`. `look` is `lines` (in running text) or `panel` (in a hairline frame); `size`; `className` for margins. `MarkdownTableBlock` is the box and table alone, for drawing one kind of table another way. | Rows you hold as data: `DataTableBlock`. |
 
 ## Showing things
 
 | Piece | Use it when | Not for |
 |---|---|---|
-| `DataTableBlock` | More than three things to compare across rows. Sorts on header click. Props `rows`, `columns` (`DataTableColumnBlock[]`), `rowKey`, `onRowClick`, `rowActions`, `groups` (`DataTableGroupBlock[]`) with `groupOf`, `initialSort`, `empty`, `footer`, `dense`. Mark columns `hideOnPhone` until two or three remain. Numbers get `align: 'right'`. | Things with one name and one detail. |
+| `DataTableBlock` | More than three things to compare across rows. Sorts on header click. Props `rows`, `columns` (`DataTableColumnBlock[]`), `rowKey`, `onRowClick`, `rowActions`, `groups` with `groupOf`, `initialSort`, `empty`, `footer`, `dense`. Mark columns `hideOnPhone` until two or three remain. Numbers get `align: 'right'`. Everything else it can do is in [What the table can do](#what-the-table-can-do). | Things with one name and one detail. A fixed grid of figures: `NumberGridBlock`. |
+| `TableTreeCellBlock` | The first cell of a table whose rows sit under one another: set in by depth, joined by a line, with the fold arrow. Give it the `place` (a `DataTableRowPlaceBlock`) that a column's `cell` receives. | A table with no rows under rows. |
+| `NumberGridBlock` | Figures read by two headings: years across and measures down, prices against dates. `columns` (`NumberGridColumnBlock[]`: `label`, `over` for headings above it that neighbours share (words, or a `NumberGridOverBlock`), `active` for the one looked at, `onPick`), `rows` (`NumberGridRowBlock[]`: `label`, `cells`, `strong`, `kind` `heading` or `under`). A cell is a value or a `NumberGridCellBlock` (`value`, `title`, `tip`, `className`, `style`, `onClick`); `null` shows a dash. `look="tiles"` tints each cell by its amount; `pinLabels`, `maxHeight` with `centerRow`, `minWidth`, `size="sm"`, `fit="content"`, `headings="quiet"`. No panel of its own. | Rows to sort, open or act on: `DataTableBlock`. |
 | `TableCellBlock` | A table cell with a second, quieter line: a day and how long ago, a name and its author. `tone` colours the first line. | — |
 | `MonthStripBlock` | When things happened: a column per month, each thing a small mark, empty months left as quiet slots. Takes `title`, `note`, `items` (`MonthStripItemBlock[]`: `key, day, title, mark, onOpen`). Hides itself when nothing has a day. | Exact values: that is a table or a chart. |
 | `SummaryPanelBlock` | The page's answer in a few numbers (in `aside`), or the facts about one thing. `label`, optional large `value` and `note`, then `rows` (`SummaryRowBlock[]`: `label, value, sub, tone, divided`). A row with an empty value is left out. | More than about six rows. |
 | `InitialMarkBlock` | A small round mark for a thing with no picture: its first letter on a tint worked out from its name. `size` 16 in the sidebar, 22 in a table or month strip. | — |
-| `ListGroupBlock` + `ListRowBlock` | A list of things, each a name, maybe a second line, something small on the right. A row with `onClick` gets its chevron. `leading` takes a `CheckboxBlock`. | Comparing numbers across rows. |
+| `ListGroupBlock` + `ListRowBlock` | A list of things, each a name, maybe a second line, something small on the right. A row with `onClick` gets its chevron; with `expanded` too, it folds the rows you put under it. `leading` takes a `CheckboxBlock`. | Comparing numbers across rows. |
 | `CardGridBlock` + `InfoCardBlock` | Things recognised by sight or browsed: recipes, places, projects. | Dense data. |
 | `BoardBlock` | Things that move through three to five stages. Drag with a mouse; a "Move to" menu everywhere. Props `columns` (`BoardColumnBlock[]`), `items`, `itemKey`, `columnOf`, `onMove`, `renderCard`, `onCardClick`, `onAdd`. | More than five stages, or when order within a stage matters. |
 | `CalendarMonthBlock` | The date is the point: appointments, due dates. Hold the month with `useState(monthOfTabDayBlock())`. | A history: that is `TimelineBlock`. |
 | `TimelineBlock` | What happened, day by day, read as a story. Takes `TimelineItemBlock[]`. | Numbers to compare. |
-| `StatBlock` in `StatRowBlock` | Two to four headline numbers across the top of a page, when there is no summary column. `trend` (`StatTrendBlock`) needs `good` set when up is not obviously good. | More than four: then none reads as important. |
-| `ChartBlock` | A number over time (`line`), amounts across a few things or per period (`bar`), one total over time (`area`). At most six series (`ChartSeriesBlock[]`), one scale. `band` shades a range to stay out of ("under 80%"), `yDomain` fixes the scale (0 to 100 for a percentage), `gaps` leaves a missing point as a break instead of joining across it. Show the same numbers as a table too. | One number, or two measures in different units (two charts). |
+| `StatBlock` in `StatRowBlock` | Two to four headline numbers across the top of a page, when there is no summary column. `trend` (`StatTrendBlock`) needs `good` set when up is not obviously good. `unit` sets a unit small beside the number ("30 mi"). | More than four: then none reads as important. |
+| `StatStripBlock` + `StatCellBlock` | Where things stand, across the top of a working page: one panel, two to four parts. A cell takes `label`, `value`, `beside` ("below its high"), `sub`, `tone`, or `children` in place of the number. A `StatCellBlock` also stands alone beside the thing it is about. | Headline numbers of an overview: `StatBlock`. |
+| `ChartBlock` | A number over time (`line`), amounts across a few things or per period (`bar`), one total over time (`area`). Up to six series (`ChartSeriesBlock[]`; more if each has its own `color`), one scale. `band` shades a range to stay out of ("under 80%"), `yDomain` fixes the scale (0 to 100 for a percentage), `gaps` leaves a missing point as a break instead of joining across it. Show the same numbers as a table too. Everything else is in [What the chart can do](#what-the-chart-can-do). | One number, or two measures in different units (two charts). |
+| `ChartLegendBlock` | The key to a `bare` chart, in your own heading. `items` (`ChartLegendItemBlock[]`: `label`, `color`, `mark`: `dot`, `square`, `diamond`, `line`, `dashed`, `dotted`). | A chart with its own legend. |
+| `DonutChartBlock` | Shares of one whole, the point of it written in the hole (`children`). `slices` (`DonutSliceBlock[]`: `key, label, value, color, opacity`), `labelOf` names the large ones, `onPick`, `inner` / `outer`, size by `className`. Put a list with every figure beside it. | Change over time; parts of nearly equal size (bars). |
 | `SparklineBlock` | A trend beside a number, in a `StatBlock`'s `aside` or a table cell. | Reading exact values. |
 | `ChipBadgeBlock` | A state or label on a thing. `color` is a `ChipColorBlock` name such as `zinc`, `blue`, `emerald`, `amber`, `red`. | Decoration: a colour should mean a state. |
 | `LightMarkdownTextBlock` | A line or two from the AI: bold, `code` and headings only, everything else as typed. | A note's text: `MarkdownTextBlock`. |
+
+### What the table can do
+
+All on `DataTableBlock`; each is off until asked for.
+
+| To… | Use |
+|---|---|
+| fold groups, with their totals on their line | `foldGroups`, `groupStartsOpen`; on a `DataTableGroupBlock`, `totals` (by column key), `totalTips`, `count`, `note` |
+| keep the groups only for the sorts they mean something in | `groupSorts={['written']}`: any other sort gives one flat list |
+| put rows under rows | `childrenOf` (only top rows sort); `rowFolds` for ones that fold on a click |
+| keep the left columns in view | `pinFirstColumn`, or `pinColumns={3}`: as many as leave half the width |
+| keep the header in view | `maxHeight` (the table scrolls), or `headerSticksToPage` (the page scrolls; set `tableWidth` and widths) |
+| show thousands of rows (a whole history of transactions) | nothing: past 150 lines only those on screen are drawn, so 20,000 scroll smoothly and every sort still covers them all. Give it `maxHeight` or `headerSticksToPage` so the header stays in view; numbers with `align: 'right'` line up in tabular figures. |
+| set how wide it is | `tableWidth="max(100%, 1100px)"`, or `naturalWidth` (each column as wide as its words) |
+| say something about a whole row | `rowTone` (a `DataTableRowToneBlock`: `info`, `good`, `warn`, `quiet`), `rowNote` (a line under it), `rowTitle`, `rowClassName` |
+| say more about a cell | on the column: `tip` (a hover card), `cellTitle`, `headerTitle`, `className` (a string, or worked out from the row) |
+| change what a cell does | on the column: `onCellClick`, `span` (runs across the next ones), `blank` (in place of "—"), `sortFirst: 'desc'` |
+| show only the first few | `limit`, with a "Show 12 more" line |
+| set it inside a panel or sheet of your own | `bare` |
+| put runs of rows under day strips | `groupStyle="band"` |
+| open your own menu on right-click | `onRowContextMenu` |
+| use it on a board or a zoom surface | `captureWheel`, `scrollsInParent` |
+
+### What the chart can do
+
+On `ChartBlock`, beyond `kind`, `data`, `xKey` and `series`:
+
+| To… | Use |
+|---|---|
+| mix bars, lines and points | `draw` on a series |
+| show what is expected or compared against | `dash` (`dashed`, `dotted`), a thinner `width`, `opacity` |
+| show something that holds until it changes | `shape: 'step'` |
+| colour each bar by what it is, or light the one picked | `colorOf`, `opacityOf` |
+| write the amounts on the bars | `valueLabel` |
+| pile parts into one bar | the same `stack` name on each, `round` on the top and bottom ones |
+| mark a day, an average, a target range or an act | `marks` (`ChartMarkBlock[]`: `kind` `line`, `area` or `dot`) |
+| place points by value, so a gap in time looks like one | `x={{ scale: 'time' }}` (or `'number'`) |
+| shorten the axis words | `y={{ format }}`, `formatXTitle` for the tooltip |
+| say more in the tooltip | `tooltip` |
+| go somewhere on a click | `onPick` |
+| draw it in a panel of your own | `bare`, with a `ChartLegendBlock`; `height="fill"` |
+
+A colour is one value or a `ChartColorBlock` with one for each mode.
 
 ## Nothing to show, still loading, something broke
 
 | Piece | Use it when |
 |---|---|
 | `DataStateBlock` | Around anything a data hook feeds. Give it `status`, `error`, `onRetry`, `unreadable`, `isEmpty`, `empty`; its children show only when there is something. Its `status` is a `TabLoadStatusBlock`. |
-| `EmptyStateBlock` | There is nothing yet. Title says what would be here ("No books yet"), description says what to do, `action` is the one way to add. `compact` inside a panel or column. |
+| `EmptyStateBlock` | There is nothing yet. Title says what would be here ("No books yet"), description says what to do, `action` is the one way to add. At full size it shows Clawd thinking of your `icon`; `done` when it is empty because all is dealt with, and his flag is up. `compact` inside a panel or column, without the picture; `fill` when a whole pane is empty (centred in it, no dashed box). `picture` takes the icon's place where being done is worth one: a `MoonStillBlock`, Home's moon standing still. |
 | `LoadingStateBlock` | You show loading yourself (rare; `DataStateBlock` does it). |
 | `ErrorStateBlock` | You show a failure yourself. What failed, why, `onRetry`. |
 | `UnreadableFilesBlock` | You show unreadable files yourself (takes `TabUnreadableFileBlock[]`). Never hide them: the person's data is in them. |
@@ -160,18 +232,18 @@ Every field takes `label`, `hint`, `error`, and hands `onChange` the value itsel
 |---|---|
 | `InlineEditorBlock` | Typing in place, with no label: a note on a number, a cell, the words in a box on a board. Writes like New Note (same gliding caret, selection, dimmed `**` marks, undo) in the page's own type. `onCommit` on Enter, `onCancel` on Esc, `onBlur` for "click away saves"; `multiline` + `submitOn`; `surface="field"` for a quiet well in a popover. Call `preloadInlineEditorBlock()` on the gesture that opens it (right-click, hover, double-click). `InlineEditorBlockHandle` gives `focus()`; `InlineEditorBlockProps` lists the rest. Every text box in the app should be this; do not style a `<textarea>`. |
 | `TextFieldBlock` | One line of text. `onEnter` for "type and add". Types through `InlineEditorBlock`. |
-| `TextAreaFieldBlock` | Several lines. Grows as typed; Cmd/Ctrl-Enter submits the form. Types through `InlineEditorBlock`. |
+| `TextAreaFieldBlock` | Several lines. Grows as typed; Cmd/Ctrl-Enter submits the form; `autoFocus` starts in it. Types through `InlineEditorBlock`. |
 | `NumberFieldBlock` | A number or nothing (`null`). `unit` shows "kg" inside the field. |
 | `DateFieldBlock` | A day, as the `YYYY-MM-DD` a `date` field stores. |
 | `SelectFieldBlock` | One of a fixed handful. `options` are strings or `SelectOptionBlock` (`{ value, label }`). |
 | `SwitchFieldBlock` | On or off, saved the moment it is flipped. |
 | `CheckboxBlock` | A tick box, alone at the start of a row or with a `label`. |
-| `SearchFieldBlock` | The find box in a page's `toolbar`. Filters as typed. |
+| `SearchFieldBlock` | The find box in a page's `toolbar`. Filters as typed. `autoFocus` where finding is the whole point. |
 | `TagsFieldBlock` | A few short labels. `suggestions` keeps spelling consistent. |
 | `SecretFieldBlock` | A key or token, with `useTabSecretBlock`. |
 | `FormBlock` | Fields saved together. Enter submits. |
 | `FieldRowBlock` | Two fields on one line where there is room. |
-| `FormActionsBlock` | The Save and Cancel pair. `busy` while saving. |
+| `FormActionsBlock` | The Save and Cancel pair. `busy` while saving (`busyLabel` says what is happening); `extra` sits on the left. |
 | `FieldBlock` | The label-and-hint wrapper, for a control the kit does not have. |
 | `Button` | A button with words. `variant`: `default` (filled, the main action), `outline`, `ghost`. Use `size="sm"`. |
 
@@ -196,9 +268,35 @@ Full rules and the choosing table: [DATA.md](DATA.md).
 | `defineTabJournalOrch` | Declares dated entries that are only ever added to, kept as one note. Returns a `TabJournalBlock`. |
 | `useTabJournalBlock` | The journal on screen: `{ status, entries, unreadable, error, append, reload }` (a `UseTabJournalBlock`). Entries are `TabJournalEntryBlock`s (`id, day, text`), oldest first. There is no edit or remove. |
 | `useTabSettingsBlock` | The tab's own choices, kept in the vault: `const [settings, setSettings] = useTabSettingsBlock(tabId, DEFAULTS)`. |
-| `useSessionStateBlock` | Like `useState`, but survives leaving the tab and coming back during this visit. For which view is open, not for the person's data. |
+| `useTabPlaceBlock` | Where the tab is: `const [place, setPlace] = useTabPlaceBlock(tabId, { kind: 'today' })`. Like `useState`, but kept in the tab's address, so the top bar's Back and Forward step through every view and thing opened, and it survives leaving the tab and coming back. One value per tab: put everything that says where the tab is in one object. An old address gives what it held then, so read it as possibly out of date (a thing since deleted). |
+| `useSessionStateBlock` | Like `useState`, but survives leaving the tab and coming back during this visit. For a draft or what is folded; where the tab is goes in `useTabPlaceBlock`. Not for the person's data. |
 
 Types for your own helper functions: `TabValuesBlock`, `TabFieldsBlock`.
+
+### Files of any kind
+
+For originals a tab keeps (a PDF statement, a receipt photo, a spreadsheet): drop it in an inbox folder, read it, file it away. Every path is vault-relative and must be inside the tab's own `personal-tabs/<id>` or a folder in its `dataFolders`; anything else is refused with an error that says so. Works wherever the vault opens. There is no delete.
+
+| Piece | What it does |
+|---|---|
+| `listTabFilesOrch` | `listTabFilesOrch(tabId, folder)` → every file directly in the folder, any extension, by name: `TabFileBlock`s (`path, name, size, modified`). An absent folder gives `[]`. |
+| `hashTabFileOrch` | `hashTabFileOrch(tabId, path)` → the file's SHA-256 as lowercase hex (the same as `sha256sum`). For "have I already imported this?". |
+| `moveTabFileOrch` | `moveTabFileOrch(tabId, from, to)`: copies, checks the copy's SHA-256, then removes the original. Creates missing folders. Refuses when `to` holds a different file, leaving both as they were. If stopped halfway the original stays; running it again finishes the move. |
+| `saveTabFilesOrch` | `saveTabFilesOrch(tabId, folder, [{ name, bytes }])` → a `TabSavedFileBlock` for each (`name, path, outcome, reason`): saves files byte for byte, never over another. The same file already there is `already-there`; a different one with its name makes this one `name (2).pdf` (`renamed`). |
+| `FileDropBlock` | `<FileDropBlock tab=… folder="Money/inbox" hint=… accept=… onSaved=… />`: a place to drop files or choose them, saved with `saveTabFilesOrch`; a notice says what happened. For an inbox the tab then reads. |
+
+### Reading documents
+
+Desktop only (`canReadTabDocumentsOrch()` says whether it can here). The desktop app reads each file in a sandboxed window with no network; a tab gets plain data back. A `source` is `{ path }` (inside the tab's folders, as above) or `{ bytes }` (a file taken out of a zip). With `{ passwords: 'saved' }` a protected file is tried with no password, then with each password the tab saved; the answer's `openedWith` is `'none'` or `{ label }` (a `TabDocumentOpenedWithBlock`), never a password. Types: `TabDocumentSourceBlock`, `TabDocumentOptionsBlock`.
+
+| Piece | What it does |
+|---|---|
+| `readTabPdfTextOrch` | `readTabPdfTextOrch(tabId, source, options?)` → a `PdfTextPagesBlock`: `{ pages: [{ width, height, items }], openedWith }`. Each item (`PdfTextItemBlock`) is `{ text, x, y, width, height, fontName }`, raw from pdf.js in page order (nothing merged or reordered, no OCR), in PDF points with `y` from the top as pdfplumber's `top`. Rebuild rows and columns from the positions. |
+| `readTabSheetOrch` | `readTabSheetOrch(tabId, source, options?)` → a `SheetRowsBlock`: `{ sheets: [{ name, rows }], openedWith }`. Cells (`SheetCellBlock`) as stored: a number is a number, a date is `"YYYY-MM-DD"`, empty is `null`, a merged block's value is in its top-left cell. Rows start at A1, as openpyxl and xlrd count. Reads `.xlsx` (encrypted too), `.xls` and CSV (every cell text). |
+| `readTabZipOrch` | `readTabZipOrch(tabId, path, options?)` → `[{ name, bytes }]`, unpacked in memory; nothing is written. Pass a member's `bytes` to the readers above. |
+| `DocumentProblemBlock` | What the readers throw: an `Error` with `problem` (a `DocumentProblemKindBlock`): `'needs-password'` (none of the saved passwords opens it), `'unreadable'` (damaged), `'not-pdf'`, `'not-sheet'`, `'not-zip'`, `'too-large'`, `'not-desktop'`, `'outside-tab'`. Say it to the person in words. |
+| `useTabDocumentPasswordsBlock` | `{ available, labels, add, remove, reload }` (a `UseTabDocumentPasswordsBlock`): the tab's document passwords, kept encrypted by the desktop app, never in the vault. The page sees labels only. `add(label, value, { path })` saves only if the password opens that protected file. Pair with `SecretFieldBlock`. |
+| `importTabDocumentPasswordsOrch` | `importTabDocumentPasswordsOrch(tabId, sheetPath, { label, value })` → `{ added, skipped }`: brings passwords in once from a spreadsheet the person keeps them in, naming the two columns' headers. The desktop app reads the sheet, so the values never reach the page; a label already saved is skipped. |
 
 ## Doing things beyond the tab
 
@@ -210,12 +308,44 @@ Types for your own helper functions: `TabValuesBlock`, `TabFieldsBlock`.
 | `fetchTabWebJsonOrch` | The same, parsed as JSON; throws on a failed status. |
 | `useTabSecretBlock` | One key for one site: `useTabSecretBlock(tabId, name, host)` → `{ saved, hint, host, available, save, clear }` (a `UseTabSecretBlock`). The page never reads the value. Desktop app only. |
 | `requestWithTabSecretOrch` | A request made by the app with that key. Write `{{secret}}` where the key goes, in a header or the query. Only https, only to the key's own site. |
+| `githubThreadsOrch` | Conversations kept as issues in the person's own GitHub repository called `threads`, with the GitHub token saved in Settings: `available`, `known` (what was read last, at once), `look` (ask what is new, or everything), `comment`, `open` (one inside another), `move` (inside another instead of where it is), `close`, `removeLabel`. `known` and `look` give the `GithubThreadIssueBlock`s with a `revision`; pass the one on screen to `look` and it gives `null` when nothing changed. Call `known` after a write: it already has it. No other repository can be reached. Desktop app only. |
+| `GithubThreadsErrorBlock` | What each of those throws. Its `problem` is `no-token`, `no-access`, `read-only`, `public` or `failed`, so the page can say what to fix. |
+| `useVisibleIntervalBlock` | Looks again every so often, only while the window is on screen: `useVisibleIntervalBlock(reload, 15_000)`, or `null` to stop. For something outside the vault that changes by itself; vault data reloads without it. |
+| `useNamedSessionsBlock` | What the app knows of AI sessions by the name they were given (`claude -n`, /rename): `useNamedSessionsBlock(names)` → by name, a `NamedSessionInfoBlock` (`isLive`, `lastActiveAt`, `projectLabel`, `model`, `activeMs`, `latestSummary` with its day, `sittings`, `files`). A name this computer has no transcript of is absent. It reads stored summaries and never asks a model for one. |
+| `useOpenSessionsBlock` | The Claude Code sessions open on this Mac (a `UseOpenSessionsBlock`): `sessions` are `OpenSessionBlock`s (`state` is `busy`, `waiting` or `quiet`, `waitingFor`, `since`, `projectLabel`, `about`), `show(id)` goes to one's iTerm tab or opens a tab that resumes it, `searchClosed(words)` finds `ClosedSessionBlock`s. Nothing can be typed into a session from here. Desktop app only: `available` says so. |
+| `sittingAtBlock` | The sitting a named session was in at a moment: `sittingAtBlock(session, at)`. |
+| `SessionTranscriptBlock` | One sitting's transcript over the page: `sittingId` (a sitting's `id`, or `null` for closed) and `onClose`. |
+| `findTabVaultFileOrch` | Turns a path as someone wrote it into one `useOpenVaultFileBlock` opens; `null` when the vault has no such file. |
 | `searchTabVaultOrch` | Finds notes by words; returns `TabVaultHitBlock[]` (`{ path, name }`). |
 | `useOpenVaultFileBlock` | Returns `openFile(path)`, which opens a vault file in the app. Every record has a `path`. |
 | `useTabLayoutBlock` | `{ isPhone, isDesktopApp }`. The kit already adapts; ask only to choose a different arrangement. |
 | `toTabCsvOrch` | Rows as CSV text. |
 | `downloadTabTextFileOrch` | Saves text as a file in the person's downloads. |
-| `copyTabTextOrch` | Copies text to the clipboard. |
+| `copyTabTextOrch` | Copies text to the clipboard (falls back where the Clipboard API is missing). |
+
+## The tab's page in Settings
+
+For choices made once and then left alone: a key, which account, how often, a goal. Give
+`settings: () => import('./…SettingsOrch')` in `tab.tsx`, and the tab gets a page in Settings, under
+"Your tabs". The app draws its heading (the tab's `label` and `description`); the page draws the rest
+and keeps its choices with `useTabSettingsBlock`, the same ones the tab reads. Choices made while
+working (which view, a filter) stay in the tab. The Daily log starter has one.
+
+| Piece | What it does |
+|---|---|
+| `SettingsGroupBlock` | A titled group of rows on a white panel, as in the rest of Settings: `heading`, `description`, `footnote`, then `SettingsRowBlock`s. |
+| `SettingsRowBlock` | One choice: `label` and `description` on the left, the `control` on the right (a field from [Typing and picking](#typing-and-picking), with no label of its own). `as="label"` when the control is a switch, so clicking the words flips it. |
+
+## Data the tab fetches by itself
+
+F9's sync line and sheet, for any tab that fetches on its own (prices, a feed, an account). The tab
+keeps the fetching and its records; these only show where things stand.
+
+| Piece | What it does |
+|---|---|
+| `SyncLineBlock` | The sidebar's last line (put it in `sidebarFooter` on `TabWorkspaceBlock`): a dot of `tone` (a `SyncToneBlock`: `busy`, `bad`, `due`, `good`, `idle`), a few words (`text`, `title`), one button (`action`: `label`, `title`, `disabled`, `spinning`, `onClick`), a thin progress line (`share`, 0 to 1, or `null`). `open` and `onOpenChange` hold the sheet; `sheet(anchor, close)` draws it, normally a `SyncPanelBlock`. Say the time when all is well ("Synced 5:12 PM"), else what needs doing. |
+| `SyncPanelBlock` | The sheet: `anchor` and `onClose` from the line, a `headline` with its `tone` and a `sub` line, `progress` while a run goes (`null` otherwise) with `stop`, optional `tabs` (`label`, `options`, `value`, `onChange`) and one `action` beside them. Then `rows` (`SyncRowBlock[]`), `notices`, and `recent` (`heading`, `empty`, `groups` as `SyncRecentGroupBlock[]`: what came in, newest first). `children` replaces the rows and recent, for a tab of the sheet with its own content. |
+| `SyncRowBlock` | One kind of data: `label`, `about` (what it is and how often it runs), `status` (a time, or "Fetching AAPL"), `busy`, `spinning`, `failures` (`key`, `label`, `error`; folded under "N failed"), `run` (fetch this one now). Show `marks` (`SyncMarkBlock[]`, one per thing it covers: `key`, `title`, `state` of `fresh`, `due`, `never`, `failed`, `waiting`, `working`) while they are few enough to tell apart, else `share` (`fresh`, `failed`, `total`) as one bar. |
 
 ## Writing numbers and days for people
 

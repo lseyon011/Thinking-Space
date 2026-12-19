@@ -1,30 +1,12 @@
-import { type ComponentType, type DragEvent as ReactDragEvent, forwardRef, type ReactElement, type ReactNode, type Ref, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
-import excalidrawLogo from '@/assets/excalidraw-logo.svg'
-
-function ExcalidrawIcon({ className = 'h-4 w-4' }: { className?: string }) {
-  return (
-    <span
-      aria-hidden="true"
-      className={`inline-block ${className}`}
-      style={{
-        backgroundColor: 'currentColor',
-        maskImage: `url(${excalidrawLogo})`,
-        maskRepeat: 'no-repeat',
-        maskPosition: 'center',
-        maskSize: 'contain',
-        WebkitMaskImage: `url(${excalidrawLogo})`,
-        WebkitMaskRepeat: 'no-repeat',
-        WebkitMaskPosition: 'center',
-        WebkitMaskSize: 'contain',
-      }}
-    />
-  )
-}
+import { type ComponentType, type CSSProperties, type DragEvent as ReactDragEvent, forwardRef, type ReactNode, type Ref, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import ExplorerFolderIconBlock from '@/components/lego_blocks/units/ExplorerFolderIconBlock'
+import ExplorerNumberBlock from '@/components/lego_blocks/units/ExplorerNumberBlock'
+import { guideDepthsBlock, guidedFoldersBlock, numberedFolderBlock } from '@/services/lego_blocks/units/explorerGuidesBlock'
+import { useExplorerNumbersShownBlock } from '@/components/lego_blocks/hooks/shared/useExplorerNumbersShownBlock'
+import ExcalidrawIcon from '@/components/lego_blocks/units/ExcalidrawIconBlock'
 import {
   Captions,
   ChevronRight,
-  Folder,
-  FolderOpen,
   FilePlus,
   FolderPlus,
   Info,
@@ -46,10 +28,8 @@ import {
   vaultSearchTokensBlock,
   type VaultSearchTreeNode,
 } from '@/services/lego_blocks/units/vaultSearchRankBlock'
-import {
-  countNotebookPages,
-  type NotebookEntry,
-} from '@/components/lego_blocks/hooks/shared/useNotebookEntriesBlock'
+import { countNotebookPages, type NotebookEntry } from '@/components/lego_blocks/hooks/shared/useNotebookEntriesBlock'
+import { WindowedRowsBlock } from '@/components/lego_blocks/units/WindowedRowsBlock'
 import { isExcalidrawPathBlock } from '@/services/lego_blocks/units/excalidrawPathBlock'
 import TagChipListBlock from '@/components/lego_blocks/units/TagChipListBlock'
 import { PhoneLargeTitleBlock } from '@/components/lego_blocks/units/PhoneListBlock'
@@ -70,6 +50,7 @@ import { normalizeVaultRelPathBlock, remapPathAfterMoveBlock } from '@/services/
 import { addGlobalSyncRefreshListenerBlock } from '@/services/lego_blocks/units/globalSyncRefreshBlock'
 import { subscribeExternalVaultChangesBlock } from '@/services/lego_blocks/integrations/vaultExternalChangeBlock'
 import { cn } from '@/lib/utils'
+import { SELECTED_FILE_CLASS_BLOCK } from '@/components/lego_blocks/units/ui/selectedStyleBlock'
 import { explorerBaseFileIconBlock, explorerFileIconColorBlock } from '@/components/lego_blocks/units/explorerFileIconBlock'
 import ContextMenuBlock, { type ContextMenuEntryBlock } from '@/components/lego_blocks/units/ui/ContextMenuBlock'
 import InlineEditorBlock, { preloadInlineEditorBlock } from '@/components/lego_blocks/units/ui/InlineEditorBlock'
@@ -81,7 +62,6 @@ import {
   SelectValue,
 } from '@/components/lego_blocks/units/ui/select'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/lego_blocks/units/ui/tooltip'
-import CursorTooltipBlock from '@/components/lego_blocks/units/CursorTooltipBlock'
 import type { SessionTelemetry } from '@/services/orchestrators/sessionTelemetryOrch'
 import SessionTelemetryStripBlock from '@/components/lego_blocks/units/SessionTelemetryStripBlock'
 import ExplorerGreetingBlock from '@/components/lego_blocks/units/ExplorerGreetingBlock'
@@ -116,7 +96,6 @@ function setPathDragDataBlock(event: ReactDragEvent, path: string, kind: 'file' 
 
 interface FolderMapEntryInfo {
   file: string
-  description: string
   missing?: boolean
   duplicate?: boolean
 }
@@ -129,7 +108,6 @@ interface FolderMapSectionInfo {
 interface FolderMapInfo {
   sections: FolderMapSectionInfo[]
   unmapped: string[]
-  descriptions: Record<string, string>
 }
 
 interface FolderEntries {
@@ -147,109 +125,6 @@ interface NodeState extends FolderEntries {
 const FOLDER_MAP_FILENAME = '_map.md'
 
 const PINNED_MAP_TOOLTIP = 'Reading map for this folder — controls the display order below.'
-
-/** Frontmatter facts shown in a row's hover tooltip (structurally matches the
- *  service's `FileTooltipMetaBlock`). */
-interface FileTooltipMeta {
-  summary?: string
-  createdAt?: string
-  updatedAt?: string
-}
-
-/** Compact date for the tooltip, e.g. "Jul 6, 2026". Returns null on unparseable. */
-function formatTooltipDate(value?: string): string | null {
-  if (!value) return null
-  const ms = Date.parse(value)
-  if (Number.isNaN(ms)) return null
-  return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
-}
-
-/**
- * Hover tooltip for an explorer file row. Combines several facts, all optional:
- *  - `Summary:` — the file's own frontmatter `summary:` (what the page is about),
- *    resolved lazily on first hover.
- *  - `Why here:` — the `_map.md` line's ` — ` text (why the page sits at this
- *    position in the sequence), passed in synchronously via `mapDescription`.
- *  - A tiny footer with the frontmatter created/updated dates for recency context.
- * A fixed `staticText` (the pinned `_map.md` row) overrides all. Renders nothing
- * when there's nothing to show, so files with none of these get no tooltip.
- *
- * The card, its cursor anchoring, and its viewport clamping live in
- * CursorTooltipBlock — this only decides what goes inside.
- */
-function ExplorerRowTooltip({
-  filePath,
-  staticText,
-  mapDescription,
-  resolveMeta,
-  children,
-}: {
-  filePath: string
-  staticText?: string
-  mapDescription?: string
-  resolveMeta?: (path: string) => Promise<FileTooltipMeta | null>
-  children: ReactElement
-}) {
-  const [meta, setMeta] = useState<FileTooltipMeta | null>(null)
-  // staticText rows and rows with no resolver never need a fetch.
-  const loadedRef = useRef<boolean>(staticText != null || !resolveMeta)
-
-  const load = useCallback(() => {
-    if (loadedRef.current || !resolveMeta) return
-    loadedRef.current = true
-    resolveMeta(filePath)
-      .then(setMeta)
-      .catch(() => setMeta(null))
-  }, [filePath, resolveMeta])
-
-  const summary = meta?.summary
-  const createdLabel = formatTooltipDate(meta?.createdAt)
-  const updatedLabel = formatTooltipDate(meta?.updatedAt)
-  // Only surface "Updated" when it's a real, distinct date from creation.
-  const showUpdated = !!updatedLabel && updatedLabel !== createdLabel
-  const hasDates = !!createdLabel || showUpdated
-  const hasContent = staticText != null || !!summary || !!mapDescription || hasDates
-
-  return (
-    <CursorTooltipBlock
-      onOpen={load}
-      className="space-y-2"
-      content={
-        !hasContent ? null : staticText != null ? (
-          <div className="text-zinc-300">{staticText}</div>
-        ) : (
-          <>
-            {summary ? (
-              <div>
-                <span className="font-semibold uppercase tracking-wide text-[10.5px] text-emerald-300">
-                  Summary
-                </span>
-                <div className="mt-0.5 text-zinc-100">{summary}</div>
-              </div>
-            ) : null}
-            {summary && mapDescription ? <div className="border-t border-white/10" /> : null}
-            {mapDescription ? (
-              <div>
-                <span className="font-semibold uppercase tracking-wide text-[10.5px] text-amber-300">
-                  Why here
-                </span>
-                <div className="mt-0.5 text-zinc-300">{mapDescription}</div>
-              </div>
-            ) : null}
-            {hasDates ? (
-              <div className="flex flex-wrap gap-x-2 gap-y-0.5 pt-0.5 text-[10px] text-zinc-500">
-                {createdLabel ? <span>Created {createdLabel}</span> : null}
-                {showUpdated ? <span>Updated {updatedLabel}</span> : null}
-              </div>
-            ) : null}
-          </>
-        )
-      }
-    >
-      {children}
-    </CursorTooltipBlock>
-  )
-}
 
 type ExplorerPathKind = 'file' | 'folder'
 type ExplorerActionResult = void | boolean | string | Promise<void | boolean | string>
@@ -293,13 +168,6 @@ interface VaultExplorerBlockProps {
   onDeleteFolder?: (path: string) => ExplorerActionResult
   onOpenInFinder?: (path: string) => ExplorerActionResult
   loadFileTags?: (path: string) => Promise<string[]>
-  /**
-   * Resolve a file's frontmatter facts (summary + created/updated) for its hover
-   * tooltip. Called lazily on hover (per the map-files spec, tooltips show the page's
-   * own summary, not the map line). Return null → no tooltip. When omitted, file rows
-   * have no frontmatter tooltip.
-   */
-  loadFileMeta?: (path: string) => Promise<FileTooltipMeta | null>
   selectedPath?: string | null
   onSelectFile?: (path: string) => void
   onDropNode?: (nodeUuid: string, targetPath: string) => Promise<void>
@@ -356,7 +224,6 @@ function getFileIcon(name: string) {
   return isExcalidrawPathBlock(name.toLowerCase()) ? ExcalidrawIcon : explorerBaseFileIconBlock(name)
 }
 
-const getFileIconColor = explorerFileIconColorBlock
 
 function collectRefreshPaths(path: string): string[] {
   const trimmed = normalizeVaultRelPathBlock(path.trim())
@@ -433,7 +300,6 @@ function VaultExplorerBlockInner({
   onDeleteFolder,
   onOpenInFinder,
   loadFileTags,
-  loadFileMeta,
   selectedPath = null,
   onSelectFile,
   onDropNode,
@@ -455,22 +321,6 @@ function VaultExplorerBlockInner({
 }: VaultExplorerBlockProps, ref: Ref<VaultExplorerHandle>) {
   const storageKey = `${EXPLORER_PERSISTENCE_PREFIX}:${persistenceKey}`
 
-  // Per-session cache of file → frontmatter tooltip facts. Populated lazily on first
-  // hover; null means "loaded, nothing to show" so we don't refetch.
-  const tooltipMetaCacheRef = useRef<Map<string, FileTooltipMeta | null>>(new Map())
-  const resolveFileMeta = useCallback(async (path: string): Promise<FileTooltipMeta | null> => {
-    if (!loadFileMeta) return null
-    const cache = tooltipMetaCacheRef.current
-    if (cache.has(path)) return cache.get(path) ?? null
-    let value: FileTooltipMeta | null = null
-    try {
-      value = await loadFileMeta(path)
-    } catch {
-      value = null
-    }
-    cache.set(path, value)
-    return value
-  }, [loadFileMeta])
   const initialPersistedState = useMemo(
     () => readPersistedExplorerState(storageKey),
     [storageKey],
@@ -489,6 +339,10 @@ function VaultExplorerBlockInner({
       ? initialPersistedState.selectedFilePath
       : null),
   )
+  /* From clicking a folder until a file opens: two guides show which rows
+     belong together (explorerGuidesBlock). */
+  const [pickingFolder, setPickingFolder] = useState(false)
+  useEffect(() => { setPickingFolder(false) }, [selectedFilePath])
   const [viewMode, setViewMode] = useState<ExplorerViewModeBlock>(
     () => normalizeExplorerViewMode(initialPersistedState?.viewMode),
   )
@@ -508,6 +362,7 @@ function VaultExplorerBlockInner({
   const [infoPanelLoading, setInfoPanelLoading] = useState(false)
   // Count-strip toggle: restrict the tree to the latest session's touched files.
   const [telemetryFilterOn, setTelemetryFilterOn] = useState(false)
+  const numbersShown = useExplorerNumbersShownBlock()
   // Which recent AI session the dots/filter describe; null = all of them.
   const [telemetrySessionKey, setTelemetrySessionKey] = useState<string | null>(null)
   const [telemetryListOpen, setTelemetryListOpen] = useState(false)
@@ -1313,6 +1168,39 @@ function VaultExplorerBlockInner({
         )
       }
 
+      /* The folder holding the open file is not a choice still being made, even
+         when it was the last thing clicked. */
+      const atOpenFile = selectedFilePath !== null && getParentPath(selectedFilePath) === selectedFolderPath
+      const guided = pickingFolder && !atOpenFile && !isCompact && selectedFolderPath
+        ? guidedFoldersBlock(selectedFolderPath, filterActive ? !searchCollapsed.has(selectedFolderPath) : isExpanded(selectedFolderPath))
+        : []
+      const renderPickingGuides = (rowPath: string) => guideDepthsBlock(guided, rowPath).map(level => (
+        <span
+          key={`guide-${level}`}
+          aria-hidden="true"
+          className="ltm-explorer-picking-guide"
+          /* The picked folder's own guide has no line above it to carry on from. */
+          data-start={level === depth - 1 && rows.length === 0 && path === selectedFolderPath ? 'true' : undefined}
+          style={{ left: `${15 + level * 14}px` }}
+        />
+      ))
+      /* No height: only the round end of a guide, under the last row inside. */
+      const pushGuideEnd = (folderPath: string) => {
+        if (!guided.includes(folderPath)) return
+        rows.push(
+          <div key={`guide-end-${folderPath}`} aria-hidden="true" className="ltm-explorer-picking-guide-end" style={{ marginLeft: `${14 + depth * 14}px` }} />,
+        )
+      }
+
+      const isNumbered = numbersShown && !filterActive && !telemetryFilterOn && path !== '' && path === numberedFolderBlock(
+        selectedFolderPath,
+        folder => isExpanded(folder),
+        folder => {
+          const { folders, files, map } = getNode(folder)
+          return { count: folders.length + files.length, hasMap: Boolean(map) }
+        },
+      )
+
       const telemetryFilterActive = telemetryFilterOn && activeTelemetry !== null
 
       const listing = searchListing(path) ?? node
@@ -1325,7 +1213,21 @@ function VaultExplorerBlockInner({
         ? listing.files.filter(name => activeTelemetry.files.has(joinPath(path, name)))
         : listing.files
 
-      visibleFolders.forEach(folderName => {
+      /* One line down the way to the folder picked, an L per step: drawn by the
+         lower folder, up past the rows between. */
+      const renderRouteHook = (folderPath: string, goesOn: boolean) => (
+        depth > 0 && (selectedFolderPath === folderPath || selectedFolderPath?.startsWith(`${folderPath}/`)) && (
+          <span
+            aria-hidden="true"
+            className="ltm-explorer-route-hook"
+            data-first={depth === 1 ? 'true' : undefined}
+            data-last={!goesOn || selectedFolderPath === folderPath ? 'true' : undefined}
+            style={{ left: `${15 + (depth - 1) * 14}px`, '--rows': rows.length + 1 } as CSSProperties}
+          />
+        )
+      )
+
+      visibleFolders.forEach((folderName, folderIndex) => {
         const folderPath = joinPath(path, folderName)
         // A search branch is drawn from the hits, so it needs no disk listing.
         const searchBranch = filterActive && !isInMatchedFolder(folderPath)
@@ -1340,24 +1242,22 @@ function VaultExplorerBlockInner({
             <div
               key={`folder-${folderPath}`}
               className={cn(
-                'ltm-explorer-row ltm-explorer-folder-row flex w-full items-center gap-1 rounded-md border border-border/60 bg-muted/85 px-2 py-1.5 text-[13px] text-foreground',
-                canDropOnRows && dropOverPath === folderPath && 'ring-2 ring-blue-500/60 bg-blue-500/5',
+                'ltm-explorer-row ltm-explorer-folder-row relative flex w-full items-center gap-1 rounded-md border border-border/60 bg-muted/85 px-2 py-1.5 text-body text-foreground',
+                canDropOnRows && dropOverPath === folderPath && 'ring-2 ring-tone-blue-vivid/60 bg-tone-blue-vivid/5',
               )}
               style={{ paddingLeft: `${8 + depth * 14}px` }}
               data-path={folderPath}
               data-selected={inSelectionTrail ? 'true' : undefined}
             >
+              {renderRouteHook(folderPath, expanded && (searchBranch || folderNode.loaded))}
               <ChevronRight
                 className={cn(
                   'h-3.5 w-3.5 text-muted-foreground transition-transform',
                   expanded && 'rotate-90',
+                  inSelectionTrail && 'invisible',
                 )}
               />
-              {expanded ? (
-                <FolderOpen className="ltm-explorer-glyph ltm-explorer-folder-icon h-3.5 w-3.5 text-foreground/85" />
-              ) : (
-                <Folder className="ltm-explorer-glyph ltm-explorer-folder-icon h-3.5 w-3.5 text-foreground/85" />
-              )}
+              <ExplorerFolderIconBlock open={expanded} className="text-foreground/85" />
               <InlineEditorBlock
                 autoFocus
                 selectOnFocus
@@ -1405,7 +1305,9 @@ function VaultExplorerBlockInner({
               onPointerCancel={cancelLongPress}
               onClickCapture={handleRowClickCapture}
               onClick={() => {
-                setSelectedFolderPath(folderPath)
+                /* Closing a folder is stepping out of it, into the one around it. */
+                setSelectedFolderPath(expanded ? getParentPath(folderPath) || null : folderPath)
+                setPickingFolder(true)
                 setPendingRename(prev => (
                   prev?.kind === 'folder' && prev.path === folderPath ? prev : null
                 ))
@@ -1413,10 +1315,11 @@ function VaultExplorerBlockInner({
               }}
               ref={bindRowRef('folder', folderPath)}
               className={cn(
-                'ltm-explorer-row ltm-explorer-folder-row ltm-touch-row group flex w-full items-center gap-1 rounded-md px-2 py-1.5 text-left text-[13px] text-foreground/90 transition-colors hover:bg-muted/70',
-                inSelectionTrail && 'bg-[#e8eaee] text-foreground hover:bg-[#e8eaee] dark:bg-[#2a2d33] dark:text-foreground dark:hover:bg-[#2a2d33]',
+                'ltm-explorer-row ltm-explorer-folder-row ltm-touch-row group relative flex w-full items-center gap-1 rounded-md px-2 py-1.5 text-left text-body text-foreground/90 transition-colors hover:bg-muted/70',
+                /* The pill below is the fill, and takes the focus ring. */
+                inSelectionTrail && 'text-foreground outline-none hover:bg-transparent focus-visible:outline-none focus-visible:ring-0 focus-visible:ring-offset-0',
                 expanded && !inSelectionTrail && 'bg-muted/50',
-                canDropOnRows && dropOverPath === folderPath && 'ring-2 ring-blue-500/60 bg-blue-500/5',
+                canDropOnRows && dropOverPath === folderPath && 'ring-2 ring-tone-blue-vivid/60 bg-tone-blue-vivid/5',
               )}
               style={{ paddingLeft: `${8 + depth * 14}px` }}
               data-path={folderPath}
@@ -1426,31 +1329,42 @@ function VaultExplorerBlockInner({
                 className={cn(
                   'h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform',
                   expanded && 'rotate-90',
-                  inSelectionTrail && 'text-foreground/75',
+                  /* The route's hook runs here; the folder icon says open or shut. */
+                  inSelectionTrail && 'invisible',
                 )}
               />
-              {expanded ? (
-                <FolderOpen className={cn('ltm-explorer-glyph ltm-explorer-folder-icon h-3.5 w-3.5 shrink-0 text-blue-500', inSelectionTrail && 'text-foreground/85')} />
-              ) : (
-                <Folder className={cn('ltm-explorer-glyph ltm-explorer-folder-icon h-3.5 w-3.5 shrink-0 text-blue-500', inSelectionTrail && 'text-foreground/85')} />
-              )}
               {renderGuides(depth, folderPath)}
-              <HighlightedNameBlock className={folderLabel(folderPath) ? 'shrink-0' : 'truncate'} text={folderName} tokens={filterActive ? searchTokens : []} />
-              {folderLabel(folderPath) && <span className="min-w-0 truncate text-muted-foreground" title={folderLabel(folderPath) ?? undefined}>{folderLabel(folderPath)}</span>}
-              {activeTelemetry?.folders.has(folderPath) && (
-                <span
-                  aria-hidden="true"
-                  title="Contains files touched by a recent AI session"
-                  className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500/70"
-                />
-              )}
-              {folderNode.loading && <Loader2 className="ml-auto h-3.5 w-3.5 animate-spin text-muted-foreground" />}
+              {renderPickingGuides(folderPath)}
+              {renderRouteHook(folderPath, expanded && (searchBranch || folderNode.loaded))}
+              <span
+                className={cn(
+                  'flex min-w-0 flex-1 items-center gap-1',
+                  inSelectionTrail && 'ltm-explorer-route-pill bg-border/60 group-focus-visible:ring-2 group-focus-visible:ring-ring',
+                )}
+              >
+                {isNumbered ? (
+                  <ExplorerNumberBlock value={folderIndex + 1} kind={expanded ? 'folder-open' : 'folder'} />
+                ) : (
+                  <ExplorerFolderIconBlock open={expanded} className={inSelectionTrail ? 'text-foreground/85' : 'text-tone-blue-vivid'} />
+                )}
+                <HighlightedNameBlock className={folderLabel(folderPath) ? 'shrink-0' : 'truncate'} text={folderName} tokens={filterActive ? searchTokens : []} />
+                {folderLabel(folderPath) && <span className="min-w-0 truncate text-muted-foreground" title={folderLabel(folderPath) ?? undefined}>{folderLabel(folderPath)}</span>}
+                {activeTelemetry?.folders.has(folderPath) && (
+                  <span
+                    aria-hidden="true"
+                    title="Contains files touched by a recent AI session"
+                    className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-success-vivid/70"
+                  />
+                )}
+                {folderNode.loading && <Loader2 className="ml-auto h-3.5 w-3.5 animate-spin text-muted-foreground" />}
+              </span>
             </button>,
           )
         }
 
         if (expanded && searchBranch) {
           rows.push(...renderPath(folderPath, depth + 1))
+          pushGuideEnd(folderPath)
         } else if (expanded) {
           if (folderNode.error) {
             rows.push(
@@ -1478,7 +1392,9 @@ function VaultExplorerBlockInner({
           }
 
           if (folderNode.loaded) {
-            rows.push(...renderPath(folderPath, depth + 1))
+            const inside = renderPath(folderPath, depth + 1)
+            rows.push(...inside)
+            if (inside.length > 0) pushGuideEnd(folderPath)
           }
         }
       })
@@ -1491,7 +1407,6 @@ function VaultExplorerBlockInner({
         | {
             kind: 'file'
             name: string
-            description?: string
             missing?: boolean
             unmapped?: boolean
             pinned?: boolean
@@ -1518,7 +1433,6 @@ function VaultExplorerBlockInner({
             plan.push({
               kind: 'file',
               name: entry.file,
-              description: entry.description || undefined,
               index: idx + 1,
             })
           })
@@ -1531,7 +1445,9 @@ function VaultExplorerBlockInner({
           for (const f of unmappedVisible) plan.push({ kind: 'file', name: f, unmapped: true })
         }
       } else {
-        for (const f of visibleFiles) plan.push({ kind: 'file', name: f })
+        visibleFiles.forEach((name, i) => {
+          plan.push({ kind: 'file', name, index: isNumbered ? visibleFolders.length + i + 1 : undefined })
+        })
       }
 
       plan.forEach(row => {
@@ -1539,9 +1455,10 @@ function VaultExplorerBlockInner({
           rows.push(
             <div
               key={`hdr-${path}-${row.key}`}
-              className="ltm-explorer-row ltm-explorer-map-section-header px-2 py-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground/80"
+              className="ltm-explorer-row ltm-explorer-map-section-header relative px-2 py-1 text-label font-semibold text-muted-foreground"
               style={{ paddingLeft: `${26 + depth * 14}px` }}
             >
+              {renderPickingGuides(`${path}/`)}
               {row.title}
             </div>,
           )
@@ -1558,14 +1475,15 @@ function VaultExplorerBlockInner({
             <div
               key={`file-${filePath}`}
               className={cn(
-                'ltm-explorer-row ltm-explorer-file-row flex w-full items-center gap-2 rounded-md border border-[var(--ltm-explorer-selected-color,#c73773)] bg-[var(--ltm-explorer-selected-color,#c73773)] px-2 py-1.5 text-[13px] text-white',
-                canDropOnRows && dropOverPath === filePath && 'ring-2 ring-blue-500/60 bg-blue-500/10 dark:bg-blue-500/20',
+                'ltm-explorer-row ltm-explorer-file-row relative flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-body',
+                SELECTED_FILE_CLASS_BLOCK,
+                canDropOnRows && dropOverPath === filePath && 'ring-2 ring-tone-blue-vivid/60 bg-tone-blue-vivid/10',
               )}
               style={{ paddingLeft: `${26 + depth * 14}px` }}
               data-path={filePath}
               data-selected={isSelected ? 'true' : undefined}
             >
-              <Icon className="ltm-explorer-glyph ltm-explorer-file-icon h-3.5 w-3.5 shrink-0 text-white" />
+              <Icon className="ltm-explorer-glyph ltm-explorer-file-icon h-3.5 w-3.5 shrink-0 text-selected-accent-icon" />
               <InlineEditorBlock
                 autoFocus
                 selectOnFocus
@@ -1575,21 +1493,16 @@ function VaultExplorerBlockInner({
                 onCommit={() => { if (!renameJustOpenedRef.current) void commitInlineRename() }}
                 onCancel={cancelInlineRename}
                 onBlur={() => { void commitInlineRename() }}
-                className="flex h-6 min-w-0 flex-1 items-center overflow-hidden rounded px-1.5 text-xs text-white"
+                className="flex h-6 min-w-0 flex-1 items-center overflow-hidden rounded px-1.5 text-xs"
                 ariaLabel="Rename file"
               />
             </div>,
           )
         } else {
           rows.push(
-            <ExplorerRowTooltip
-              key={`file-${filePath}`}
-              filePath={filePath}
-              staticText={row.pinned ? PINNED_MAP_TOOLTIP : undefined}
-              mapDescription={row.pinned ? undefined : (row.description ?? node.map?.descriptions[fileName])}
-              resolveMeta={row.pinned ? undefined : resolveFileMeta}
-            >
             <button
+              key={`file-${filePath}`}
+              title={row.pinned ? PINNED_MAP_TOOLTIP : undefined}
               type="button"
               draggable={canDragFiles}
               onDragStart={event => {
@@ -1620,6 +1533,7 @@ function VaultExplorerBlockInner({
               onClickCapture={handleRowClickCapture}
               onClick={(event) => {
                 setSelectedFilePath(filePath)
+                setPickingFolder(false)
                 setSelectedFolderPath(getParentPath(filePath))
                 setPendingRename(prev => (
                   prev?.kind === 'file' && prev.path === filePath ? prev : null
@@ -1633,9 +1547,9 @@ function VaultExplorerBlockInner({
               }}
               ref={bindRowRef('file', filePath)}
               className={cn(
-                'ltm-explorer-row ltm-explorer-file-row ltm-touch-row group flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] text-foreground/80 transition-colors hover:bg-muted/70',
-                isSelected && 'border border-[var(--ltm-explorer-selected-color,#c73773)] bg-[var(--ltm-explorer-selected-color,#c73773)] text-white hover:bg-[var(--ltm-explorer-selected-color,#c73773)]',
-                canDropOnRows && dropOverPath === filePath && 'ring-2 ring-blue-500/60 bg-blue-500/5',
+                'ltm-explorer-row ltm-explorer-file-row ltm-touch-row group relative flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-body text-foreground/80 transition-colors hover:bg-muted/70',
+                isSelected && SELECTED_FILE_CLASS_BLOCK,
+                canDropOnRows && dropOverPath === filePath && 'ring-2 ring-tone-blue-vivid/60 bg-tone-blue-vivid/5',
                 row.unmapped && !isSelected && 'opacity-60',
                 row.pinned && !isSelected && 'text-foreground/95',
               )}
@@ -1646,21 +1560,13 @@ function VaultExplorerBlockInner({
               data-map-pinned={row.pinned ? 'true' : undefined}
             >
               {renderGuides(depth, path)}
+              {!isSelected && renderPickingGuides(filePath)}
               {row.index != null ? (
-                <span
-                  className={cn(
-                    'ltm-explorer-file-index inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-[4px] px-[3px] text-[9px] font-semibold leading-none tabular-nums',
-                    isSelected
-                      ? 'bg-white/20 text-white'
-                      : 'bg-foreground/15 text-foreground/80',
-                  )}
-                >
-                  {row.index}
-                </span>
+                <ExplorerNumberBlock value={row.index} kind="file" selected={isSelected} />
               ) : (
                 <Icon className={cn(
                   'ltm-explorer-glyph ltm-explorer-file-icon h-3.5 w-3.5 shrink-0',
-                  row.pinned && !isSelected ? 'text-amber-500' : getFileIconColor(fileName, isSelected),
+                  row.pinned && !isSelected ? 'text-warning-vivid/70' : explorerFileIconColorBlock(fileName, isSelected),
                 )} />
               )}
               <HighlightedNameBlock className="truncate" text={fileName} tokens={filterActive ? searchTokens : []} />
@@ -1673,14 +1579,12 @@ function VaultExplorerBlockInner({
                     title={describeTelemetryTouch(filePath, touch)}
                     className={cn(
                       'ml-auto h-1.5 w-1.5 shrink-0 rounded-full',
-                      touch === 'created' ? 'bg-emerald-500' : 'bg-amber-500',
-                      isSelected && 'ring-1 ring-white/60',
+                      touch === 'created' ? 'bg-success-vivid' : 'bg-warning-vivid',
                     )}
                   />
                 )
               })()}
-            </button>
-            </ExplorerRowTooltip>,
+            </button>,
           )
         }
       })
@@ -1713,12 +1617,13 @@ function VaultExplorerBlockInner({
       searchListing,
       searchTokens,
       pendingRename,
-      resolveFileMeta,
       selectedFilePath,
       selectedFolderPath,
+      pickingFolder,
       activeTelemetry,
       describeTelemetryTouch,
       telemetryFilterOn,
+      numbersShown,
       toggleFolder,
       viewMode,
     ],
@@ -1972,7 +1877,7 @@ function VaultExplorerBlockInner({
               {...(calmHeader ? {
                 /* A soft filled pill rather than an outlined form field: it
                    reads as part of the panel until you use it. */
-                inputClassName: 'h-9 rounded-lg border border-transparent bg-muted/60 pl-9 pr-3 text-[13px] text-foreground outline-none ring-0 transition-colors placeholder:text-muted-foreground/70 hover:bg-muted focus:border-border focus:bg-background focus:ring-0 focus:ring-offset-0',
+                inputClassName: 'h-9 rounded-lg border border-transparent bg-muted/60 pl-9 pr-3 text-body text-foreground outline-none ring-0 transition-colors placeholder:text-muted-foreground/70 hover:bg-muted focus:border-border focus:bg-background focus:ring-0 focus:ring-offset-0',
               } : {})}
               items={[]}
               query={query}
@@ -2154,7 +2059,7 @@ function VaultExplorerBlockInner({
         if (!parent) return null
         const segments = parent.split('/')
         return (
-          <div className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-border/40 px-2 py-1 text-[11px] text-muted-foreground [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-border/40 px-2 py-1 text-caption text-muted-foreground [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {segments.map((segment, index) => {
               const segmentPath = segments.slice(0, index + 1).join('/')
               return (
@@ -2198,7 +2103,7 @@ function VaultExplorerBlockInner({
           // nested scroller — and it pads itself past the floating native dock.
           // Kept last so the bottom pad survives grid mode's `py-0`.
           hasLargeTitle && 'flex-none overflow-visible pb-[calc(var(--ltm-safe-bottom,0px)+5.5rem)]',
-          canDropOnRows && dropOverPath === '' && 'ring-2 ring-blue-500/60 bg-blue-500/5',
+          canDropOnRows && dropOverPath === '' && 'ring-2 ring-tone-blue-vivid/60 bg-tone-blue-vivid/5',
         )}
         onScroll={calmHeader ? (event) => {
           if (event.currentTarget.scrollTop > 8 && largeGreetingRef.current) {
@@ -2239,7 +2144,7 @@ function VaultExplorerBlockInner({
           ? notebookContent
           : (
             <div className={cn(viewMode === 'compact' && 'ltm-explorer-compact')}>
-              {treeContent}
+              {Array.isArray(treeContent) ? <WindowedRowsBlock rows={treeContent} keepPaths={[selectedFilePath, selectedFolderPath, inlineRename?.path, pendingRename?.path, dropOverPath]} /> : treeContent}
             </div>
           )}
       </div>

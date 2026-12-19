@@ -226,12 +226,12 @@ export default memo(function CommandPaletteOrch({
                     <div className="min-w-0">
                       <div className="truncate">{item.label}</div>
                       {item.description && (
-                        <div className={`mt-0.5 truncate text-[11px] ${active ? 'text-background/80' : 'text-muted-foreground'}`}>
+                        <div className={`mt-0.5 truncate text-caption ${active ? 'text-background/80' : 'text-muted-foreground'}`}>
                           {item.description}
                         </div>
                       )}
                     </div>
-                    <div className={`ml-3 inline-flex items-center gap-1.5 text-[10px] uppercase tracking-[0.14em] ${active ? 'text-background/80' : 'text-muted-foreground'}`}>
+                    <div className={`ml-3 inline-flex items-center gap-1.5 text-micro uppercase tracking-[0.14em] ${active ? 'text-background/80' : 'text-muted-foreground'}`}>
                       {item.group === 'Files' ? <FileText className="h-3 w-3" /> : null}
                       <span>{item.group}</span>
                     </div>
@@ -240,7 +240,7 @@ export default memo(function CommandPaletteOrch({
               }}
             />
           </div>
-          <div className="ltm-shell-segment-footer px-3 py-2 text-[11px] text-muted-foreground">
+          <div className="ltm-shell-segment-footer px-3 py-2 text-caption text-muted-foreground">
             Enter to open first result · Esc to close · Cmd/Ctrl+K to reopen
           </div>
         </div>

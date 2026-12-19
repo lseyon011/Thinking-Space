@@ -179,13 +179,13 @@ export const BacklogNodeRowBlock = memo(function BacklogNodeRowBlock({
         native ? 'group/noderow cursor-pointer' : 'cursor-pointer overflow-x-auto overflow-y-hidden [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden',
         native ? 'px-4 py-2 transition-colors' : 'border-l-[3px] px-3 py-2 transition-colors',
         // Native: solid colours, matching the pinned title cell, which can't be see-through
-        native ? 'bg-white hover:bg-zinc-50 dark:bg-zinc-900 dark:hover:bg-[#212124]' : 'bg-card hover:bg-zinc-50 dark:hover:bg-zinc-800/60',
+        native ? 'bg-card hover:bg-muted/50' : 'bg-card hover:bg-muted/50',
         !native && borderColorClass,
         selected && 'bg-accent/40',
         dragOver && 'ring-2 ring-primary/40 bg-primary/5',
-        dragOver && dragOverEdge === 'before' && 'shadow-[inset_0_2px_0_rgba(59,130,246,0.7)]',
-        dragOver && dragOverEdge === 'after' && 'shadow-[inset_0_-2px_0_rgba(59,130,246,0.7)]',
-        newlyCreated && 'bg-emerald-100/80 dark:bg-emerald-500/30 ring-2 ring-emerald-400/70',
+        dragOver && dragOverEdge === 'before' && 'shadow-drop-before',
+        dragOver && dragOverEdge === 'after' && 'shadow-drop-after',
+        newlyCreated && 'bg-success-vivid/80 ring-2 ring-success-vivid/70',
       )}
       style={{ paddingLeft: `${native ? 16 : 12 + (depth * 16)}px` }}
     >
@@ -195,7 +195,7 @@ export const BacklogNodeRowBlock = memo(function BacklogNodeRowBlock({
       >
       {!native && <sup
         aria-hidden="true"
-        className="-ml-1.5 mr-0.5 mt-0.5 self-start font-mono text-[8px] leading-none tabular-nums text-muted-foreground/45"
+        className="-ml-1.5 mr-0.5 mt-0.5 self-start font-mono text-nano leading-none tabular-nums text-muted-foreground/45"
       >
         {formatRowOrdinal(siblingIndex)}
       </sup>}
@@ -214,9 +214,9 @@ export const BacklogNodeRowBlock = memo(function BacklogNodeRowBlock({
         onClick={onSelectNode}
         className={cn(
           'group min-w-0 flex gap-2 text-left',
-          native ? 'text-[13px]' : 'text-sm font-medium',
+          native ? 'text-body' : 'text-sm font-medium',
           nativeGridTemplate
-            ? 'sticky left-0 z-[1] -ml-4 -my-2 min-w-0 self-stretch bg-white py-2 pl-4 transition-[background-color,box-shadow] group-hover/noderow:bg-zinc-50 dark:bg-zinc-900 dark:group-hover/noderow:bg-[#212124] group-data-[scrolled-x]/zoomsurface:shadow-[6px_0_10px_-8px_rgba(0,0,0,0.18)] dark:group-data-[scrolled-x]/zoomsurface:shadow-[6px_0_10px_-8px_rgba(0,0,0,0.6)]'
+            ? 'sticky left-0 z-[1] -ml-4 -my-2 min-w-0 self-stretch bg-card py-2 pl-4 transition-[background-color,box-shadow] group-hover/noderow:bg-band group-data-[scrolled-x]/zoomsurface:shadow-edge'
             : titleColumnClassName ? ['shrink-0', titleColumnClassName] : 'flex-1',
           'items-center',
         )}
@@ -242,7 +242,7 @@ export const BacklogNodeRowBlock = memo(function BacklogNodeRowBlock({
                 key={`${node.uuid}-column-${column.id}`}
                 className={cn(
                   'shrink-0 truncate',
-                  native ? 'text-[13px] tabular-nums text-zinc-800 dark:text-zinc-200' : 'text-xs text-muted-foreground',
+                  native ? 'text-body tabular-nums text-foreground/90' : 'text-xs text-muted-foreground',
                   nativeGridTemplate ? 'min-w-0' : (column.widthClassName ?? 'w-24'),
                   column.align === 'center' && 'text-center',
                   column.align === 'right' && 'text-right',
@@ -305,7 +305,7 @@ export const BacklogNodeRowBlock = memo(function BacklogNodeRowBlock({
               >
                 <SelectTrigger
                   className={cn(
-                    'h-6 w-auto gap-1 rounded-full border border-transparent px-2 py-0 text-[10px] font-medium shadow-none focus:ring-0 focus:ring-offset-0',
+                    'h-6 w-auto gap-1 rounded-full border border-transparent px-2 py-0 text-micro font-medium shadow-none focus:ring-0 focus:ring-offset-0',
                     TASK_STATUS_COLORS[taskStatus],
                   )}
                   title="Change task status"
@@ -350,7 +350,7 @@ export const BacklogNodeRowBlock = memo(function BacklogNodeRowBlock({
                 onChange={onNodeStatusChange}
                 variant="pill"
                 title="Change status"
-                className={native ? 'h-5 gap-0.5 rounded-[5px] border-transparent bg-zinc-100 px-1.5 text-[12px] font-normal text-zinc-800 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-200 [&>svg]:h-3 [&>svg]:w-3 [&>svg]:opacity-60' : undefined}
+                className={native ? 'h-5 gap-0.5 rounded-[5px] border-transparent bg-muted px-1.5 text-label font-normal text-foreground/90 hover:bg-border [&>svg]:h-3 [&>svg]:w-3 [&>svg]:opacity-60' : undefined}
               />
             )}
           </div>
@@ -407,7 +407,7 @@ export const BacklogNodeRowBlock = memo(function BacklogNodeRowBlock({
         </button>
       )}
       {childCount !== null && (
-        <span className="inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+        <span className="inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-micro font-medium text-muted-foreground">
           {childCount}
         </span>
       )}

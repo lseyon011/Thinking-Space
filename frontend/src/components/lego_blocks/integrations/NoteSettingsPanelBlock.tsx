@@ -3,7 +3,7 @@ import { Check, ChevronLeft, ChevronRight, Folder, Search } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 import FolderTreePickerBlock from '@/components/lego_blocks/integrations/FolderTreePickerBlock'
-import SegmentedToggleBlock from '@/components/lego_blocks/units/ui/SegmentedToggleBlock'
+import { WorkspaceSegmentedBlock } from '@/components/lego_blocks/units/ui/WorkspacePartsBlock'
 import InlineEditorBlock, { preloadInlineEditorBlock } from '@/components/lego_blocks/units/ui/InlineEditorBlock'
 import { NOTE_KINDS_BLOCK, type NoteKindBlock } from '@/services/lego_blocks/units/noteComposerBlock'
 
@@ -141,12 +141,12 @@ function NoteViewBlock(props: NoteSettingsPanelBlockProps & { onOpenFolder: () =
         <span className={cn('w-16 shrink-0 text-muted-foreground', textSize)}>Folder</span>
         <span className="flex min-w-0 flex-1 items-center gap-2.5">
           <span className="ltm-explorer-folder-row contents" data-path={props.folder}>
-            <Folder className="ltm-explorer-glyph ltm-explorer-folder-icon h-4 w-4 shrink-0 text-blue-500" />
+            <Folder className="ltm-explorer-glyph ltm-explorer-folder-icon h-4 w-4 shrink-0 text-tone-blue-vivid" />
           </span>
           {props.folder ? (
             <span className={cn('flex min-w-0 items-baseline gap-2', textSize)}>
               <span className="shrink-0 text-foreground">{leaf}</span>
-              {parent && <span className="truncate text-[13px] text-muted-foreground/60">{parent}</span>}
+              {parent && <span className="truncate text-body text-muted-foreground/60">{parent}</span>}
             </span>
           ) : (
             <span className={cn('text-muted-foreground', textSize)}>Choose a folder…</span>
@@ -158,7 +158,7 @@ function NoteViewBlock(props: NoteSettingsPanelBlockProps & { onOpenFolder: () =
       <RowBlock label="Type" touch={props.touch}>
         {/* The app's own segmented control, at row scale — a bespoke one here
             was the only switch in the app shaped like it (2026-10-29). */}
-        <SegmentedToggleBlock
+        <WorkspaceSegmentedBlock
           value={props.noteKind}
           onChange={props.onNoteKindChange}
           options={NOTE_KINDS_BLOCK.map(kind => ({ value: kind.id, label: kind.label }))}
@@ -168,7 +168,7 @@ function NoteViewBlock(props: NoteSettingsPanelBlockProps & { onOpenFolder: () =
       </RowBlock>
 
       {(props.isTodo || props.loadingTarget) && (
-        <p className="px-3 pb-2 pt-1 text-[13px] leading-relaxed text-muted-foreground">
+        <p className="px-3 pb-2 pt-1 text-body leading-relaxed text-muted-foreground">
           {props.loadingTarget
             ? 'Opening the note already in this folder…'
             : `Each line becomes a task — ${props.todoItemCount} so far.`}
@@ -249,12 +249,12 @@ function FolderPickerViewBlock({
                   data-path={path}
                   className={cn(
                     'ltm-explorer-row ltm-explorer-folder-row flex h-10 w-full items-center gap-2.5 rounded-md px-3 text-left text-sm text-foreground/90 transition-colors hover:bg-muted/70',
-                    current && 'bg-[#e8eaee] text-foreground hover:bg-[#e8eaee] dark:bg-[#2a2d33] dark:hover:bg-[#2a2d33]',
+                    current && 'bg-border/80 text-foreground hover:bg-border/80',
                   )}
                 >
-                  <Folder className="ltm-explorer-glyph ltm-explorer-folder-icon h-4 w-4 shrink-0 text-blue-500" />
+                  <Folder className="ltm-explorer-glyph ltm-explorer-folder-icon h-4 w-4 shrink-0 text-tone-blue-vivid" />
                   <span className="shrink-0">{leaf}</span>
-                  {parent && <span className="min-w-0 truncate text-[13px] text-muted-foreground/60">{parent}</span>}
+                  {parent && <span className="min-w-0 truncate text-body text-muted-foreground/60">{parent}</span>}
                   {current && <Check className="ml-auto h-4 w-4 shrink-0 text-foreground/80" />}
                 </button>
               )

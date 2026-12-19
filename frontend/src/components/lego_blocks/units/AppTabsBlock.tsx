@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Plus, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { SELECTED_TAB_CLASS_BLOCK } from '@/components/lego_blocks/units/ui/selectedStyleBlock'
 
 export interface AppWorkspaceTabBlockModel {
   id: string
@@ -158,7 +159,7 @@ export default function AppTabsBlock({
             <div
               ref={scrollInnerRef}
               className={cn(
-                'ltm-tab-scroll-inner inline-flex items-center gap-1 py-1 pr-1',
+                'ltm-tab-scroll-inner inline-flex items-center gap-1 p-1',
                 tabsOverflowing ? 'min-w-max' : 'w-max max-w-full',
               )}
             >
@@ -174,15 +175,15 @@ export default function AppTabsBlock({
                       className={cn(
                         'ltm-tab-item ltm-tab-fade group inline-flex h-8 w-[156px] items-center gap-1 rounded-full px-2.5 transition-colors sm:w-[168px]',
                         active
-                          ? 'ltm-tab-active border border-white/85 bg-white text-black shadow-[0_1px_0_rgba(255,255,255,0.5)]'
-                          : 'border border-transparent bg-transparent text-muted-foreground hover:bg-zinc-300/12 hover:text-foreground',
+                          ? cn('ltm-tab-active', SELECTED_TAB_CLASS_BLOCK)
+                          : 'border border-transparent bg-transparent text-muted-foreground hover:bg-muted-foreground/5 hover:text-foreground',
                       )}
                     >
                       <button
                         type="button"
                         onClick={() => onSelectTab(tab.id)}
                         ref={active ? activeTabButtonRef : null}
-                        className="min-w-0 flex-1 truncate text-left text-[12px] font-medium"
+                        className="min-w-0 flex-1 truncate text-left text-label font-medium"
                         title={tab.label}
                         aria-current={active ? 'page' : undefined}
                       >

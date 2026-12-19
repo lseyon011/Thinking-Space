@@ -5,7 +5,7 @@ import {
   TabWorkspaceBlock,
   loadTabLogRowsOrch,
   toTabDayBlock,
-  useSessionStateBlock,
+  useTabPlaceBlock,
   useTabThingsBlock,
   type WorkspaceNavSectionBlock,
 } from '@/components/kit'
@@ -33,7 +33,7 @@ type Selection = { kind: 'today' } | { kind: 'plant'; id: string }
 
 export default function PlantsTabOrch() {
   const garden = useTabThingsBlock(plants)
-  const [selection, setSelection] = useSessionStateBlock<Selection>('starter-plants:selection', { kind: 'today' })
+  const [selection, setSelection] = useTabPlaceBlock<Selection>('starter-plants', { kind: 'today' })
   const [adding, setAdding] = useState(false)
 
   // The last watering day of every plant, read from each plant's own log. Read
@@ -85,7 +85,7 @@ export default function PlantsTabOrch() {
             leading: <InitialMarkBlock name={plant.title} />,
             phoneLeading: <InitialMarkBlock name={plant.title} size={22} />,
             // The one thing worth seeing from the sidebar: this one is thirsty.
-            trailing: due(plant.id) ? <span aria-label="Due for water" className="block h-[7px] w-[7px] rounded-full bg-sky-500" /> : undefined,
+            trailing: due(plant.id) ? <span aria-label="Due for water" className="block h-[7px] w-[7px] rounded-full bg-info-vivid" /> : undefined,
             active: selection.kind === 'plant' && selection.id === plant.id,
             onSelect: () => setSelection({ kind: 'plant', id: plant.id }),
           })),

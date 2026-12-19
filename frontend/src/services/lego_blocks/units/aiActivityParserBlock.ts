@@ -15,6 +15,7 @@ export type ActivitySource =
   | 'reading-md'
   | 'reading-draw'
   | 'reading-pdf'
+  | 'reading-epub'
   /** Measured attention on an app surface that is not a document — a gap
    *  page, the Drops list. Thinking done in the app, filed like reading. */
   | 'working-app'
@@ -34,6 +35,7 @@ export const READING_SOURCES: ReadonlySet<ActivitySource> = new Set<ActivitySour
   'reading-md',
   'reading-draw',
   'reading-pdf',
+  'reading-epub',
   'working-app',
 ])
 
@@ -140,6 +142,12 @@ export interface ParsedSession {
    *  field existed, which is how the cache knows to re-parse them. Type-only
    *  import; erased at runtime, so no cycle. */
   limitReadings?: import('./aiLimitShareBlock').CodexLimitReadingBlock[]
+  /** Claude only: this sitting's list-price spend over time, thinned, from
+   *  zero at its start. Lets a sitting with no status line — the desktop app
+   *  never runs one — take its share of the plan meters. Present-but-empty
+   *  when nothing priced was spent; absent only on rows parsed before the
+   *  field existed, which is how the cache knows to re-parse them. */
+  spendSeries?: import('./sessionSpendSeriesBlock').ClaudeSpendPointBlock[]
   /** Whose time this window is. Absent means the person's (`me`) — every row
    *  from before agents were told apart reads that way. `agent` is work another
    *  session or a launcher asked for (see `sessionAuthorshipBlock`). */

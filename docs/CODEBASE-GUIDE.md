@@ -17,7 +17,6 @@ Thinking-Space/
 │   ├── tests/                 # vitest tests (*.test.ts, node environment)
 │   ├── scripts/               # build + agent tooling (bundle-cli.mjs, capabilityRunner)
 │   └── package.json           # all build/test/package scripts live here
-├── backend/                   # legacy FastAPI proxy (web mode only, being phased out)
 ├── docs/                      # this folder — architecture, ADRs, build guides
 ├── agents/                    # multi-agent protocol + required templates
 ├── thinkspc / ltm             # agent capability CLI wrappers (repo root)
@@ -55,7 +54,7 @@ Naming is **mandatory** and is how you find things:
 
 `frontend/src/personal_extension/` mirrors the same structure for personal-only, first-party
 features (F9/Webull). Public/launch builds should not grow dependencies on it. It also holds
-the two folders of **personal tabs**: `starter-tabs/` (sample tabs: shown by the dev server, and in the installed app when
+the two folders of **personal tabs**: `starter-tabs/` (sample tabs: shown only when
 Settings → Developer → "Show sample tabs" is on)
 and `my-tabs/` (a person's own repository, ignored by this one). Its
 `frontend/src/personal_extension/README.md` says which folder is what.
@@ -72,7 +71,7 @@ piece that exists under a feature's own name should be made general, not written
   vault-setup gate, tab shell. Big file; new pages plug in here.
 - **`pages/`** — thin page components; each mounts an orchestrator. Don't put feature logic here.
 - **`components/orchestrators/`** — one per major surface: `ThinkingSpaceOrch` (markdown
-  workspace), `ThinkingOrganizerOrch` (hierarchy/backlog), `HomeCanvasOrch`, `ChatOrch`,
+  workspace), `ThinkingOrganizerOrch` (hierarchy/backlog), `HomeCanvasOrch`,
   `VaultGraphOrch`, `SettingsOrch`, `SchedulesOrch`, `MarkdownViewerOrch` (the ONE shared
   markdown view/edit provider — never add page-local editors), etc.
 - **`services/orchestrators/`** — workflow modules the UI calls: `vaultSyncOrch` (vault→Dexie),
@@ -101,6 +100,7 @@ the file instead of writing another.
 | You need | Use |
 |---|---|
 | the local calendar day, the Monday of a week, a clock time, "2h 5m" | `services/lego_blocks/units/localDateBlock.ts`. Never `toISOString().slice(0, 10)` for a day: that is the day in UTC |
+| "today" in a component that remembers it (state, a memo) | `components/lego_blocks/hooks/shared/useTodayIsoBlock.ts`. The app stays open overnight, so a `new Date()` taken at mount is yesterday by morning |
 | to clean up a vault path, or to know what it is called after a folder above it moved | `services/lego_blocks/units/vaultRelPathBlock.ts`. Text only: it does not say a path is safe to open |
 | to notice that a file changed | `services/lego_blocks/units/contentHashBlock.ts` |
 | frontmatter in a note | `services/lego_blocks/units/yamlNoteBlock.ts` |

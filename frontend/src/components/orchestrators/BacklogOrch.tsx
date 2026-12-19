@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Download, Loader2, X } from 'lucide-react'
+import { Download, Loader2 } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import BacklogListBlock from '@/components/lego_blocks/integrations/BacklogListBlock'
 import InlineEditorBlock, { preloadInlineEditorBlock } from '@/components/lego_blocks/units/ui/InlineEditorBlock'
@@ -19,7 +19,7 @@ import CascadingFolderPicker, {
   type CascadingFolderPickerChange,
 } from '@/components/lego_blocks/integrations/CascadingFolderPickerBlock'
 import { Button } from '@/components/lego_blocks/units/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/lego_blocks/units/ui/card'
+import { DialogBlock } from '@/components/lego_blocks/units/ui/DialogBlock'
 import type { NodeRecord } from '@/services/lego_blocks/integrations/dbBlock'
 import type { NodeStatus, NodeType, YAMLCommentEntry, YAMLFrontmatter } from '@/services/lego_blocks/units/yamlNoteBlock'
 import { THINKING_ORGANIZER_DIR } from '@/services/lego_blocks/integrations/projectStorageBlock'
@@ -1562,93 +1562,76 @@ export default function BacklogOrch({
   )
 
   const projectModalBlock = (
-    <>
-      <div className="fixed inset-0 z-40 bg-background/50 backdrop-blur-sm" onClick={() => setProjectModalOpen(false)} />
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-        <Card className="w-full max-w-xl border-border/80 shadow-2xl">
-          <CardHeader className="pb-3">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <CardTitle>Create Project</CardTitle>
-                <CardDescription>
-                  Choose project name and destination. We will create a <code>{THINKING_ORGANIZER_DIR}</code> folder inside it.
-                </CardDescription>
-              </div>
-              <button
-                type="button"
-                className="rounded-md p-1 text-muted-foreground hover:bg-muted"
-                onClick={() => setProjectModalOpen(false)}
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="space-y-2">
-              <label className="text-xs text-muted-foreground">Project name</label>
-              <InlineEditorBlock
-                value={newProjectName}
-                onChange={setNewProjectName}
-                markdown={false}
-                placeholder="Data Ingestion"
-                ariaLabel="Project name"
-                className="flex h-10 w-full min-w-0 items-center overflow-hidden rounded-lg border border-input bg-background px-3 text-sm focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2"
-              />
-            </div>
-
-            <div className="space-y-2">
-              <label className="text-xs text-muted-foreground">Project root folder</label>
-              <CascadingFolderPicker
-                defaultPath={destinationSegments}
-                onChange={handleDestinationChange}
-                requiredSuffixSegments={[THINKING_ORGANIZER_DIR]}
-                previewLabel="Organizer folder preview"
-                storageKey={PROJECT_DESTINATION_RECENTS_KEY}
-                maxRecents={12}
-              />
-            </div>
-
-            <div className="rounded-md border border-border/60 bg-muted/15 px-3 py-2 text-xs text-muted-foreground">
-              Project root:{' '}
-              <span className="font-mono text-foreground">
-                {destinationBasePath.trim()
-                  ? normalizeVaultRelPathBlock(destinationBasePath)
-                  : '(choose destination folder)'}
-              </span>
-            </div>
-
-            <div className="rounded-md border border-border/60 bg-muted/15 px-3 py-2 text-xs text-muted-foreground">
-              Organizer storage folder:{' '}
-              <span className="font-mono text-foreground">
-                {destinationPath.trim()
-                  ? normalizeVaultRelPathBlock(destinationPath)
-                  : '(choose destination folder)'}
-              </span>
-            </div>
-
-            <div className="flex justify-end gap-2">
-              <Button variant="secondary" onClick={() => setProjectModalOpen(false)} disabled={creatingProject}>
-                Cancel
-              </Button>
-              <Button onClick={() => { void createProject() }} disabled={creatingProject}>
-                {creatingProject ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Create Project'}
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
+    <DialogBlock
+      title="Create Project"
+      description={<>Choose project name and destination. We will create a <code>{THINKING_ORGANIZER_DIR}</code> folder inside it.</>}
+      width={576}
+      busy={creatingProject}
+      onClose={() => setProjectModalOpen(false)}
+      footer={(
+        <>
+          <Button variant="secondary" onClick={() => setProjectModalOpen(false)} disabled={creatingProject}>
+            Cancel
+          </Button>
+          <Button onClick={() => { void createProject() }} disabled={creatingProject}>
+            {creatingProject ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Create Project'}
+          </Button>
+        </>
+      )}
+    >
+      <div className="space-y-2">
+        <label className="text-xs text-muted-foreground">Project name</label>
+        <InlineEditorBlock
+          value={newProjectName}
+          onChange={setNewProjectName}
+          markdown={false}
+          placeholder="Data Ingestion"
+          ariaLabel="Project name"
+          className="flex h-10 w-full min-w-0 items-center overflow-hidden rounded-lg border border-input bg-background px-3 text-sm focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2"
+        />
       </div>
-    </>
+
+      <div className="space-y-2">
+        <label className="text-xs text-muted-foreground">Project root folder</label>
+        <CascadingFolderPicker
+          defaultPath={destinationSegments}
+          onChange={handleDestinationChange}
+          requiredSuffixSegments={[THINKING_ORGANIZER_DIR]}
+          previewLabel="Organizer folder preview"
+          storageKey={PROJECT_DESTINATION_RECENTS_KEY}
+          maxRecents={12}
+        />
+      </div>
+
+      <div className="rounded-md border border-border/60 bg-muted/15 px-3 py-2 text-xs text-muted-foreground">
+        Project root:{' '}
+        <span className="font-mono text-foreground">
+          {destinationBasePath.trim()
+            ? normalizeVaultRelPathBlock(destinationBasePath)
+            : '(choose destination folder)'}
+        </span>
+      </div>
+
+      <div className="rounded-md border border-border/60 bg-muted/15 px-3 py-2 text-xs text-muted-foreground">
+        Organizer storage folder:{' '}
+        <span className="font-mono text-foreground">
+          {destinationPath.trim()
+            ? normalizeVaultRelPathBlock(destinationPath)
+            : '(choose destination folder)'}
+        </span>
+      </div>
+    </DialogBlock>
   )
 
   const bannersBlock = (message || error) ? (
     <div className="space-y-2">
       {message && (
-        <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 dark:bg-emerald-500/20 px-3 py-2 text-sm text-emerald-700 dark:text-emerald-300">
+        <div className="rounded-md border border-success-vivid/30 bg-success-vivid/10 px-3 py-2 text-sm text-success-strong">
           {message}
         </div>
       )}
       {error && (
-        <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+        <div className="rounded-md border border-destructive-vivid/30 bg-destructive-vivid/10 px-3 py-2 text-sm text-destructive-strong">
           {error}
         </div>
       )}
@@ -1750,7 +1733,7 @@ export default function BacklogOrch({
         <Button
           size="sm"
           variant="outline"
-          className="h-7 shrink-0 px-2 text-[11px]"
+          className="h-7 shrink-0 px-2 text-caption"
           onClick={() => {
             if (!showRootProgramCreate) {
               setFocusRootCreateRequestNonce(prev => prev + 1)
@@ -1766,7 +1749,7 @@ export default function BacklogOrch({
           <Button
             size="sm"
             variant={programLayoutEditMode ? 'default' : 'outline'}
-            className="h-7 px-2 text-[11px]"
+            className="h-7 px-2 text-caption"
             onClick={toggleProgramLayoutEditMode}
             disabled={loading}
           >
@@ -1778,13 +1761,13 @@ export default function BacklogOrch({
               expanded={projectTagsExpanded}
               onToggle={() => setProjectTagsExpanded(prev => !prev)}
               count={activeProjectPresetTags.length}
-              className="h-7 px-2 text-[11px]"
+              className="h-7 px-2 text-caption"
             />
           )}
           <Button
             size="sm"
             variant="outline"
-            className="h-7 px-2 text-[11px]"
+            className="h-7 px-2 text-caption"
             onClick={() => { void exportToExcalidraw() }}
             disabled={working}
           >

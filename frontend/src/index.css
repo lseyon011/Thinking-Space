@@ -1,4 +1,11 @@
 @import "./themes/obsidian-cupertino.css";
+@import "./themes/moon.css";
+@import "./themes/kraft.css";
+@import "./themes/tones.css";
+@import "./themes/selection.css";
+@import "./themes/popover.css";
+@import "./themes/motion.css";
+@import "./themes/controls.css";
 
 @tailwind base;
 @tailwind components;
@@ -28,13 +35,52 @@
     --secondary: var(--ltm-theme-muted-hsl, 0 0% 96%);
     --secondary-foreground: var(--ltm-theme-fg-hsl, 0 0% 9%);
     --muted: var(--ltm-theme-muted-hsl, 0 0% 96%);
-    --muted-foreground: var(--ltm-theme-muted-fg-hsl, 0 0% 45%);
+    --muted-foreground: var(--ltm-theme-muted-fg-hsl, 0 0% 42%);
     --accent: var(--ltm-theme-accent-hsl, 0 0% 96%);
     --accent-foreground: var(--ltm-theme-fg-hsl, 0 0% 9%);
     --border: var(--ltm-theme-border-hsl, 0 0% 90%);
     --input: var(--ltm-theme-border-hsl, 0 0% 90%);
     --ring: var(--ltm-theme-ring-hsl, 0 0% 9%);
     --radius: var(--ltm-theme-radius, 0.75rem);
+    /* Status tones and shadows (docs/contracts/UI-STYLES.md). Values match the
+       fixed classes the app used most (red-600, emerald-700, amber-700), so
+       moving onto them keeps today's look. --destructive was used by ~230
+       classes before it existed, which rendered with no colour at all. */
+    --destructive: var(--ltm-theme-destructive-hsl, 0 72% 48%);
+    --destructive-foreground: 0 0% 100%;
+    --success: var(--ltm-theme-success-hsl, 163 94% 24%);
+    --success-foreground: 0 0% 100%;
+    --warning: var(--ltm-theme-warning-hsl, 26 90% 37%);
+    --warning-foreground: 0 0% 100%;
+    --shadow-hairline: 0 0 0 0.5px rgba(0, 0, 0, 0.09);
+    --shadow-edge: 6px 0 10px -8px rgba(0, 0, 0, 0.18);
+    --shadow-float: 0 6px 24px -8px rgba(0, 0, 0, 0.18);
+    --shadow-modal: 0 16px 60px rgba(20, 20, 24, 0.22);
+    /* The tones, light: themes/tones.css. */
+    /* Surfaces beside card and background. sheet: a white page, near black in
+       dark. ground: what sheets lie on. band: an opaque row strip that can
+       cover what scrolls under it. raised: the picked part of a switch. glass:
+       a floating toolbar (with /85 and a blur). ink: dark in both modes
+       (tooltips, consoles, the reels page). */
+    --sheet: var(--ltm-theme-card-hsl, 0 0% 100%);
+    --ground: var(--ltm-theme-bg-hsl, 240 11% 96%);
+    --band: 240 11% 98%;
+    --raised: 0 0% 100%;
+    --glass: var(--ltm-theme-bg-hsl, 240 14% 97%);
+    --ink: 240 6% 10%;
+    --ink-foreground: 240 5% 96%;
+    --shadow-lift: 0 1px 2px rgba(0, 0, 0, 0.12);
+    --shadow-page: 0 1px 6px rgba(0, 0, 0, 0.2);
+    --shadow-knob: 0 0 0 0.5px rgba(0, 0, 0, 0.25), 0 1px 3px rgba(0, 0, 0, 0.2);
+    --shadow-swatch: inset 0 0 0 1px rgba(0, 0, 0, 0.13);
+    --shadow-inset-top: inset 0 1px 0 rgba(0, 0, 0, 0.06);
+    --shadow-inset-both: inset 0 1px 0 rgba(0, 0, 0, 0.06), inset 0 -1px 0 rgba(0, 0, 0, 0.06);
+    --popover: var(--ltm-theme-card-hsl, 0 0% 100%);
+    --shadow-menu: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 8px 24px rgba(0, 0, 0, 0.14);
+    --shadow-halo: 0 0 0 5px hsl(var(--destructive-vivid) / 0.12);
+    --shadow-book: 0 1px 1px rgba(0, 0, 0, 0.25), 0 10px 18px -6px rgba(0, 0, 0, 0.42);
+    --shadow-drop-before: inset 0 2px 0 hsl(var(--tone-blue-vivid) / 0.7);
+    --shadow-drop-after: inset 0 -2px 0 hsl(var(--tone-blue-vivid) / 0.7);
     --safe-area-inset-top: env(safe-area-inset-top, 0px);
     --safe-area-inset-right: env(safe-area-inset-right, 0px);
     --safe-area-inset-bottom: env(safe-area-inset-bottom, 0px);
@@ -61,6 +107,40 @@
     --border: var(--ltm-theme-border-hsl, 0 0% 20%);
     --input: var(--ltm-theme-border-hsl, 0 0% 20%);
     --ring: var(--ltm-theme-ring-hsl, 0 0% 83%);
+    /* red-400, emerald-400, amber-400: the dark-mode pairs the app used most. */
+    --destructive: var(--ltm-theme-destructive-hsl, 0 91% 71%);
+    --destructive-foreground: 0 0% 9%;
+    --success: var(--ltm-theme-success-hsl, 158 64% 52%);
+    --success-foreground: 0 0% 9%;
+    --warning: var(--ltm-theme-warning-hsl, 43 96% 56%);
+    --warning-foreground: 0 0% 9%;
+    --shadow-hairline: 0 0 0 0.5px rgba(255, 255, 255, 0.1);
+    --shadow-edge: 6px 0 10px -8px rgba(0, 0, 0, 0.6);
+    --info: 198 93% 60%; --info-strong: 199 95% 74%;
+    --tone-blue: 213 94% 68%; --tone-blue-strong: 213 97% 87%;
+    --tone-indigo: 230 94% 82%; --tone-indigo-strong: 228 96% 89%;
+    --tone-violet: 252 95% 85%; --tone-violet-strong: 250 95% 92%;
+    --tone-fuchsia: 291 93% 83%; --tone-fuchsia-strong: 288 96% 91%;
+    --tone-rose: 348 73% 78%; --tone-rose-strong: 353 96% 90%;
+    --tone-orange: 27 96% 61%; --tone-orange-strong: 32 98% 83%;
+    --tone-lime: 83 78% 55%; --tone-lime-strong: 81 88% 80%;
+    --tone-teal: 171 77% 64%; --tone-teal-strong: 168 84% 78%;
+    --tone-cyan: 188 86% 53%; --tone-cyan-strong: 186 94% 82%;
+    --tone-brown: 29 53% 66%; --tone-brown-strong: 30 60% 80%;
+    --tone-slate: 215 20% 65%; --tone-slate-strong: 213 27% 84%;
+    --success-strong: 156 72% 67%;
+    --warning-strong: 48 97% 77%;
+    --destructive-strong: 0 94% 82%;
+    --sheet: var(--ltm-theme-card-hsl, 240 10% 4%);
+    --ground: var(--ltm-theme-bg-hsl, 240 10% 4%);
+    --band: 240 3% 13%;
+    --raised: 240 5% 28%;
+    --glass: 240 3% 17%;
+    --shadow-page: 0 1px 6px rgba(0, 0, 0, 0.6);
+    --shadow-inset-top: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    --shadow-inset-both: inset 0 1px 0 rgba(255, 255, 255, 0.06), inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+    --popover: 240 4% 19%;
+    --shadow-menu: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 8px 24px rgba(0, 0, 0, 0.5);
   }
 }
 
@@ -92,7 +172,6 @@
 
   body {
     @apply bg-background text-foreground;
-    margin: 0;
     position: fixed;
     inset: 0;
     width: 100%;
@@ -465,16 +544,6 @@
     border-color: transparent;
   }
 
-  /* The active tab pill matches the sidebar-chrome toggles (panel-surface
-   * grey) instead of opaque white — quieter on the vibrancy material, and
-   * theme-aware for free: --ltm-shell-stage-bg tracks --background in dark
-   * mode plus the kraft/ink overrides. Web/PWA keeps the white pill. */
-  .ltm-app-shell[data-ltm-surface='electron'] .ltm-shell-top-chrome .ltm-tab-item.ltm-tab-active {
-    background: var(--ltm-shell-stage-bg);
-    border-color: transparent;
-    color: hsl(var(--foreground));
-  }
-
   /* Dark mode elevation. The base --ltm-shell-surface-shadow is a black drop
    * shadow tuned for light chrome — too faint dark-on-dark, so the board
    * loses the lift it has in light mode. Same shadow-only language, just
@@ -486,25 +555,10 @@
       0 4px 18px -6px rgb(0 0 0 / 0.75);
   }
 
-  /* The active pill lives inside the tab scroll track, whose overflow clip
-   * shears any wide shadow blur into a visible smudge with hard edges on the
-   * vibrancy material — so its shadow must stay tight (small blur, negative
-   * spread, downward bias) to fade out before hitting the clip boundary. */
-  .dark .ltm-app-shell[data-ltm-surface='electron'] .ltm-shell-top-chrome .ltm-tab-item.ltm-tab-active,
   .dark .ltm-app-shell[data-ltm-surface='electron'] .ltm-shell-top-chrome .ltm-sidebar-chrome-toggle {
     box-shadow:
       0 1px 2px rgb(0 0 0 / 0.25),
       0 2px 4px -2px rgb(0 0 0 / 0.3);
-  }
-
-  [data-ltm-theme='kraft'] .ltm-app-shell {
-    --ltm-shell-surface-bg: #ece4d2;
-    --ltm-shell-surface-muted-bg: #e3dac4;
-    --ltm-shell-surface-border: rgba(120, 102, 70, 0.22);
-    --ltm-shell-stage-bg: #f3ecdb;
-    --ltm-shell-divider-strong: rgba(120, 102, 70, 0.28);
-    --ltm-shell-divider-soft: rgba(120, 102, 70, 0.16);
-    --ltm-shell-divider-group: rgba(120, 102, 70, 0.4);
   }
 
   [data-ltm-theme='ink'] .ltm-app-shell {
@@ -960,6 +1014,15 @@
     color: var(--ltm-explorer-icon-default);
   }
 
+  .dark .ltm-explorer-row {
+    --ltm-folder-shade: white;
+  }
+
+  .ltm-app-shell:not([data-ltm-explorer-icon-style='filled']) .ltm-explorer-folder-solid,
+  .ltm-app-shell[data-ltm-explorer-icon-style='filled'] .ltm-explorer-folder-outline {
+    display: none;
+  }
+
   .ltm-app-shell[data-ltm-explorer-icon-style='filled'] .ltm-explorer-glyph {
     fill: currentColor;
     stroke: currentColor;
@@ -970,14 +1033,14 @@
   }
 
   .ltm-app-shell[data-ltm-explorer-icon-style='filled'] .ltm-explorer-file-row[data-selected='true'] .ltm-explorer-file-icon {
-    color: #ffffff;
+    color: var(--selected-accent-icon);
   }
 
-  .ltm-app-shell[data-ltm-explorer-icon-style='filled'] .ltm-explorer-file-row[data-path$='.pdf' i] .ltm-explorer-file-icon {
+  .ltm-app-shell[data-ltm-explorer-icon-style='filled'] .ltm-explorer-file-row[data-path$='.pdf' i]:not([data-selected='true']) .ltm-explorer-file-icon {
     color: rgb(255 176 176);
   }
 
-  .ltm-app-shell[data-ltm-explorer-icon-style='filled'] .ltm-explorer-file-row[data-path$='.txt' i] .ltm-explorer-file-icon {
+  .ltm-app-shell[data-ltm-explorer-icon-style='filled'] .ltm-explorer-file-row[data-path$='.txt' i]:not([data-selected='true']) .ltm-explorer-file-icon {
     color: rgb(203 201 201);
   }
 
@@ -1016,6 +1079,107 @@
   }
   .ltm-explorer-compact:hover .ltm-explorer-guide-line {
     opacity: 1;
+  }
+  /* Guides and route are one drawing: same columns, same stroke. Opaque, since
+     pieces overlap and a translucent line would show dots where they do. */
+  .ltm-explorer-picking-guide,
+  .ltm-explorer-picking-guide-end,
+  .ltm-explorer-route-hook {
+    --line: color-mix(in srgb, hsl(var(--foreground)) 15%, hsl(var(--background)));
+    pointer-events: none;
+    animation: ltm-fade-in 160ms ease-out;
+  }
+  /* Two levels, only while a folder is being picked (explorerGuidesBlock). */
+  .ltm-explorer-picking-guide {
+    position: absolute;
+    top: -0.5px;
+    bottom: -0.5px;
+    width: 2px;
+    margin-left: -1px;
+    background-color: var(--line);
+  }
+  .ltm-explorer-picking-guide[data-start='true'] {
+    top: 3px;
+    border-radius: 1px 1px 0 0;
+  }
+  .ltm-explorer-picking-guide-end {
+    position: relative;
+    height: 0;
+  }
+  .ltm-explorer-picking-guide-end::after {
+    content: '';
+    position: absolute;
+    top: -1px;
+    left: 0;
+    width: 2px;
+    height: 2px;
+    border-radius: 50%;
+    background-color: var(--line);
+  }
+  /* The route, through the space its folders' arrows would take: an L per
+     folder, hanging from the middle of its own row up over `--rows` rows
+     toward the L above. Each L stands on its own: it starts a little below
+     the step above and stops short of the next step's line, so the route
+     reads as a flight of separate steps, not one joined line (2026-12-16). */
+  .ltm-explorer-route-hook {
+    position: absolute;
+    bottom: calc(50% - 1px);
+    box-sizing: border-box;
+    width: 8px;
+    height: calc(var(--rows) * 100% - 10px);
+    margin-left: -1px;
+    border: 0 solid var(--line);
+    border-left-width: 2px;
+    border-bottom-width: 2px;
+    border-bottom-left-radius: 4px;
+  }
+  .ltm-explorer-route-hook[data-first='true'] {
+    height: calc((var(--rows) - 0.5) * 100% - 3px);
+  }
+  /* Round ends, which a border cannot have: a dot on each end of every L. */
+  .ltm-explorer-route-hook::before,
+  .ltm-explorer-route-hook::after {
+    content: '';
+    position: absolute;
+    width: 2px;
+    height: 2px;
+    border-radius: 50%;
+    background-color: var(--line);
+  }
+  .ltm-explorer-route-hook::before {
+    top: -1px;
+    left: -2px;
+  }
+  .ltm-explorer-route-hook::after {
+    right: -1px;
+    bottom: -2px;
+  }
+  /* The box on the route: from just left of the icon to the row's right edge,
+     and the row's height less a hair. The margins undo the row's padding. */
+  .ltm-explorer-route-pill {
+    --row-pad: 0.375rem;
+    --gap-above: 1px;
+    --gap-below: 1px;
+    position: relative;
+    align-self: stretch;
+    margin: calc(var(--gap-above) - var(--row-pad)) -0.5rem calc(var(--gap-below) - var(--row-pad)) -0.375rem;
+    /* Uneven gaps must not move the text off the row's middle. */
+    padding: max(0px, var(--gap-below) - var(--gap-above)) 0.5rem max(0px, var(--gap-above) - var(--gap-below)) 0.375rem;
+    border-radius: inherit;
+  }
+  .ltm-explorer-compact .ltm-explorer-route-pill {
+    --row-pad: 0.14rem;
+  }
+  /* Boxes in consecutive rows are one stepped shape: no gap, and corners only
+     on its outside. They overlap a hair so no zoom level shows a seam. */
+  .ltm-explorer-folder-row[data-selected='true']:has(+ .ltm-explorer-folder-row[data-selected='true']) .ltm-explorer-route-pill {
+    --gap-below: -0.5px;
+    border-bottom-right-radius: 0;
+  }
+  .ltm-explorer-folder-row[data-selected='true'] + .ltm-explorer-folder-row[data-selected='true'] .ltm-explorer-route-pill {
+    --gap-above: -0.5px;
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
   }
   .ltm-explorer-guide-line[data-active='true'] {
     background-color: var(--ltm-explorer-guide-active);
@@ -1255,11 +1419,6 @@
       border-color var(--ltm-anim-fast, 100ms) var(--ltm-anim-baseline, cubic-bezier(0.22, 1, 0.36, 1)),
       color var(--ltm-anim-fast, 100ms) var(--ltm-anim-baseline, cubic-bezier(0.22, 1, 0.36, 1));
     border: 0;
-    box-shadow: none;
-  }
-
-  .ltm-shell-tabs .ltm-tab-item.ltm-tab-active {
-    box-shadow: none;
   }
 
   .ltm-shell-tabs .ltm-tab-slot {
@@ -2439,11 +2598,6 @@ html[data-ltm-ios-phone='true'] [data-ltm-sheet] {
 }
 
 /* Cupertino animations — enabled by shell motion profile */
-@keyframes ltm-menu-in {
-  from { opacity: 0; filter: blur(4px); transform: translateY(-8px); }
-  to { opacity: 1; filter: blur(0); transform: translateY(0); }
-}
-
 @keyframes ltm-modal-in {
   from { opacity: 0; filter: blur(4px); transform: scale(0.975); }
   to { opacity: 1; filter: blur(0); transform: scale(1); }
@@ -2503,6 +2657,9 @@ html[data-ltm-ios-phone='true'] [data-ltm-sheet] {
     padding-top: 0.625rem !important;
     padding-bottom: 0.625rem !important;
   }
+  .ltm-touch-row .ltm-explorer-route-pill {
+    --row-pad: 0.625rem;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2532,46 +2689,6 @@ html[data-ltm-ios-phone='true'] [data-ltm-sheet] {
   .ltm-row-return > td {
     animation: none !important;
   }
-}
-
-/* ── macOS-style context menu ── */
-
-.context-menu-surface {
-  animation: ltm-menu-in 140ms cubic-bezier(0.22, 1, 0.36, 1);
-  transform-origin: top left;
-  box-shadow:
-    0 18px 46px hsl(222 45% 8% / 0.28),
-    0 3px 14px hsl(222 45% 8% / 0.16);
-}
-
-.context-menu-divider {
-  opacity: 0.75;
-}
-
-.context-menu-item {
-  transition:
-    background-color 90ms cubic-bezier(0.22, 1, 0.36, 1),
-    color 90ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 110ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 90ms cubic-bezier(0.22, 1, 0.36, 1);
-  -webkit-tap-highlight-color: transparent;
-}
-
-.context-menu-item:not(:disabled):hover,
-.context-menu-item:not(:disabled):focus-visible {
-  background-color: hsl(var(--primary));
-  color: hsl(var(--primary-foreground));
-}
-
-.context-menu-item:not(:disabled).text-destructive:hover,
-.context-menu-item:not(:disabled).text-destructive:focus-visible {
-  background-color: hsl(0 72% 51%);
-  color: #fff;
-}
-
-.context-menu-item:not(:disabled):active {
-  transform: scale(0.985);
-  opacity: 0.92;
 }
 
 /* Phone Home: one pinned stage, driven by the scroll (2026-10-08).
@@ -2738,4 +2855,10 @@ html[data-ltm-ios-phone='true'] [data-ltm-sheet] {
 @media (prefers-reduced-motion: reduce) {
   .ltm-panel-push,
   .ltm-panel-pop { animation: none; }
+}
+
+/* The browser's own focus outline, under the same rule as the focus-visible:
+   classes: only while moving around with the keyboard (keyboardNavBlock.ts). */
+:root:not([data-keyboard-nav]) :focus-visible:not(input, textarea, select, [contenteditable]) {
+  outline: none;
 }

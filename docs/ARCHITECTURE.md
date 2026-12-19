@@ -36,7 +36,6 @@ Sidecar runtimes (same codebase, different entry points):
                     capability calls against the vault (no app needed)
   launchd jobs    — scheduled agent runs (schedulerProvisionBlock,
                     scheduleRunnerBlock); can notify via Telegram bot
-  FastAPI backend — legacy web-mode proxy only; being phased out
 ```
 
 Key consequences:
@@ -63,9 +62,9 @@ Key consequences:
 3. **Dexie is a disposable cache.** It can be dropped and rebuilt from the vault at any time.
    Never treat it as a source of truth; never write data to Dexie that isn't derivable from
    vault files.
-4. **Live updates:** the main process watches the vault (`vaultWatcherBlock.ts`; falls back to
-   polling for iCloud paths, which don't emit reliable FSEvents) and pushes `vault:watch:event`
-   to all windows; `vaultLiveRefreshOrch.ts` re-syncs the touched files.
+4. **Live updates:** the main process watches the vault (`vaultWatcherBlock.ts`; never by
+   polling, see [ENERGY.md](contracts/ENERGY.md)) and pushes `vault:watch:event`
+   to all windows; `vaultLiveRefreshOrch.ts` re-syncs the touched files, and the whole vault on focus.
 
 Special vault directories the app owns (all optional/opt-in):
 
@@ -121,7 +120,7 @@ force-directed map (`/vault-graph`). The force-graph vendor is dynamically impor
 ### Agent capabilities
 Typed operation registry (`capabilityRegistryBlock.ts`, 55+ ops) routed through
 `capabilityRouterOrch.ts` with policy, audit logging, and dry-run. Reached from: the app UI,
-the `thinkspc` CLI, and (legacy) the FastAPI proxy. Contract: [ADR-005](ADR-005-Agent-Capabilities.md);
+and the `thinkspc` CLI. Contract: [ADR-005](ADR-005-Agent-Capabilities.md);
 workspace schema: [ADR-006](ADR-006-Agent-Workspace-Schema.md). Feature-flagged
 (`agent_capabilities_enabled`, default off).
 
@@ -132,7 +131,8 @@ schema (`extensionActionBlock`), loader/UI/builder orchestrators (`extensionLoad
 (`extensionRuntimeSandboxBlock`). Feature-flagged off by default.
 
 ### Live Source Mode
-User modifications live in the user's own GitHub fork, cloned locally and set as `sourcePath`
+A person's own tabs live in their own repository at `my-tabs/`, inside a plain clone of the official
+repository (a fork only to change the app for everyone), set as `sourcePath`
 (Settings → Developer) — the app does not ship or extract its own source. From that clone the
 app can spawn a Vite dev server (`viteServerBlock`) and rebuild/swap the running app
 (`viteRebuildBlock` → detached swap script). This is how the app can modify itself from its own
@@ -176,7 +176,6 @@ reachable from the entry. They load only through `MarkdownDocumentLazyBlock`,
 
 | Target | Command | Notes |
 |---|---|---|
-| Electron dev | `cd frontend && npm run electron:dev` | full build + cap sync + launch |
 | Web dev | `cd frontend && npm run dev` | Vite dev server |
 | macOS package | `npm run package:mac` | see [BUILD-macOS-LOCAL.md](workflows/build-macos-local.md) |
 | Windows/Linux | `npm run package:win` / `package:linux` | |

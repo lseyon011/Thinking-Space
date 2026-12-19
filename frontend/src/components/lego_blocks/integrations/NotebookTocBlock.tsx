@@ -16,9 +16,9 @@ function getEntryIcon(entry: NotebookEntry) {
 }
 
 function getEntryIconColor(entry: NotebookEntry): string {
-  if (entry.kind === 'folder') return 'text-blue-500'
-  if (isExcalidrawPathBlock(entry.name)) return 'text-violet-400'
-  if (isPdfDocumentPathBlock(entry.path)) return 'text-red-400'
+  if (entry.kind === 'folder') return 'text-tone-blue-vivid'
+  if (isExcalidrawPathBlock(entry.name)) return 'text-tone-violet-vivid'
+  if (isPdfDocumentPathBlock(entry.path)) return 'text-destructive-vivid'
   return 'text-muted-foreground'
 }
 
@@ -122,7 +122,7 @@ function TocEntry({
           onKeyDown={(event) => onEntryKeyDown(entry, event)}
         >
           <Icon className={cn('h-3.5 w-3.5 shrink-0', iconColor)} />
-          <span className="truncate text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <span className="truncate text-caption font-semibold uppercase tracking-wider text-muted-foreground">
             {entry.name}
           </span>
         </button>
@@ -203,7 +203,7 @@ function TocEntry({
         {isMarkdown ? (
           <GripVertical className="h-3 w-3 shrink-0 cursor-grab opacity-0 transition-opacity group-hover:opacity-50 active:cursor-grabbing" />
         ) : null}
-        <span className="w-4 shrink-0 text-right text-[10px] tabular-nums opacity-60">
+        <span className="w-4 shrink-0 text-right text-micro tabular-nums opacity-60">
           {pageNum}
         </span>
         <Icon className={cn('h-3.5 w-3.5 shrink-0', isActive ? iconColor : 'text-muted-foreground/70')} />
@@ -253,7 +253,7 @@ function GridThumbnail({
         if (cancelled) return
         setThumbnail(
           <div
-            className="flex h-full w-full items-center justify-center bg-white p-1 dark:bg-zinc-50"
+            className="flex h-full w-full items-center justify-center bg-white p-1"
             dangerouslySetInnerHTML={{ __html: svg }}
           />,
         )
@@ -271,11 +271,11 @@ function GridThumbnail({
         const title = lines[0]?.replace(/^#+\s*/, '') ?? entry.name
         const body = lines.slice(1, 6).join('\n')
         setThumbnail(
-          <div className="pointer-events-none flex h-full w-full flex-col overflow-hidden bg-white p-2 dark:bg-zinc-50">
-            <div className="mb-0.5 truncate text-[7px] font-bold leading-[9px] text-foreground/80">
+          <div className="pointer-events-none flex h-full w-full flex-col overflow-hidden bg-white p-2">
+            <div className="mb-0.5 truncate text-mini font-bold leading-[9px] text-black/80">
               {title}
             </div>
-            <div className="flex-1 overflow-hidden text-[5px] leading-[7px] text-foreground/50">
+            <div className="flex-1 overflow-hidden text-[5px] leading-[7px] text-black/50">
               {body}
             </div>
           </div>,
@@ -286,7 +286,7 @@ function GridThumbnail({
       const Icon = getEntryIcon(entry)
       const iconColor = getEntryIconColor(entry)
       setThumbnail(
-        <div className="flex h-full w-full items-center justify-center bg-white dark:bg-zinc-50">
+        <div className="flex h-full w-full items-center justify-center bg-white">
           <Icon className={cn('h-6 w-6', iconColor)} />
         </div>,
       )
@@ -323,8 +323,8 @@ function GridThumbnail({
         )}
       </div>
       <div className="flex w-full items-center gap-1.5 border-t border-border/30 bg-muted/30 px-1.5 py-1">
-        <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">{pageNumber}</span>
-        <span className="truncate text-[10px] font-medium text-foreground/80">{entry.name}</span>
+        <span className="shrink-0 text-micro tabular-nums text-muted-foreground">{pageNumber}</span>
+        <span className="truncate text-micro font-medium text-foreground/80">{entry.name}</span>
       </div>
     </button>
   )
@@ -397,11 +397,11 @@ function GridView({
               onKeyDown={(event) => onEntryKeyDown(entry, event)}
             >
               <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
-              <Folder className="h-3 w-3 shrink-0 text-blue-500" />
-              <span className="truncate text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <Folder className="h-3 w-3 shrink-0 text-tone-blue-vivid" />
+              <span className="truncate text-caption font-semibold uppercase tracking-wider text-muted-foreground">
                 {entry.name}
               </span>
-              <span className="text-[10px] text-muted-foreground/60">{childCount}</span>
+              <span className="text-micro text-muted-foreground/60">{childCount}</span>
             </button>
           </div>,
         )

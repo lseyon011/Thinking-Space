@@ -27,6 +27,8 @@ import { addRecent } from '@/components/lego_blocks/integrations/CascadingFolder
 import { useProjectsBlock } from '@/components/lego_blocks/hooks/shared/useProjectsBlock'
 import { useNoteDraftJournalBlock } from '@/components/lego_blocks/hooks/shared/useNoteDraftJournalBlock'
 import { useNoteDraftRecoveryBlock } from '@/components/lego_blocks/hooks/shared/useNoteDraftRecoveryBlock'
+import { useNoteDraftRestoreBlock, type RestoredNoteBlock } from '@/components/lego_blocks/hooks/shared/useNoteDraftRestoreBlock'
+import { tasksWithDraftBlock } from '@/services/lego_blocks/units/noteDraftRestoreBlock'
 import type { NoteDraftEntryBlock } from '@/services/lego_blocks/units/noteDraftJournalBlock'
 import { getVaultFS } from '@/services/lego_blocks/integrations/fsBlock'
 import { findFreeNoteFilenameBlock } from '@/services/lego_blocks/integrations/freeNoteFilenameBlock'
@@ -64,6 +66,7 @@ import {
   normalizeSegmentsBlock,
   projectDestinationsBlock,
   projectForSegmentsBlock,
+  readBrowsedDestinationsBlock,
   readCustomShortcutsBlock,
   readDestinationUsageCountsBlock,
   readRecentDestinationsBlock,
@@ -100,15 +103,8 @@ import type { CascadingFolderPickerChange } from '@/components/lego_blocks/integ
  *  stepping away for a moment leaves the note on disk. */
 const AUTO_SAVE_DEBOUNCE_MS = 1200
 
-/** Folders picked by hand in Explorer, newest first. Same storage shape as the
- *  save-recents above, different question: this one is "where did I go looking",
- *  which is what the settings panel offers now that the project is picked from
- *  the path itself. */
-function readBrowsedDestinationsBlock(): string[] {
-  return readJsonStorageBlock<string[][]>(BROWSED_DESTINATIONS_KEY_BLOCK, [])
-    .map(segments => (Array.isArray(segments) ? segments.filter(Boolean).join('/') : ''))
-    .filter(Boolean)
-    .slice(0, BROWSED_DESTINATIONS_LIMIT_BLOCK)
+function fileStateBlock(path: string, file: { mtime: number; hash: string } | null): TargetFileStateBlock {
+  return { path, exists: file !== null, baseMtime: file?.mtime ?? null, baseHash: file?.hash ?? null }
 }
 
 const THOUGHTS_ACTOR: CapabilityActor = { kind: 'human', id: 'ui.new-note' }
@@ -299,6 +295,8 @@ export function useNoteComposerOrch(): NoteComposerOrch {
 
   const saveFeedbackTimeoutRef = useRef<number | null>(null)
   const loadTargetRequestRef = useRef(0)
+  /** A destination that could not be read: the load is over, without a note. */
+  const failedTargetPathRef = useRef<string | null>(null)
   const contentRef = useRef('')
   const loadedBaseContentRef = useRef('')
   useEffect(() => { contentRef.current = content }, [content])
@@ -309,6 +307,7 @@ export function useNoteComposerOrch(): NoteComposerOrch {
   // Second copy of typed text, independent of whether the note file is being
   // written. See docs/contracts/DURABILITY.md.
   const journal = useNoteDraftJournalBlock()
+  const tasksJournal = useNoteDraftJournalBlock('tasks')
   /** Did this session bring the target file into existence? Journaled rather
    *  than kept only in memory, because memory does not survive the crash the
    *  journal exists for — and after a crash an empty note we made is otherwise
@@ -327,7 +326,7 @@ export function useNoteComposerOrch(): NoteComposerOrch {
    *  project it says "everything here is mine", which would licence deleting a
    *  day note that existed before you arrived. This one does not move. */
   const sessionOriginContentRef = useRef('')
-  const recovery = useNoteDraftRecoveryBlock(journal.draftId)
+  const recovery = useNoteDraftRecoveryBlock(journal.draftId, tasksJournal.draftId)
 
   const saveRef = useRef<() => Promise<void>>(async () => {})
   const makeThisTodoRef = useRef(makeThisTodo)
@@ -634,46 +633,6 @@ export function useNoteComposerOrch(): NoteComposerOrch {
     }
   }, [destinationPath, findFreeFilename])
 
-  /** Adopt a recovered draft into the composer.
-   *
-   *  Ordering matters. The text is put in the buffer, journaled under *this*
-   *  session's id and flushed synchronously, and only then is the old entry
-   *  forgotten — so there is no instant where the recovered text exists in
-   *  neither journal. The old entry is dropped from the list rather than
-   *  deleted from disk: if this session then dies, the original is still there.
-   */
-  const recoverDraft = useCallback((entry: NoteDraftEntryBlock) => {
-    if (entry.targetPath) {
-      const segments = normalizeSegmentsBlock(entry.targetPath)
-      const leaf = segments.pop()
-      if (leaf) {
-        setFilenameState(leaf)
-        setFilenameTouched(true)
-      }
-      setPickerDefaultPath(segments)
-      setPickerVersion(current => current + 1)
-      setFolderBaseSegments(segments)
-      setFolderBasePath(segments.join('/'))
-      setActiveShortcutId('none')
-      // The load effect must not treat the recovered text as a stale draft to
-      // reconcile against a file it has never read.
-      setLoadedTargetPath(entry.targetPath)
-      setTargetFileState(null)
-    }
-    loadedBaseContentRef.current = ''
-    contentRef.current = entry.content
-    setContent(entry.content)
-    journal.record({
-      content: entry.content,
-      targetPath: entry.targetPath,
-      createdTarget: entry.createdTarget,
-    })
-    journal.flushHotSync()
-    recovery.forgetDraft(entry.id)
-    setError(null)
-    setMessage('Recovered unsaved note.')
-  }, [journal, recovery])
-
   const setNoteKind = useCallback((kind: NoteKindBlock) => {
     setNoteKindState(kind)
     writeJsonStorageBlock(NOTE_KIND_PREF_KEY_BLOCK, kind)
@@ -735,20 +694,17 @@ export function useNoteComposerOrch(): NoteComposerOrch {
    *  free, so it always runs. */
   const ensureBufferDurable = useCallback(async (options?: { durable?: boolean }): Promise<boolean> => {
     if (!bufferHasUnsavedTextBlock(contentRef.current, loadedBaseContentRef.current)) return true
-    journal.record({
-      content: contentRef.current,
-      targetPath,
-      createdTarget: createdTargetRef.current,
-    })
-    const hotOk = journal.flushHotSync()
-    const durableOk = options?.durable === false ? false : await journal.flushDurable()
+    const active = makeThisTodo ? tasksJournal : journal
+    active.record({ content: contentRef.current, targetPath, createdTarget: createdTargetRef.current })
+    const hotOk = active.flushHotSync()
+    const durableOk = options?.durable === false ? false : await active.flushDurable()
     if (hotOk || durableOk) return true
     setError(
       'Could not put this note anywhere safe yet, so nothing was moved or cleared. '
       + 'Your text is still here — check that the vault is reachable.',
     )
     return false
-  }, [journal, targetPath])
+  }, [journal, makeThisTodo, targetPath, tasksJournal])
 
   const clearTransientStatus = useCallback(() => {
     setSavedPath(null)
@@ -956,12 +912,7 @@ export function useNoteComposerOrch(): NoteComposerOrch {
       createdTargetRef.current = true
       setContent(refreshed.content)
       setLoadedTargetPath(created.output_path)
-      setTargetFileState({
-        path: created.output_path,
-        exists: true,
-        baseMtime: refreshed.mtime,
-        baseHash: refreshed.hash,
-      })
+      setTargetFileState(fileStateBlock(created.output_path, refreshed))
       setSavedPath(created.output_path)
       setSaveFailureCount(0)
       journal.resolve()
@@ -1045,6 +996,7 @@ export function useNoteComposerOrch(): NoteComposerOrch {
     const requestId = loadTargetRequestRef.current + 1
     loadTargetRequestRef.current = requestId
     let cancelled = false
+    failedTargetPathRef.current = null
     setLoadingTargetContent(true)
     setSavedPath(null)
     setError(null)
@@ -1063,7 +1015,7 @@ export function useNoteComposerOrch(): NoteComposerOrch {
           loadedBaseContentRef.current = ''
           setContent(preservedDraft)
           setLoadedTargetPath(targetPath)
-          setTargetFileState({ path: targetPath, exists: false, baseMtime: null, baseHash: null })
+          setTargetFileState(fileStateBlock(targetPath, null))
           return
         }
         const existing = await getThoughtForEdit(targetPath)
@@ -1073,14 +1025,10 @@ export function useNoteComposerOrch(): NoteComposerOrch {
         loadedBaseContentRef.current = existing.content
         setContent(mergeDraftBlock(existing.content, preservedDraft))
         setLoadedTargetPath(targetPath)
-        setTargetFileState({
-          path: targetPath,
-          exists: true,
-          baseMtime: existing.mtime,
-          baseHash: existing.hash,
-        })
+        setTargetFileState(fileStateBlock(targetPath, existing))
       } catch (err) {
         if (cancelled || requestId !== loadTargetRequestRef.current) return
+        failedTargetPathRef.current = targetPath
         setError(err instanceof Error ? err.message : 'Failed to load destination note')
       } finally {
         // Guarded rather than returned out of: a `return` inside `finally`
@@ -1142,8 +1090,8 @@ export function useNoteComposerOrch(): NoteComposerOrch {
     }
 
     setSaving(true)
-    setError(null)
-    setMessage(null)
+    // A retry is nobody's action, so it leaves the notice on screen.
+    if (saveFailureCount === 0) { setError(null); setMessage(null) }
     setSavedPath(null)
     setItemsAdded(0)
 
@@ -1160,8 +1108,9 @@ export function useNoteComposerOrch(): NoteComposerOrch {
         })
         setSavedPath(data.output_path)
         setSaveFailureCount(0)
-        lastTodoSubmitRef.current = contentRef.current
-        journal.resolve()
+        // What was sent, which is not what is on screen if typing went on.
+        lastTodoSubmitRef.current = content
+        if (contentRef.current === content) tasksJournal.resolve()
         setItemsAdded(data.items_added)
         rememberDestinationUsage(destinationSegments)
         setMessage(`${data.items_added} task${data.items_added !== 1 ? 's' : ''} saved to ${data.output_path}.`)
@@ -1213,14 +1162,10 @@ export function useNoteComposerOrch(): NoteComposerOrch {
       contentRef.current = nextBuffer
       setContent(nextBuffer)
       setLoadedTargetPath(outputPath)
-      setTargetFileState({
-        path: outputPath,
-        exists: true,
-        baseMtime: refreshed.mtime,
-        baseHash: refreshed.hash,
-      })
+      setTargetFileState(fileStateBlock(outputPath, refreshed))
       setSavedPath(outputPath)
       setSaveFailureCount(0)
+      if (saveFailureCount > 0) setError(null)
       setSaveError(null)
       setLastSavedAt(Date.now())
       // The read-back above confirms the text is at its target, which is the
@@ -1274,12 +1219,7 @@ export function useNoteComposerOrch(): NoteComposerOrch {
         contentRef.current = nextBuffer
         setContent(nextBuffer)
         setLoadedTargetPath(targetPath)
-        setTargetFileState({
-          path: targetPath,
-          exists: true,
-          baseMtime: err.currentMtime,
-          baseHash: err.currentHash,
-        })
+        setTargetFileState(fileStateBlock(targetPath, { mtime: err.currentMtime, hash: err.currentHash }))
       }
       // Note saves report in the status line (its hover carries the reason),
       // not a banner — the line already says "Not saved — retrying". To dos
@@ -1309,6 +1249,8 @@ export function useNoteComposerOrch(): NoteComposerOrch {
     normalizedFilename,
     rememberDestinationUsage,
     journal,
+    tasksJournal,
+    saveFailureCount,
     targetFileState,
     targetPath,
     title,
@@ -1364,13 +1306,12 @@ export function useNoteComposerOrch(): NoteComposerOrch {
   // `todos.create` appends, so auto-save skips it entirely, which made it the
   // single least protected surface in the composer.
   useEffect(() => {
-    if (!bufferHasUnsavedTextBlock(content, loadedBaseContentRef.current)) return
-    journal.record({
-      content,
-      targetPath,
-      createdTarget: createdTargetRef.current,
-    })
-  }, [content, journal, targetPath])
+    // Between a note and its to-dos this render still has the other one's text.
+    if (content !== contentRef.current || !bufferHasUnsavedTextBlock(content, loadedBaseContentRef.current)) return
+    if (makeThisTodo && content === lastTodoSubmitRef.current) return
+    const active = makeThisTodo ? tasksJournal : journal
+    active.record({ content, targetPath, createdTarget: createdTargetRef.current })
+  }, [content, journal, makeThisTodo, targetPath, tasksJournal])
 
   // Retry a save that failed, with backoff, until the text is on disk.
   //
@@ -1432,12 +1373,70 @@ export function useNoteComposerOrch(): NoteComposerOrch {
         loadedBaseContentRef.current = ''
         contentRef.current = ''
         setContent('')
-        setTargetFileState({ path, exists: false, baseMtime: null, baseHash: null })
+        setTargetFileState(fileStateBlock(path, null))
         setSavedPath(null)
       })()
     }, AUTO_SAVE_DEBOUNCE_MS)
     return () => window.clearTimeout(timer)
   }, [content, journal, makeThisTodo, reapHuskAtPath, saving, targetFileState, targetPath])
+
+  // The hook has saved what was on screen and joined the draft with its file.
+  const adoptRestoredNote = (entry: NoteDraftEntryBlock, note: RestoredNoteBlock) => {
+    const base = note.onDisk?.content ?? ''
+    if (note.targetPath) {
+      const segments = normalizeSegmentsBlock(note.targetPath)
+      setFilename(segments.pop() ?? filename)
+      applyBaseSegments(segments, true)
+      // Already read, so the load effect has nothing to do here.
+      setLoadedTargetPath(note.targetPath)
+      setTargetFileState(fileStateBlock(note.targetPath, note.onDisk))
+    }
+    createdTargetRef.current = note.onDisk === null
+    sessionOriginContentRef.current = base
+    loadedBaseContentRef.current = base
+    contentRef.current = note.content
+    setContent(note.content)
+    journal.adopt(entry.id)
+    recovery.forgetDraft(entry.id)
+    if (note.content === base) {
+      journal.resolve()
+    } else {
+      journal.record({ ...note, createdTarget: createdTargetRef.current })
+      journal.flushHotSync()
+    }
+    setError(null)
+    setMessage(note.message)
+  }
+
+  const adoptRestoredTasks = (entry: NoteDraftEntryBlock) => {
+    const list = tasksWithDraftBlock(content === lastTodoSubmitRef.current ? '' : content, entry)
+    if (list.target) {
+      applyBaseSegments(normalizeSegmentsBlock(list.target.folder), true)
+      setTodoDateStr(list.target.day)
+    }
+    setContent(list.content)
+    tasksJournal.adopt(entry.id)
+    recovery.forgetDraft(entry.id)
+    setError(null)
+    setMessage('Recovered tasks that were not added yet.')
+  }
+
+  const recoverDraft = useNoteDraftRestoreBlock({
+    content,
+    contentRef,
+    baseRef: loadedBaseContentRef,
+    busy: saving || loadingTargetContent || movingNote || startingNewNote
+      || (!makeThisTodo && Boolean(targetPath) && targetPath !== loadedTargetPath && targetPath !== failedTargetPathRef.current),
+    canSave,
+    saveFailed: saveFailureCount > 0,
+    makeThisTodo,
+    switchTo: setNoteKind,
+    save,
+    adopt: adoptRestoredNote,
+    adoptTasks: adoptRestoredTasks,
+    onStopped: setError,
+    onDrawing: setMessage,
+  })
 
   // Flush on the way out.
   //

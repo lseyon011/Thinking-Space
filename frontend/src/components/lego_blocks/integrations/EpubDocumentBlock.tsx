@@ -1,9 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react'
+import { ALargeSmall, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react'
 import type { FoliateRelocateDetail, FoliateTocItem, View } from '@/vendor/foliate-js/view.js'
 import { Button } from '@/components/lego_blocks/units/ui/button'
 import PdfToolbarMenuBlock from '@/components/lego_blocks/units/PdfToolbarMenuBlock'
+import PdfMarkSettingsBlock from '@/components/lego_blocks/units/PdfMarkSettingsBlock'
+import {
+  READING_PRESENCE_EVENT_BLOCK,
+  useReadingAttentionBlock,
+} from '@/components/lego_blocks/hooks/shared/useReadingAttentionBlock'
+import { useRouteActivityBlock } from '@/components/lego_blocks/hooks/shared/useRouteActivityBlock'
+import { ReaderFocusButtonBlock, ReaderPaperMenuBlock } from '@/components/lego_blocks/units/ReaderToolbarPartsBlock'
+import { useReaderFocusModeBlock } from '@/components/lego_blocks/hooks/shared/useReaderFocusModeBlock'
+import { isElectron } from '@/services/lego_blocks/integrations/fsBlock'
 import type { ContextMenuEntryBlock } from '@/components/lego_blocks/units/ui/ContextMenuBlock'
 import { cn } from '@/lib/utils'
 import { useDarkModeClassBlock } from '@/components/lego_blocks/hooks/shared/useDarkModeClassBlock'
@@ -28,6 +37,7 @@ import ReadingMarkActionBarBlock from '@/components/lego_blocks/units/ReadingMar
 import { takeReadingJumpOrch } from '@/services/orchestrators/readingLibraryOrch'
 import { useMakeReadingThoughtBlock } from '@/components/lego_blocks/hooks/shared/useMakeReadingThoughtBlock'
 import { openExternalUrlOrch } from '@/services/orchestrators/fileSystemOrch'
+import { splitChapterTitleBlock } from '@/services/lego_blocks/units/chapterTitleBlock'
 import { guardEpubMarkupBlock, isEpubMarkupTypeBlock } from '@/services/lego_blocks/units/epubContentGuardBlock'
 import {
   EPUB_LINE_HEIGHTS_BLOCK,
@@ -41,9 +51,13 @@ import {
   type EpubReaderPrefsBlock,
 } from '@/services/lego_blocks/units/epubReaderBlock'
 import {
+  PDF_MARK_PALETTE_BLOCK,
+  readPdfMarkStyleBlock,
+  writePdfMarkStyleBlock,
+  type PdfMarkStyleBlock,
+} from '@/services/lego_blocks/units/pdfMarkStyleBlock'
+import {
   PDF_PAPER_THEME_BACKGROUNDS_BLOCK,
-  PDF_PAPER_THEME_LABELS_BLOCK,
-  PDF_PAPER_THEMES_BLOCK,
   readPdfPaperThemeBlock,
   writePdfPaperThemeBlock,
   type PdfPaperThemeBlock,
@@ -179,6 +193,9 @@ interface EpubDocumentBlockProps {
   slotSelector?: string
   renderSlot?: (data: Record<string, string>) => ReactNode
   active?: boolean
+  /** Measure reading attention on this book (the workspace reader, not a
+   *  preview). Never for a book assembled in memory (`loadFile`). */
+  countsAsReading?: boolean
   /** Where the document header wants the toolbar docked; null floats it. */
   toolbarHost?: HTMLElement | null
   /** Height of header chrome laid over the top of this area, in px. */
@@ -207,6 +224,7 @@ export default function EpubDocumentBlock({
   slotSelector,
   renderSlot,
   active = true,
+  countsAsReading = false,
   toolbarHost = null,
   topInset = 0,
   className,
@@ -248,6 +266,22 @@ export default function EpubDocumentBlock({
   const { hostRef: themeScopeRef, isDark } = useDarkModeClassBlock<HTMLDivElement>()
   const look: PdfPaperThemeBlock = isDark && paperTheme === 'original' ? 'night' : paperTheme
 
+  const electronRuntime = isElectron()
+
+  /* Reading attention, as the PDF and markdown readers measure it. The book's
+     pages are iframes, whose input never reaches this document, so the open
+     effect forwards it to the reader's root as a presence event; a page turn
+     counts too. Position is the fraction through the book, which is the only
+     place a reflowing book has. */
+  const surfaceVisible = useRouteActivityBlock()
+  const signalPresenceBlock = useCallback(() => {
+    themeScopeRef.current?.dispatchEvent(new Event(READING_PRESENCE_EVENT_BLOCK))
+  }, [themeScopeRef])
+  const signalPresenceRef = useRef(signalPresenceBlock)
+  signalPresenceRef.current = signalPresenceBlock
+  const positionSampler = useCallback(() => placeRef.current.fraction, [])
+  const { focusMode, toggleFocusMode, leaveFocusMode } = useReaderFocusModeBlock({ darkPage: look === 'night' })
+
   const flowRef = useRef(prefs.flow)
   flowRef.current = prefs.flow
   const handleTurnWheelBlock = useCallback((event: WheelEvent) => {
@@ -277,10 +311,20 @@ export default function EpubDocumentBlock({
   /* Highlights. Off for a book assembled in memory (`loadFile`): it is rebuilt
      from its sources, and a mark's address would not survive the rebuild. */
   const placeRef = useRef({ fraction: 0, chapter: '' })
+  /* What the Apple Pencil does (draw, highlight, erase), shared with the PDF
+     reader: one choice for both formats. */
+  const [markStyle, setMarkStyle] = useState<PdfMarkStyleBlock>(readPdfMarkStyleBlock)
+  const markStyleRef = useRef(markStyle)
+  markStyleRef.current = markStyle
+  const applyMarkStyleBlock = useCallback((next: PdfMarkStyleBlock) => {
+    setMarkStyle(next)
+    writePdfMarkStyleBlock(next)
+  }, [])
   const marks = useEpubReadingMarksBlock({
     path,
     enabled: !loadFile,
     getPlace: () => placeRef.current,
+    getPenStyle: () => markStyleRef.current,
   })
   const marksRef = useRef(marks)
   marksRef.current = marks
@@ -493,6 +537,7 @@ export default function EpubDocumentBlock({
           setLocation({ fraction, chapter: detail.tocItem?.label?.trim() ?? '', href: detail.tocItem?.href ?? null })
           placeRef.current = { fraction, chapter: detail.tocItem?.label?.trim() ?? '' }
           marksRef.current.dismiss()
+          signalPresenceRef.current()
           if (detail.cfi) writeEpubReadingPositionBlock(path, detail.cfi, fraction)
           const page = (view?.renderer as unknown as EpubPageFlipRendererBlock | undefined)?.page
           setPageSide(typeof page === 'number' ? epubSinglePageSideBlock(page) : null)
@@ -510,12 +555,16 @@ export default function EpubDocumentBlock({
         view.addEventListener('load', (event) => {
           const doc = (event as CustomEvent<{ doc: Document }>).detail.doc
           doc.addEventListener('wheel', (wheelEvent) => turnWheelRef.current(wheelEvent), { passive: false })
+          for (const type of ['pointerdown', 'wheel', 'keydown'] as const) {
+            doc.addEventListener(type, () => signalPresenceRef.current(), { passive: true })
+          }
           for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel'] as const) {
             doc.addEventListener(type, (touchEvent) => swipeHandlerRef.current(touchEvent), { capture: true, passive: false })
           }
           doc.addEventListener('keydown', (keyEvent) => {
             if (keyEvent.key === 'ArrowLeft') turnPageRef.current(-1)
             if (keyEvent.key === 'ArrowRight') turnPageRef.current(1)
+            if (keyEvent.key === 'Escape') leaveFocusMode()
           })
         })
 
@@ -555,7 +604,7 @@ export default function EpubDocumentBlock({
       view?.close()
       view?.remove()
     }
-  }, [path])
+  }, [path, leaveFocusMode])
 
   /* Look changes restyle the open book in place; no re-open, and the CFI
      keeps the reader on the same sentence through the reflow. */
@@ -592,12 +641,17 @@ export default function EpubDocumentBlock({
     return () => window.removeEventListener('keydown', onKeyDownBlock)
   }, [active])
 
-  const tocEntries = useMemo<ContextMenuEntryBlock[]>(() => toc.map((entry, index) => ({
-    key: `${index}:${entry.href}`,
-    label: `${' '.repeat(Math.min(entry.depth, 3))}${entry.label}`,
-    checked: location.href !== null && entry.href === location.href,
-    onClick: () => { void viewRef.current?.goTo(entry.href) },
-  })), [location.href, toc])
+  const tocEntries = useMemo<ContextMenuEntryBlock[]>(() => toc.map((entry, index) => {
+    /* Numbers get their column at the top level; below it the indent does. */
+    const { number, title } = entry.depth === 0 ? splitChapterTitleBlock(entry.label) : { number: null, title: entry.label }
+    return {
+      key: `${index}:${entry.href}`,
+      lead: number ?? undefined,
+      label: `${' '.repeat(Math.min(entry.depth, 3))}${title}`,
+      checked: location.href !== null && entry.href === location.href,
+      onClick: () => { void viewRef.current?.goTo(entry.href) },
+    }
+  }), [location.href, toc])
 
   const typeEntries = useMemo<ContextMenuEntryBlock[]>(() => [
     { key: 'larger', label: 'Larger text', onClick: () => applyPrefsBlock({ ...prefs, fontScale: stepEpubFontScaleBlock(prefs.fontScale, 1) }) },
@@ -618,6 +672,16 @@ export default function EpubDocumentBlock({
     { key: 'scrolled', label: 'Continuous scroll', checked: prefs.flow === 'scrolled', onClick: () => applyPrefsBlock({ ...prefs, flow: 'scrolled' }) },
   ], [applyPrefsBlock, prefs])
 
+  useReadingAttentionBlock(
+    countsAsReading && !loadFile ? path : null,
+    surfaceVisible && active && !loading && error === null,
+    {
+      surfaceRef: themeScopeRef,
+      positionSampler,
+      inputs: { surfaceVisible, active, loading, errored: error !== null },
+    },
+  )
+
   const percent = Math.round(location.fraction * 100)
 
   const toolbarControls = (
@@ -636,7 +700,7 @@ export default function EpubDocumentBlock({
           and how far through it. Opens the table of contents. */}
       <PdfToolbarMenuBlock
         title="Contents"
-        className="px-2.5 text-[13px] font-medium"
+        className="px-2.5 text-body font-medium"
         label={(
           <span className="flex min-w-0 items-center gap-2">
             {/* Never cut short: "Chapter 3", or a section's own short name;
@@ -664,50 +728,51 @@ export default function EpubDocumentBlock({
 
       <PdfToolbarMenuBlock
         title="Text"
-        className="px-2.5 text-[13px] font-medium"
-        label={<span className="font-serif text-[15px] leading-none">Aa</span>}
+        className="px-2.5 text-body font-medium"
+        label={<ALargeSmall className="h-[18px] w-[18px]" strokeWidth={1.75} />}
         entries={typeEntries}
       />
-      <PdfToolbarMenuBlock
-        title="Paper tone"
-        className="px-2.5 text-[13px] font-medium"
-        label={(
-          <span className="flex items-center gap-2">
-            <span
-              aria-hidden="true"
-              className="h-[14px] w-[11px] rounded-[2px] ring-1 ring-inset ring-black/15 dark:ring-white/20"
-              style={{ background: PDF_PAPER_THEME_BACKGROUNDS_BLOCK[look] }}
-            />
-            {PDF_PAPER_THEME_LABELS_BLOCK[look]}
-          </span>
-        )}
-        entries={PDF_PAPER_THEMES_BLOCK.map((theme) => ({
-          key: theme,
-          label: PDF_PAPER_THEME_LABELS_BLOCK[theme],
-          checked: paperTheme === theme,
-          onClick: () => applyPaperThemeBlock(theme),
-        }))}
-      />
+      <ReaderPaperMenuBlock value={paperTheme} shown={look} onChange={applyPaperThemeBlock} />
+      {/* What the Apple Pencil does on the page: draw, highlight or erase.
+          A finger still scrolls and selects. Not for a book assembled in
+          memory, which keeps no marks. */}
+      {!loadFile && <PdfMarkSettingsBlock style={markStyle} onChange={applyMarkStyleBlock} />}
+
+      <div className="mx-1.5 h-4 w-px shrink-0 bg-border/60" />
+
+      <ReaderFocusButtonBlock focusMode={focusMode} onToggle={toggleFocusMode} />
     </>
   )
 
-  const docked = toolbarHost !== null
+  const docked = toolbarHost !== null && !focusMode
+  /* Full screen on iOS runs under the status bar; the pill and page clear it. */
+  const safeTop = focusMode && !electronRuntime ? 'var(--ltm-safe-top, 0px)' : '0px'
 
   return (
     <div
       ref={themeScopeRef}
-      className={cn('relative flex h-full min-h-0 flex-col overflow-hidden', className)}
+      className={cn(
+        'flex min-h-0 flex-col overflow-hidden',
+        focusMode ? 'fixed inset-0 z-[70]' : 'relative h-full',
+        className,
+      )}
       style={{ background: DESK_BLOCK[look] }}
     >
+      {/* The window still needs a handle while the book owns all of it. */}
+      {focusMode && electronRuntime && (
+        <div aria-hidden="true" className="absolute inset-x-0 top-0 z-10 h-9 [-webkit-app-region:drag]" />
+      )}
       {docked ? createPortal(
         <div className="flex items-center gap-0.5 [&_button]:h-8 [&_button]:rounded-full">{toolbarControls}</div>,
         toolbarHost,
       ) : (
         <div
           className={cn(
-            'absolute left-1/2 top-2 z-20 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-0.5 overflow-x-auto rounded-full border border-border/60 bg-background/85 px-1.5 py-1 shadow-[0_6px_24px_-8px_rgba(0,0,0,0.18)] backdrop-blur-xl [scrollbar-width:none]',
-            'dark:bg-[#2a2a2d]/85 [&_button]:h-8 [&_button]:rounded-full',
+            'absolute left-1/2 z-20 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-0.5 overflow-x-auto rounded-full border border-border/60 bg-glass/85 px-1.5 py-1 shadow-float backdrop-blur-xl [scrollbar-width:none]',
+            '[&_button]:h-8 [&_button]:rounded-full',
+            electronRuntime && '[-webkit-app-region:no-drag]',
           )}
+          style={{ top: `calc(${safeTop} + 0.5rem)` }}
         >
           {toolbarControls}
         </div>
@@ -717,7 +782,7 @@ export default function EpubDocumentBlock({
         ref={deskRef}
         className="relative flex min-h-0 flex-1 justify-center"
         style={{
-          paddingTop: (docked ? topInset : 52) + DESK_PADDING_PX_BLOCK,
+          paddingTop: `calc(${safeTop} + ${(docked ? topInset : 52) + DESK_PADDING_PX_BLOCK}px)`,
           paddingBottom: DESK_PADDING_PX_BLOCK,
         }}
       >
@@ -791,7 +856,7 @@ export default function EpubDocumentBlock({
           </div>
         )}
         {error && (
-          <div className="absolute inset-x-6 top-6 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+          <div className="absolute inset-x-6 top-6 rounded-lg border border-destructive-vivid/40 bg-destructive-vivid/10 p-3 text-sm text-destructive-strong">
             {error}
           </div>
         )}
@@ -817,7 +882,7 @@ export default function EpubDocumentBlock({
           key={marks.activeMark.id}
           anchor={marks.activeMark}
           boundsTop={themeScopeRef.current?.getBoundingClientRect().top ?? 0}
-          colors={marks.colors}
+          colors={marks.activeEntry.mark.kind === 'ink' ? PDF_MARK_PALETTE_BLOCK : marks.colors}
           colorKey={marks.activeEntry.mark.color}
           quote={marks.activeEntry.mark.quote}
           note={marks.activeEntry.mark.note ?? ''}

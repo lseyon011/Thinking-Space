@@ -1,4 +1,5 @@
 import { Loader2, RefreshCw } from 'lucide-react'
+import { EmptyStateBlock } from '@/components/lego_blocks/units/ui/StateBlock'
 import type { NodeRecord } from '@/services/lego_blocks/integrations/dbBlock'
 import { Button } from '@/components/lego_blocks/units/ui/button'
 import { Card, CardContent, CardHeader } from '@/components/lego_blocks/units/ui/card'
@@ -61,18 +62,16 @@ export default function ExecutionProgressBlock({
         )}
 
         <div className="space-y-2">
-          <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+          <div className="text-micro font-semibold uppercase tracking-[0.12em] text-muted-foreground">
             In-Progress Tasks ({tasks.length})
           </div>
           {tasksError && (
-            <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+            <div className="rounded-md border border-destructive-vivid/30 bg-destructive-vivid/10 px-3 py-2 text-sm text-destructive-strong">
               {tasksError}
             </div>
           )}
           {tasks.length === 0 && !tasksLoading && !tasksError && (
-            <div className="rounded-md border border-dashed border-border/70 px-3 py-2 text-sm text-muted-foreground">
-              No in-progress tasks for this project.
-            </div>
+            <EmptyStateBlock compact title="No tasks in progress for this project" />
           )}
           {tasks.map((task) => (
             <button

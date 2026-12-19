@@ -9,6 +9,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
+import { WorkspaceSegmentedBlock } from '@/components/lego_blocks/units/ui/WorkspacePartsBlock'
 import { cn } from '@/lib/utils'
 import type { ActivityChain } from '@/services/lego_blocks/units/aiActivityParserBlock'
 import {
@@ -39,6 +40,8 @@ import {
 interface AiActivityAggregateBlockProps {
   /** Chains to aggregate — caller pre-filters by project / source / range. */
   chains: ActivityChain[]
+  /** Today's local day; marks the period we are in. */
+  todayIso: string
   /** Active project filter, used only to tint the relative-volume bars. */
   filterProject?: string | null
   /** Row click → drill into that period (clamped by the drill filter itself). */
@@ -46,15 +49,15 @@ interface AiActivityAggregateBlockProps {
 }
 
 const GRANULARITIES_WEEK: ReadonlyArray<{ id: AggregateGranularity; label: string }> = [
-  { id: 'week', label: 'week' },
-  { id: 'month', label: 'month' },
-  { id: 'year', label: 'year' },
+  { id: 'week', label: 'Week' },
+  { id: 'month', label: 'Month' },
+  { id: 'year', label: 'Year' },
 ]
 
 const GRANULARITIES_SET: ReadonlyArray<{ id: AggregateGranularity; label: string }> = [
-  { id: 'set', label: 'set' },
-  { id: 'month', label: 'month' },
-  { id: 'year', label: 'year' },
+  { id: 'set', label: 'Set' },
+  { id: 'month', label: 'Month' },
+  { id: 'year', label: 'Year' },
 ]
 
 const GRANULARITY_STORAGE_KEY = 'thinkspc.aiActivity.aggGranularity.v1'
@@ -65,10 +68,10 @@ type GraphMetric = 'time' | 'chains' | 'msgs' | 'cost'
 
 const METRIC_STORAGE_KEY = 'thinkspc.aiActivity.aggGraphMetric.v1'
 const GRAPH_METRICS: ReadonlyArray<{ id: GraphMetric; label: string }> = [
-  { id: 'time', label: 'time' },
-  { id: 'chains', label: 'chains' },
-  { id: 'msgs', label: 'msgs' },
-  { id: 'cost', label: 'cost' },
+  { id: 'time', label: 'Time' },
+  { id: 'chains', label: 'Chains' },
+  { id: 'msgs', label: 'Msgs' },
+  { id: 'cost', label: 'Cost' },
 ]
 
 /** Max named project segments per stacked bar — the rest roll into "other". */
@@ -141,23 +144,9 @@ function readStoredDisplay(): AggregateDisplay | null {
   return null
 }
 
-// View toggles (set/month/year, table/graph, graph metric), as iOS-style
-// segmented controls: a recessed grey track with equal-width segments, and the
-// selected one a raised, lighter thumb. Equal widths matter — the thumb keeps
-// one size as it moves. Before this they were bordered capsules holding solid
-// black pills in spaced capitals (the heaviest marks on the card), then bare
-// text with a wash (too little to read as a control at all).
-const TOGGLE_ROW_CLASS =
-  'inline-grid w-fit auto-cols-fr grid-flow-col rounded-lg bg-foreground/[0.06] p-0.5'
-const TOGGLE_CLASS =
-  'rounded-md px-3 py-1 text-center text-[11px] font-medium capitalize leading-none transition-colors ' +
-  'outline-none focus-visible:ring-1 focus-visible:ring-foreground/40'
-const TOGGLE_ACTIVE_CLASS =
-  'bg-card text-foreground shadow-sm ring-1 ring-black/[0.04] dark:bg-foreground/15 dark:ring-0'
-const TOGGLE_IDLE_CLASS = 'text-muted-foreground hover:text-foreground'
-
 export default function AiActivityAggregateBlock({
   chains,
+  todayIso,
   filterProject = null,
   onSelectRange,
 }: AiActivityAggregateBlockProps) {
@@ -221,8 +210,8 @@ export default function AiActivityAggregateBlock({
   // to highlight "you are here" in both the table and the bar chart. Only
   // matters when set-mode is on (set), but it's cheap to compute unconditionally.
   const currentPeriodKey = useMemo(
-    () => periodKeyOfBlock(new Date().toISOString(), effectiveGranularity),
-    [effectiveGranularity],
+    () => periodKeyOfBlock(new Date(todayIso + 'T00:00:00').toISOString(), effectiveGranularity),
+    [todayIso, effectiveGranularity],
   )
 
   const rows = useMemo(
@@ -390,50 +379,28 @@ export default function AiActivityAggregateBlock({
   return (
     <div ref={hostRef} className="space-y-2">
       <div className="flex items-center justify-between gap-2">
-        <div className={TOGGLE_ROW_CLASS}>
-          {GRANULARITIES.map(g => {
-            const active = effectiveGranularity === g.id
-            return (
-              <button
-                key={g.id}
-                type="button"
-                onClick={() => setGranularity(g.id)}
-                className={cn(
-                  TOGGLE_CLASS,
-                  active ? TOGGLE_ACTIVE_CLASS : TOGGLE_IDLE_CLASS,
-                )}
-              >
-                {g.label}
-              </button>
-            )
-          })}
-        </div>
+        <WorkspaceSegmentedBlock
+          ariaLabel="Row length"
+          equalWidths
+          options={GRANULARITIES.map(g => ({ value: g.id, label: g.label }))}
+          value={effectiveGranularity}
+          onChange={setGranularity}
+        />
         {/* Copy is a right-click action here too; this only confirms it landed,
             since a clipboard write that says nothing looks like one that
             failed. */}
         {copied && (
-          <span className="ml-auto mr-1 inline-flex items-center gap-1 rounded-full border border-foreground/70 bg-foreground/10 px-2 py-0.5 text-[10px] text-foreground">
+          <span className="ml-auto mr-1 inline-flex items-center gap-1 rounded-full border border-foreground/70 bg-foreground/10 px-2 py-0.5 text-micro text-foreground">
             Copied
           </span>
         )}
-        <div className={TOGGLE_ROW_CLASS}>
-          {(['table', 'graph'] as const).map(d => {
-            const active = display === d
-            return (
-              <button
-                key={d}
-                type="button"
-                onClick={() => setDisplay(d)}
-                className={cn(
-                  TOGGLE_CLASS,
-                  active ? TOGGLE_ACTIVE_CLASS : TOGGLE_IDLE_CLASS,
-                )}
-              >
-                {d}
-              </button>
-            )
-          })}
-        </div>
+        <WorkspaceSegmentedBlock
+          ariaLabel="Table or graph"
+          equalWidths
+          options={[{ value: 'table', label: 'Table' }, { value: 'graph', label: 'Graph' }]}
+          value={display}
+          onChange={setDisplay}
+        />
       </div>
       {rows.length === 0 ? (
         <div className="rounded-lg border border-border/40 bg-card/40 px-3 py-4 text-xs text-muted-foreground/70">
@@ -442,24 +409,13 @@ export default function AiActivityAggregateBlock({
       ) : display === 'graph' && graph ? (
         <div className="rounded-lg border border-border/40 bg-card/40 px-2 pb-1 pt-2">
           <div className="flex items-center justify-end pb-1.5 pr-1">
-            <div className={TOGGLE_ROW_CLASS}>
-              {GRAPH_METRICS.filter(m => m.id !== 'cost' || anyTokens).map(m => {
-                const active = metric === m.id
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => setMetric(m.id)}
-                    className={cn(
-                      TOGGLE_CLASS,
-                      active ? TOGGLE_ACTIVE_CLASS : TOGGLE_IDLE_CLASS,
-                    )}
-                  >
-                    {m.label}
-                  </button>
-                )
-              })}
-            </div>
+            <WorkspaceSegmentedBlock
+              ariaLabel="What the graph shows"
+              equalWidths
+              options={GRAPH_METRICS.filter(m => m.id !== 'cost' || anyTokens).map(m => ({ value: m.id, label: m.label }))}
+              value={metric}
+              onChange={setMetric}
+            />
           </div>
           <div ref={chartHostRef} className="h-52 min-w-0">
             {chartReady && (
@@ -601,7 +557,7 @@ export default function AiActivityAggregateBlock({
               return (
                 <span
                   key={s.project}
-                  className="inline-flex items-center gap-1.5 text-[10px] text-foreground/70"
+                  className="inline-flex items-center gap-1.5 text-micro text-foreground/70"
                 >
                   <span className="h-1.5 w-1.5 rounded-full" style={{ background: color.stroke }} />
                   {projectLabelBlock(s.project)}
@@ -612,7 +568,7 @@ export default function AiActivityAggregateBlock({
               )
             })}
             {graph.hiddenCount > 0 && (
-              <span className="inline-flex items-center gap-1.5 text-[10px] text-muted-foreground/60">
+              <span className="inline-flex items-center gap-1.5 text-micro text-muted-foreground/60">
                 <span className="h-1.5 w-1.5 rounded-full" style={{ background: OTHER_COLOR }} />
                 other · {graph.hiddenCount} more project{graph.hiddenCount === 1 ? '' : 's'}
               </span>
@@ -637,7 +593,7 @@ export default function AiActivityAggregateBlock({
               {anyTokens && <col style={{ width: '70px' }} />}
             </colgroup>
             <thead>
-              <tr className="border-b border-border/30 text-left text-[10px] uppercase tracking-[0.1em] text-muted-foreground">
+              <tr className="border-b border-border/30 text-left text-micro uppercase tracking-[0.1em] text-muted-foreground">
                 <th className="px-3 py-1.5 font-medium">Period</th>
                 <th className="px-2 py-1.5 font-medium" aria-label="Relative volume" />
                 <th className="px-2 py-1.5 text-right font-medium">Chains</th>
@@ -687,7 +643,7 @@ export default function AiActivityAggregateBlock({
                   <td className="whitespace-nowrap px-3 py-1.5 text-foreground/85">
                     {r.label}
                     {r.key === currentPeriodKey && (
-                      <span className="ml-1.5 text-[9px] uppercase tracking-[0.1em] text-foreground/60">now</span>
+                      <span className="ml-1.5 text-nano uppercase tracking-[0.1em] text-foreground/60">now</span>
                     )}
                   </td>
                   <td className="px-2 py-1.5">
@@ -721,7 +677,7 @@ export default function AiActivityAggregateBlock({
                   >
                     {fmtDurationMsBlock(r.durationMs)}
                     {r.chainsWithDuration < r.chains && (
-                      <span className="ml-0.5 text-amber-500/80">*</span>
+                      <span className="ml-0.5 text-warning-vivid/80">*</span>
                     )}
                   </td>
                   {anyTokens && (
@@ -751,7 +707,7 @@ export default function AiActivityAggregateBlock({
                       style={{ width: 0, maxWidth: 0 }}
                     >
                       {expandedDigest.length === 0 ? (
-                        <span className="text-[11px] text-muted-foreground/70">
+                        <span className="text-caption text-muted-foreground/70">
                           No project activity in this period.
                         </span>
                       ) : (
@@ -760,7 +716,7 @@ export default function AiActivityAggregateBlock({
                             const color = getProjectColor(d.project, isDark)
                             return (
                               <div key={d.project} className="space-y-0.5">
-                                <div className="flex items-baseline gap-2 text-[11px]">
+                                <div className="flex items-baseline gap-2 text-caption">
                                   <span
                                     className="inline-flex items-center gap-1.5 font-medium"
                                     style={{ color: color.stroke }}
@@ -780,7 +736,7 @@ export default function AiActivityAggregateBlock({
                                   </span>
                                 </div>
                                 {d.topics.length > 0 && (
-                                  <ul className="space-y-0.5 pl-3.5 text-[11px] text-muted-foreground">
+                                  <ul className="space-y-0.5 pl-3.5 text-caption text-muted-foreground">
                                     {d.topics.map((t, i) => (
                                       <li key={i} className="truncate" title={t}>
                                         · {t}
@@ -798,7 +754,7 @@ export default function AiActivityAggregateBlock({
                                 e.stopPropagation()
                                 onSelectRange({ startIso: r.startIso, endIso: r.endIso })
                               }}
-                              className="rounded-full border border-border/50 bg-card/60 px-2.5 py-1 text-[11px] text-foreground/80 transition-colors hover:border-border/80 hover:bg-card/80 hover:text-foreground"
+                              className="rounded-full border border-border/50 bg-card/60 px-2.5 py-1 text-caption text-foreground/80 transition-colors hover:border-border/80 hover:bg-card/80 hover:text-foreground"
                             >
                               Drill into this period →
                             </button>
@@ -813,7 +769,7 @@ export default function AiActivityAggregateBlock({
             </tbody>
             <tfoot>
               <tr className="border-t border-border/40 bg-muted/20 font-medium">
-                <td className="whitespace-nowrap px-3 py-1.5 text-[10px] uppercase tracking-[0.1em] text-muted-foreground">
+                <td className="whitespace-nowrap px-3 py-1.5 text-micro uppercase tracking-[0.1em] text-muted-foreground">
                   Total
                 </td>
                 <td className="px-2 py-1.5" />
@@ -855,13 +811,13 @@ export default function AiActivityAggregateBlock({
           </table>
         </div>
       )}
-      <p className="text-[10px] text-muted-foreground/60">
+      <p className="text-micro text-muted-foreground/60">
         {display === 'graph'
           ? `Bars stack ${metric === 'time' ? 'time' : metric === 'cost' ? '~cost' : metric} per period by project · click a bar to drill in`
           : 'Bars show relative time per period · click a row for a summary of what was worked on'}
         {display === 'table' && anyPartial && (
           <>
-            {' '}· <span className="text-amber-500/80">*</span> partial data — some chains
+            {' '}· <span className="text-warning-vivid/80">*</span> partial data — some chains
             in that period exist only as vault markdown (no time/token data), so
             Time, Tok and At list undercount
           </>

@@ -46,9 +46,9 @@ function providerBadgeFor(provider: AiActivityRangeSummaryProvider): { label: st
   // the compact styling used everywhere else the provider is surfaced.
   switch (provider) {
     case 'claude-cli':
-      return { label: 'claude', className: 'text-orange-600 dark:text-orange-300' }
+      return { label: 'claude', className: 'text-tone-orange' }
     case 'local':
-      return { label: 'local', className: 'text-emerald-600 dark:text-emerald-300' }
+      return { label: 'local', className: 'text-success' }
     case 'off':
     default:
       return { label: 'rules based', className: 'text-muted-foreground' }
@@ -136,7 +136,9 @@ export default function ThisWeekDigestBlock({ surface = 'card', onOpen }: ThisWe
   // previous set (its full 1-3 day span, ending the day before the current
   // set begins). Both use month-anchored set boundaries.
   const windows = useMemo(() => {
-    const now = new Date()
+    // To the end of today, not to this moment: the window is kept, and work
+    // done after it was made still belongs in it.
+    const now = new Date(activity.todayIso + 'T23:59:59.999')
     if (!setMode) {
       const start = mondayOf(now)
       return [
@@ -198,7 +200,7 @@ export default function ThisWeekDigestBlock({ surface = 'card', onOpen }: ThisWe
         endMs: prevEnd.getTime(),
       },
     ]
-  }, [setMode])
+  }, [setMode, activity.todayIso])
 
   // For each window: chains (excluding noise buckets), project digest, and
   // a compact summary. Building once per window keeps the render loop clean.
@@ -345,7 +347,7 @@ export default function ThisWeekDigestBlock({ surface = 'card', onOpen }: ThisWe
           )}
           {providerBadge && (
             <span
-              className={cn('block text-[9px] uppercase tracking-[0.08em]', providerBadge.className)}
+              className={cn('block text-nano uppercase tracking-[0.08em]', providerBadge.className)}
               title={`Range summaries in this card use "${provider}" (Settings → AI Activity → Range summary provider)`}
             >
               {providerBadge.label}
@@ -403,14 +405,14 @@ export default function ThisWeekDigestBlock({ surface = 'card', onOpen }: ThisWe
                     <span className="text-xs font-semibold uppercase tracking-[0.08em] text-foreground/80">
                       {section.heading}
                     </span>
-                    <span className="text-[10px] text-muted-foreground/70">{section.label}</span>
+                    <span className="text-micro text-muted-foreground/70">{section.label}</span>
                   </div>
                   {section.summary.chains > 0 && (
                     // Same columns as the project rows (time · % · chevron), so
                     // the set total sits right above the project times.
                     <span className="flex items-baseline gap-3">
                       <span
-                        className="w-14 text-right text-[12px] tabular-nums text-foreground/70"
+                        className="w-14 text-right text-label tabular-nums text-foreground/70"
                         title={`${section.summary.chains} chains · ${section.summary.msgs.toLocaleString()} msgs`}
                       >
                         {section.summary.durLabel}
@@ -428,7 +430,7 @@ export default function ThisWeekDigestBlock({ surface = 'card', onOpen }: ThisWe
                         const pct = Math.round((section.totalMs / usableMs) * 100)
                         return (
                           <span
-                            className="w-10 text-right text-[11px] tabular-nums text-muted-foreground/70"
+                            className="w-10 text-right text-caption tabular-nums text-muted-foreground/70"
                             title={`${section.summary.durLabel} of ${fmtDurationMsBlock(usableMs)} usable (${daysSoFar} day${daysSoFar === 1 ? '' : 's'} × ${usableHours}h · Settings ▸ AI Activity)`}
                           >
                             {pct}%
@@ -440,7 +442,7 @@ export default function ThisWeekDigestBlock({ surface = 'card', onOpen }: ThisWe
                   )}
                 </div>
                 {section.digest.length === 0 ? (
-                  <p className="text-[11px] text-muted-foreground/60">Nothing this window.</p>
+                  <p className="text-caption text-muted-foreground/60">Nothing this window.</p>
                 ) : (
                   <div className="space-y-1">
                     {section.digest.map(d => (

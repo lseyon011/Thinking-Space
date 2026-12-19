@@ -27,6 +27,9 @@ import {
   type NodeRecord,
 } from '../../src/services/lego_blocks/integrations/dbBlock'
 import { homedir } from 'node:os'
+import { createDrawingToolsBlock } from '../../src/services/lego_blocks/integrations/drawingToolsBlock'
+import { isDrawingCapabilityBlock, registerDrawingToolsBlock } from '../../src/services/lego_blocks/units/drawingCapabilityBlock'
+import { DRAWING_COMMAND_EXAMPLES, DRAWING_COMMAND_FIELDS } from './drawingCommandHelp'
 
 interface InvokePayload {
   vaultRoot: string
@@ -217,7 +220,7 @@ export class NodeVaultFS implements VaultFS {
 
 const NUMBER_FIELDS = new Set(['limit', 'lineNumber', 'buckets'])
 const ARRAY_FIELDS = new Set(['tags', 'items', 'artifacts', 'relatedNodes', 'emotions', 'comments', 'derived_from', 'changed_paths', 'concept_subpath', 'insights', 'files_touched', 'linked_notes', 'add', 'remove', 'accept', 'reject', 'written', 'read', 'undertakings'])
-const BOOLEAN_FIELDS = new Set(['dryRun', 'dry-run', 'date_header', 'text-stdin', 'overwrite', 'deleteClaudeSession', 'allowNew'])
+const BOOLEAN_FIELDS = new Set(['quick', 'again', 'standalone', 'dryRun', 'dry-run', 'date_header', 'text-stdin', 'overwrite', 'deleteClaudeSession', 'allowNew'])
 const JSON_FIELDS = new Set(['frontmatter', 'set', 'append_unique'])
 /** Arrays of *objects*, unlike ARRAY_FIELDS which coerces every element to a
  *  string. A batch of assignment proposals is structured — target, confidence,
@@ -265,6 +268,13 @@ export function resolveCommandShortcut(
       warnings: [`Shortcut "${normalized}" expanded to "${directAlias}".`],
     }
   }
+
+  // "drawing new jet-engine" is "drawing.new --name jet-engine"; "skill list" is "skill.list". The word may
+  // also come after flags ("drawing --to x new jet-engine"): it is the first word that names a command of the group.
+  const known = (name: string) => listCapabilitiesOrch().some(capability => capability.name === name)
+  const sub = known(normalized) ? (args[0] && known(`${normalized}.${args[0]}`) ? 0 : -1) : args.findIndex(arg => !arg.startsWith('-') && known(`${normalized}.${arg}`))
+  if (sub >= 0) return resolveCommandShortcut(`${normalized}.${args[sub]}`, [...args.slice(sub + 1), ...args.slice(0, sub)])
+  if (isDrawingCapabilityBlock(normalized) && args[0] && !args[0].startsWith('-')) return { command: normalized, args: ['--name', ...args], warnings: [] }
 
   const taskStatusShortcut: Record<string, string> = {
     done: 'done',
@@ -728,6 +738,7 @@ export function buildCLIInvokePayload(
 }
 
 const CAPABILITY_EXAMPLES: Record<string, string[]> = {
+  ...DRAWING_COMMAND_EXAMPLES,
   'read_note': [
     'thinkspc read_note --path "lifeblood_systems/Understanding Myself/thoughts/2025-12-19.md"',
   ],
@@ -964,6 +975,7 @@ export function renderRunnerHelp(): string {
 }
 
 const CAPABILITY_INPUT_FIELDS: Record<string, Array<{ flag: string; required: boolean; note?: string }>> = {
+  ...DRAWING_COMMAND_FIELDS,
   'read_note': [{ flag: 'path', required: true }],
   'write_note': [
     { flag: 'path', required: true },
@@ -1552,6 +1564,9 @@ function renderInvokeOutputBrief(payload: unknown): string {
     }
   }
 
+  // what a command says in its own words, or a skill's instructions, is the answer
+  const said = asString(data.report) ?? asString(data.instructions)
+  if (said) return said
   const dataPath = asString(data.path)
   if (dataPath) lines.push(`Path: ${dataPath}`)
   if (Array.isArray(data.likely_impacted)) lines.push(`Likely impacted: ${data.likely_impacted.length}`)
@@ -1689,6 +1704,11 @@ export async function runCapabilityRunnerCommand(
   }
 
   const fs = new NodeVaultFS(payload.vaultRoot)
+  // a drawing and a skill ask nothing of the organizer, so the vault is not read for them
+  if (/^(drawing|skill)\./.test(payload.request.capability)) {
+    registerDrawingToolsBlock(createDrawingToolsBlock(path.resolve(payload.vaultRoot)))
+    return invokeCapabilityOrch(payload.request, { fs })
+  }
   const isWrite = capabilityRequiresVaultSync(payload.request.capability)
   // Hydrate the organizer DB for every capability — reads included. Search,
   // list, and get capabilities query IndexedDB, so skipping sync on reads
@@ -1871,12 +1891,10 @@ export function installLocalStorageShim(): void {
 
 function applyRunnerFeatureFlagsFromEnv(): void {
   const hasAgent = process.env.LTM_AGENT_CAPABILITIES_ENABLED !== undefined
-  const hasFastapi = process.env.LTM_FASTAPI_CAPABILITY_ADAPTER_ENABLED !== undefined
-  if (!hasAgent && !hasFastapi) return
+  if (!hasAgent) return
 
   let flags = {
     agent_capabilities_enabled: false,
-    fastapi_capability_adapter_enabled: false,
   }
 
   try {
@@ -1885,20 +1903,13 @@ function applyRunnerFeatureFlagsFromEnv(): void {
       const existing = JSON.parse(existingRaw) as Partial<typeof flags>
       flags = {
         agent_capabilities_enabled: existing.agent_capabilities_enabled ?? flags.agent_capabilities_enabled,
-        fastapi_capability_adapter_enabled:
-          existing.fastapi_capability_adapter_enabled ?? flags.fastapi_capability_adapter_enabled,
       }
     }
   } catch {
     // ignore malformed storage entry
   }
 
-  if (hasAgent) {
-    flags.agent_capabilities_enabled = parseBooleanEnv(process.env.LTM_AGENT_CAPABILITIES_ENABLED)
-  }
-  if (hasFastapi) {
-    flags.fastapi_capability_adapter_enabled = parseBooleanEnv(process.env.LTM_FASTAPI_CAPABILITY_ADAPTER_ENABLED)
-  }
+  flags.agent_capabilities_enabled = parseBooleanEnv(process.env.LTM_AGENT_CAPABILITIES_ENABLED)
 
   globalThis.localStorage.setItem(STORAGE_KEYS.capabilityFeatureFlags, JSON.stringify(flags))
 }

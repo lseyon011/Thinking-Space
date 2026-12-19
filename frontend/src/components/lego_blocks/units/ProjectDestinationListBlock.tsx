@@ -14,6 +14,7 @@
 import { useMemo, useState } from 'react'
 import { Search } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { SELECTED_ON_PANEL_CLASS_BLOCK } from '@/components/lego_blocks/units/ui/selectedStyleBlock'
 import { configuredVaultNameBlock } from '@/services/lego_blocks/units/vaultNameBlock'
 import type { ProjectDestinationBlock } from '@/services/lego_blocks/units/noteComposerBlock'
 
@@ -62,8 +63,8 @@ export default function ProjectDestinationListBlock({
 
   const rowClass = (active: boolean) => cn(
     'ltm-motion-fast flex w-full items-baseline gap-2 rounded-lg px-2.5 text-left transition-colors',
-    touch ? 'min-h-[44px] py-2 text-sm' : 'py-1.5 text-[13px]',
-    active ? 'bg-foreground text-background' : 'hover:bg-muted',
+    touch ? 'min-h-[44px] py-2 text-sm' : 'py-1.5 text-body',
+    active ? SELECTED_ON_PANEL_CLASS_BLOCK : 'hover:bg-muted',
   )
 
   return (
@@ -96,7 +97,7 @@ export default function ProjectDestinationListBlock({
         >
           <span className="shrink-0 font-medium">{vaultName}</span>
           <span className={cn(
-            'truncate font-mono text-[11px]',
+            'truncate font-mono text-caption',
             activeKey === null ? 'opacity-70' : 'text-muted-foreground',
           )}>
             vault root
@@ -115,7 +116,7 @@ export default function ProjectDestinationListBlock({
             >
               <span className="shrink-0 font-medium">{destination.name}</span>
               <span className={cn(
-                'truncate font-mono text-[11px]',
+                'truncate font-mono text-caption',
                 active ? 'opacity-70' : 'text-muted-foreground',
               )}>
                 {destination.segments.join('/')}
@@ -125,7 +126,7 @@ export default function ProjectDestinationListBlock({
         })}
 
         {filtered.length === 0 && (
-          <div className="px-2.5 py-2 text-[11px] text-muted-foreground">
+          <div className="px-2.5 py-2 text-caption text-muted-foreground">
             No project matches “{query.trim()}”.
           </div>
         )}
@@ -136,7 +137,7 @@ export default function ProjectDestinationListBlock({
         // rooted outside the vault (a code checkout), which cannot hold notes.
         // Either way Explorer is the way through, so say so rather than showing
         // an empty box.
-        <div className="px-2.5 pb-1 text-[11px] leading-relaxed text-muted-foreground">
+        <div className="px-2.5 pb-1 text-caption leading-relaxed text-muted-foreground">
           No projects with a vault folder yet. Add one in Settings, or use Browse
           to pick any folder.
         </div>

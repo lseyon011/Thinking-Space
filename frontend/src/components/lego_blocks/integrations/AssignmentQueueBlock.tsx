@@ -8,6 +8,7 @@ import {
   type QueueSessionBlock,
   type QueueItem,
 } from '@/services/orchestrators/assignmentQueueOrch'
+import { EmptyStateBlock } from '@/components/lego_blocks/units/ui/StateBlock'
 import ChainTranscriptSlideOverBlock from '@/components/lego_blocks/integrations/ChainTranscriptSlideOverBlock'
 import AssignmentManualPaneBlock from '@/components/lego_blocks/integrations/AssignmentManualPaneBlock'
 import InlineEditorBlock, { preloadInlineEditorBlock } from '@/components/lego_blocks/units/ui/InlineEditorBlock'
@@ -92,15 +93,15 @@ function bandToneBlock(confidence: number): BandTone {
   switch (confidenceBandBlock(confidence)) {
     case 'high':
       return {
-        text: 'text-emerald-600 dark:text-emerald-400',
-        bar: 'bg-emerald-500',
-        soft: 'bg-emerald-500/15',
+        text: 'text-success',
+        bar: 'bg-success-vivid',
+        soft: 'bg-success-vivid/15',
       }
     case 'medium':
       return {
-        text: 'text-amber-600 dark:text-amber-400',
-        bar: 'bg-amber-500',
-        soft: 'bg-amber-500/15',
+        text: 'text-warning',
+        bar: 'bg-warning-vivid',
+        soft: 'bg-warning-vivid/15',
       }
     default:
       return {
@@ -516,7 +517,7 @@ export default function AssignmentQueueBlock({ queue, loading, onReload, onClose
       {(error || orphaned.length > 0 || unreadableTotal > 0) && (
         <div className="shrink-0 space-y-2 border-b border-border px-5 py-2.5">
           {error && (
-            <p className="rounded-md border border-red-300 bg-red-50 px-3 py-1.5 text-xs text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300">
+            <p className="rounded-md border border-destructive-vivid/50 bg-destructive-vivid/10 px-3 py-1.5 text-xs text-destructive-strong">
               {error}
             </p>
           )}
@@ -524,7 +525,7 @@ export default function AssignmentQueueBlock({ queue, loading, onReload, onClose
               queue and no reason for it. Loud, not silent — this is a proposing
               pass with a bug, and it must not read as "nothing to do". */}
           {orphaned.length > 0 && (
-            <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200">
+            <p className="rounded-md border border-warning-vivid/50 bg-warning-vivid/10 px-3 py-1.5 text-xs text-warning-strong">
               {orphaned.length} proposal{orphaned.length === 1 ? '' : 's'} name a session that does not
               exist — a proposing pass sent bad session ids (
               {[...new Set(orphaned.map(p => p.proposedBy))].join(', ')}).
@@ -536,7 +537,7 @@ export default function AssignmentQueueBlock({ queue, loading, onReload, onClose
               over it. Red rather than amber — an orphan is one bad pass, this is
               data on disk the app cannot read. */}
           {unreadableTotal > 0 && (
-            <div className="rounded-md border border-red-300 bg-red-50 px-3 py-1.5 text-xs text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300">
+            <div className="rounded-md border border-destructive-vivid/50 bg-destructive-vivid/10 px-3 py-1.5 text-xs text-destructive-strong">
               <p>
                 {unreadableTotal} line{unreadableTotal === 1 ? '' : 's'} on disk could not be read
                 {unreadable.proposals > 0 && ` (${unreadable.proposals} proposal${unreadable.proposals === 1 ? '' : 's'})`}
@@ -544,7 +545,7 @@ export default function AssignmentQueueBlock({ queue, loading, onReload, onClose
                 . This queue is incomplete, not empty.
               </p>
               {unreadable.samples.length > 0 && (
-                <p className="mt-1 truncate font-mono text-[11px] opacity-80" title={unreadable.samples[0]}>
+                <p className="mt-1 truncate font-mono text-caption opacity-80" title={unreadable.samples[0]}>
                   {unreadable.samples[0]}
                 </p>
               )}
@@ -663,7 +664,7 @@ export default function AssignmentQueueBlock({ queue, loading, onReload, onClose
                           onClick={() =>
                             void dispose({ kind: 'new', title: retargetQuery.trim() }, 'created')
                           }
-                          className="flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-left text-sm font-medium text-sky-700 hover:bg-sky-50 dark:text-sky-400 dark:hover:bg-sky-950"
+                          className="flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-left text-sm font-medium text-link hover:bg-info-vivid/10"
                         >
                           <Sparkles className="h-3.5 w-3.5 shrink-0" />
                           <span className="truncate">Create “{retargetQuery.trim()}”</span>
@@ -671,7 +672,7 @@ export default function AssignmentQueueBlock({ queue, loading, onReload, onClose
                       </li>
                     )}
                   </ul>
-                  <p className="mt-2 text-[11px] text-muted-foreground">
+                  <p className="mt-2 text-caption text-muted-foreground">
                     <KbdBlock>esc</KbdBlock> to back out
                   </p>
                 </div>
@@ -716,7 +717,7 @@ export default function AssignmentQueueBlock({ queue, loading, onReload, onClose
                       </li>
                     )}
                   </ul>
-                  <p className="mt-2 text-[11px] text-muted-foreground">
+                  <p className="mt-2 text-caption text-muted-foreground">
                     <KbdBlock>esc</KbdBlock> to back out
                   </p>
                 </div>
@@ -840,10 +841,10 @@ function CardBlock({
 
   return (
     <article className="mx-auto max-w-2xl">
-      <div className="flex flex-wrap items-center gap-2 text-[11px] uppercase tracking-wide text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-2 text-caption uppercase tracking-wide text-muted-foreground">
         <span className="rounded bg-muted px-1.5 py-0.5 font-medium">{item.group.projectId}</span>
         {item.group.target.kind === 'new' && (
-          <span className="rounded bg-sky-500/15 px-1.5 py-0.5 font-medium text-sky-700 dark:text-sky-400">
+          <span className="rounded bg-info-vivid/15 px-1.5 py-0.5 font-medium text-link">
             would mint
           </span>
         )}
@@ -858,7 +859,7 @@ function CardBlock({
             <select
               value={sectionKey ?? ''}
               onChange={event => onSection(event.target.value)}
-              className="rounded border border-transparent bg-muted px-1.5 py-0.5 text-[11px] font-medium text-foreground outline-none hover:border-border focus:border-ring"
+              className="rounded border border-transparent bg-muted px-1.5 py-0.5 text-caption font-medium text-foreground outline-none hover:border-border focus:border-ring"
             >
               {!sectionKey && <option value="">Pick a section…</option>}
               {sections.map(entry => (
@@ -914,7 +915,7 @@ function CardBlock({
             </button>
           )}
           {renamed && (
-            <span className="mt-2 shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-amber-700 dark:text-amber-400">
+            <span className="mt-2 shrink-0 rounded bg-warning-vivid/15 px-1.5 py-0.5 text-micro font-medium uppercase tracking-wide text-warning-strong">
               renamed
             </span>
           )}
@@ -934,7 +935,7 @@ function CardBlock({
           would be telling the human after they had already decided. Advisory:
           a new strand may legitimately resemble its neighbours. */}
       {item.group.target.kind === 'new' && (item.group.proposals[0]?.similar?.length ?? 0) > 0 && (
-        <div className="mt-3 rounded-md border border-amber-300/70 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
+        <div className="mt-3 rounded-md border border-warning-vivid/35 bg-warning-vivid/10 px-3 py-2 text-xs text-warning-strong">
           <p className="font-medium">This resembles an undertaking you already have:</p>
           <ul className="mt-1 space-y-0.5">
             {item.group.proposals[0].similar?.map(entry => (
@@ -999,7 +1000,7 @@ function CardBlock({
       </ul>
       {added.length > 0 && (
         <>
-          <p className="mt-4 px-2 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+          <p className="mt-4 px-2 text-caption font-medium uppercase tracking-wide text-muted-foreground">
             Added by you
           </p>
           <ul className="mt-1 space-y-0.5">
@@ -1010,7 +1011,7 @@ function CardBlock({
                   className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted"
                   title="Open the transcript"
                 >
-                  <Plus className="h-3 w-3 shrink-0 translate-y-0.5 text-sky-600 dark:text-sky-400" />
+                  <Plus className="h-3 w-3 shrink-0 translate-y-0.5 text-link" />
                   <span className="min-w-0 flex-1 truncate">{session.title}</span>
                   <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                     {session.date} · {session.activeMinutes}m
@@ -1044,30 +1045,17 @@ function CardBlock({
 
 function EmptyBlock({ unproposed, onShowUnsorted }: { unproposed: number; onShowUnsorted: () => void }) {
   return (
-    <div className="flex flex-1 flex-col items-center justify-center px-6 py-12 text-center">
-      <div className="rounded-full bg-muted p-3">
-        <Inbox className="h-6 w-6 text-muted-foreground" />
-      </div>
-      <p className="mt-4 text-sm font-medium">
-        {unproposed > 0 ? 'Nothing suggested right now.' : 'All sorted.'}
-      </p>
-      {/* An AI pass is an accelerator here, never a gate. "Ask Kai to take a
-          pass" used to be the only thing this said, which left the larger half
-          of the backlog unreachable until a model had had an opinion about it. */}
-      <p className="mt-1 max-w-sm text-sm text-muted-foreground">
-        {unproposed > 0
-          ? `${unproposed} sessions still need an answer. Sort them yourself, or ask Kai to take a pass first.`
-          : 'Every session has an answer.'}
-      </p>
-      {unproposed > 0 && (
-        <button
-          onClick={onShowUnsorted}
-          className="mt-4 rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground hover:bg-primary/90"
-        >
-          Sort them
-        </button>
-      )}
-    </div>
+    // An AI pass is an accelerator here, never a gate. "Ask Kai to take a
+    // pass" used to be the only thing this said, which left the larger half
+    // of the backlog unreachable until a model had had an opinion about it.
+    <EmptyStateBlock
+      fill done={unproposed === 0}
+      title={unproposed > 0 ? 'Nothing suggested right now' : 'All sorted'}
+      description={unproposed > 0
+        ? `${unproposed} sessions still need an answer. Sort them yourself, or ask Kai to take a pass first.`
+        : 'Every session has an answer.'}
+      action={unproposed > 0 ? { label: 'Sort them', onClick: onShowUnsorted } : undefined}
+    />
   )
 }
 

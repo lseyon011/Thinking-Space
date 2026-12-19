@@ -69,11 +69,11 @@ function StatusPillBlock({ ok, label, title }: { ok: boolean; label: string; tit
     <span
       title={title}
       className={cn(
-        'inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px]',
-        ok ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : 'bg-red-500/10 text-red-600 dark:text-red-400',
+        'inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-caption',
+        ok ? 'bg-success-vivid/10 text-success-strong' : 'bg-destructive-vivid/10 text-destructive-strong',
       )}
     >
-      <span className={cn('h-1.5 w-1.5 rounded-full', ok ? 'bg-emerald-500' : 'bg-red-500')} />
+      <span className={cn('h-1.5 w-1.5 rounded-full', ok ? 'bg-success-vivid' : 'bg-destructive-vivid')} />
       {label}
     </span>
   )
@@ -82,7 +82,7 @@ function StatusPillBlock({ ok, label, title }: { ok: boolean; label: string; tit
 function TestLineBlock({ result }: { result: TestResultBlock | 'running' | null }) {
   if (!result) return null
   return (
-    <div className={cn('px-3.5 pb-3 text-[12px]', result === 'running' ? 'text-muted-foreground' : result.ok ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600 dark:text-red-400')}>
+    <div className={cn('px-3.5 pb-3 text-label', result === 'running' ? 'text-muted-foreground' : result.ok ? 'text-success' : 'text-destructive')}>
       {result === 'running' ? <span className="inline-flex items-center gap-1.5"><Loader2 className="h-3.5 w-3.5 animate-spin" />Sending a test request…</span> : result.text}
     </div>
   )
@@ -127,10 +127,10 @@ export default function AiSettingsOrch() {
     return () => window.clearTimeout(t)
   }, [message])
 
-  const loadProviders = useCallback(async (options?: { forceBackendRefresh?: boolean }): Promise<boolean> => {
+  const loadProviders = useCallback(async (): Promise<boolean> => {
     setLoadingProviders(true)
     try {
-      const items = await listProvidersBlock({ forceBackendRefresh: !!options?.forceBackendRefresh })
+      const items = await listProvidersBlock()
       setProviders(items)
       const selection = resolveAiSelectionFromProvidersOrch(items)
       setSelectedProvider(selection?.provider ?? null)
@@ -242,7 +242,7 @@ export default function AiSettingsOrch() {
   const onHardRefreshProviders = async () => {
     setHardRefreshingProviders(true)
     try {
-      if (await loadProviders({ forceBackendRefresh: true })) say('Provider status refreshed from the backend.')
+      if (await loadProviders()) say('Provider status read again.')
     } finally {
       setHardRefreshingProviders(false)
     }
@@ -290,11 +290,11 @@ export default function AiSettingsOrch() {
       />
 
       {message && (
-        <p className={cn(SETTINGS_PANE_WIDTH_BLOCK, 'flex items-center gap-1.5 text-[12px] text-emerald-700 dark:text-emerald-400')}>
-          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />{message}
+        <p className={cn(SETTINGS_PANE_WIDTH_BLOCK, 'flex items-center gap-1.5 text-label text-success')}>
+          <span className="h-1.5 w-1.5 rounded-full bg-success-vivid" />{message}
         </p>
       )}
-      {error && <p className={cn(SETTINGS_PANE_WIDTH_BLOCK, 'text-[13px] text-destructive')}>{error}</p>}
+      {error && <p className={cn(SETTINGS_PANE_WIDTH_BLOCK, 'text-body text-destructive')}>{error}</p>}
 
       {loadingProviders ? (
         <SettingsGroupBlock heading="Chat & writing">
@@ -340,7 +340,7 @@ export default function AiSettingsOrch() {
                     list="ai-default-models"
                     aria-label="Chat and writing model"
                     placeholder={selectedProvider === 'opensource-ai' ? 'Model id' : 'Model'}
-                    className={cn(SETTINGS_CONTROL_CLASS_BLOCK, 'w-64', modelDirty && 'border-sky-500/70')}
+                    className={cn(SETTINGS_CONTROL_CLASS_BLOCK, 'w-64', modelDirty && 'border-info-vivid/70')}
                   />
                   <datalist id="ai-default-models">{knownModels.map(m => <option key={m} value={m} />)}</datalist>
                 </span>
@@ -452,7 +452,7 @@ export default function AiSettingsOrch() {
           type="button"
           onClick={() => setAdvancedOpen(v => !v)}
           aria-expanded={advancedOpen}
-          className="inline-flex items-center gap-1 px-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground hover:text-foreground"
+          className="inline-flex items-center gap-1 px-1 text-caption font-semibold uppercase tracking-[0.14em] text-muted-foreground hover:text-foreground"
         >
           <ChevronRight className={cn('h-3.5 w-3.5 transition-transform', advancedOpen && 'rotate-90')} />
           Advanced
@@ -502,13 +502,13 @@ export default function AiSettingsOrch() {
             </SettingsGroupBlock>
           )}
 
-          <SettingsGroupBlock heading="Backend">
+          <SettingsGroupBlock heading="Providers">
             <SettingsRowBlock
-              label="Hard refresh"
-              description="Ask the backend for every provider's status again, past its cache."
+              label="Check again"
+              description="Read again which AI providers are signed in."
               control={(
                 <Button size="sm" variant="outline" disabled={loadingProviders || hardRefreshingProviders} onClick={() => { void onHardRefreshProviders() }}>
-                  {hardRefreshingProviders ? 'Refreshing…' : 'Hard refresh'}
+                  {hardRefreshingProviders ? 'Checking…' : 'Check again'}
                 </Button>
               )}
             />
