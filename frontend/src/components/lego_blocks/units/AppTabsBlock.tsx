@@ -1,11 +1,14 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Plus, X } from 'lucide-react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Button } from '@/components/lego_blocks/units/ui/button'
+import * as APP_ICONS from '@/components/lego_blocks/units/ui/appIconsBlock'
 import { cn } from '@/lib/utils'
 import { SELECTED_TAB_CLASS_BLOCK } from '@/components/lego_blocks/units/ui/selectedStyleBlock'
 
 export interface AppWorkspaceTabBlockModel {
   id: string
   label: string
+  /** tabPlaceBlock */
+  place: string
 }
 
 interface AppTabsBlockProps {
@@ -17,7 +20,7 @@ interface AppTabsBlockProps {
   className?: string
 }
 
-export default function AppTabsBlock({
+export default memo(function AppTabsBlock({
   tabs,
   activeTabId,
   onSelectTab,
@@ -59,10 +62,8 @@ export default function AppTabsBlock({
       }
     }
 
-    measure()
-    const observer = new ResizeObserver(() => {
-      measure()
-    })
+    // The observer measures first too, once the page is laid out anyway; asked here, the layout is done twice
+    const observer = new ResizeObserver(measure)
     observer.observe(shell)
     observer.observe(inner)
     observer.observe(createButton)
@@ -196,7 +197,7 @@ export default function AppTabsBlock({
                           className="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted/70 hover:text-foreground"
                           aria-label={`Close ${tab.label} tab`}
                         >
-                          <X className="h-3 w-3" />
+                          <APP_ICONS.close className="h-3 w-3" />
                         </button>
                       )}
                     </div>
@@ -214,18 +215,11 @@ export default function AppTabsBlock({
               })}
             </div>
           </div>
-          <button
-            ref={createTabButtonRef}
-            type="button"
-            onClick={onCreateTab}
-            className="ltm-top-chrome-capsule ltm-motion-fast inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border/60 bg-background/90 text-muted-foreground transition-colors hover:text-foreground"
-            aria-label="Create new app tab"
-            title="New tab"
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </button>
+          <Button ref={createTabButtonRef} type="button" square onClick={onCreateTab} aria-label="Create new app tab" title="New tab">
+            <APP_ICONS.add />
+          </Button>
         </div>
       </div>
     </div>
   )
-}
+})

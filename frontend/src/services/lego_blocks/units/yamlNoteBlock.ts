@@ -34,7 +34,9 @@ export const NODE_STATUSES = [
 
 export type NodeStatus = (typeof NODE_STATUSES)[number]
 
-export type NodePriority = 'low' | 'medium' | 'high' | 'critical'
+export const NODE_PRIORITIES = ['low', 'medium', 'high', 'critical'] as const
+
+export type NodePriority = (typeof NODE_PRIORITIES)[number]
 
 /** Level mapping: program=0, epic=1, idea_bucket=2, idea=3, thought_bucket=4, thought/task/run/handoff=5 */
 export const NODE_TYPE_LEVEL: Record<NodeType, number> = {
@@ -188,6 +190,9 @@ export interface YAMLNote {
 
 // ── Frontmatter delimiter ──
 
+/** YAML without its dates: one written without quotes, as Obsidian does, stays the text it is, and not a moment of this computer's clock. */
+const DAYS_AS_TEXT = yaml.CORE_SCHEMA.extend({ implicit: [new yaml.Type('tag:yaml.org,2002:merge', { kind: 'scalar', resolve: data => data === '<<' })] })
+
 const FM_OPEN = '---'
 const FM_CLOSE_RE = /^---\s*$/m
 
@@ -214,7 +219,7 @@ export function parseNote(content: string): YAMLNote | null {
 
   let parsed: Record<string, unknown>
   try {
-    parsed = yaml.load(yamlStr) as Record<string, unknown>
+    parsed = yaml.load(yamlStr, { schema: DAYS_AS_TEXT }) as Record<string, unknown>
   } catch {
     return null
   }
@@ -222,7 +227,21 @@ export function parseNote(content: string): YAMLNote | null {
   if (!parsed || typeof parsed !== 'object') return null
 
   const frontmatter = normalizeFrontmatter(parsed)
-  return { frontmatter, body }
+  const note = { frontmatter, body }
+  madeUpTimes.set(note, {
+    ...(!parsed.created_at && { created_at: frontmatter.created_at }),
+    ...(!parsed.updated_at && { updated_at: frontmatter.updated_at }),
+  })
+  return note
+}
+
+type NoteTimes = Pick<YAMLFrontmatter, 'created_at' | 'updated_at'>
+const madeUpTimes = new WeakMap<YAMLNote, Partial<NoteTimes>>()
+
+/** Whether this moment is the one `parseNote` put in because the note says none, anew at each reading. False once somebody set it. */
+export function isMadeUpTimeBlock(note: YAMLNote, key: keyof NoteTimes): boolean {
+  const madeUp = madeUpTimes.get(note)?.[key]
+  return madeUp !== undefined && madeUp === note.frontmatter[key]
 }
 
 /**
@@ -348,6 +367,14 @@ export function hasFrontmatter(content: string): boolean {
 
 // ── Internals ──
 
+/** Tags as a list, or as Obsidian takes them too: `tags: work`, `tags: work, home`. */
+function normalizeTags(raw: unknown): string[] | undefined {
+  if (Array.isArray(raw)) return raw.map(String)
+  if (typeof raw !== 'string') return undefined
+  const tags = raw.split(/[,\s]+/).filter(Boolean)
+  return tags.length > 0 ? tags : undefined
+}
+
 function normalizeFrontmatter(raw: Record<string, unknown>): YAMLFrontmatter {
   const rest = { ...raw }
   delete rest.children
@@ -366,7 +393,7 @@ function normalizeFrontmatter(raw: Record<string, unknown>): YAMLFrontmatter {
     parent: raw.parent != null ? String(raw.parent) : undefined,
     parent_uuid: raw.parent_uuid != null ? String(raw.parent_uuid) : undefined,
     parent_type: normalizeOptionalNodeType(raw.parent_type),
-    tags: Array.isArray(raw.tags) ? raw.tags.map(String) : undefined,
+    tags: normalizeTags(raw.tags),
     project_preset_tags: Array.isArray(raw.project_preset_tags) ? raw.project_preset_tags.map(String) : undefined,
     categories: Array.isArray(raw.categories) ? raw.categories.map(String) : undefined,
     progress: typeof raw.progress === 'number' ? raw.progress : undefined,

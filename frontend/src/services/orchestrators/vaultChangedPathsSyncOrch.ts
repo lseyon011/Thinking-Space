@@ -2,10 +2,7 @@
  * Changed-paths sync — brings the IndexedDB cache up to date for a known set of
  * files, without walking the vault.
  *
- * It leaves the cache as `incrementalSync` would for the same change, with one
- * difference: that sync passes over a file whose `updated_at` is unchanged,
- * because iCloud touches files nobody edited. Here the file is known to have
- * changed, so it is always read.
+ * It leaves the cache as `incrementalSync` would for the same change.
  *
  * What it must not do is make a later whole-vault sync miss something:
  * - The last-sync time stays. It says the whole vault was looked at then, and
@@ -23,6 +20,7 @@ import {
   getNodeCount,
   getNodesByPaths,
   getVaultFileIndexPaths,
+  getCopiesOfNotes,
   getVaultFileRecordsByPaths,
   hasIndexedFileUnder,
   UNPROCESSED_FILE_SIZE,
@@ -30,12 +28,14 @@ import {
 import type { VaultExternalChangeKind } from '@/services/lego_blocks/integrations/vaultExternalChangeBlock'
 import {
   getCachedFilePathsArray,
+  knownTextMarksBlock,
   reconcileMovesByUuid,
   resolveMaxSyncFileSizeBytes,
   SEARCHABLE_ASSET_EXTENSIONS,
   setCachedFilePaths,
   syncEntries,
   toVaultFileRecords,
+  type ReadMarksBlock,
   type VaultSyncOptions,
 } from '@/services/lego_blocks/integrations/vaultNoteIndexerBlock'
 import { EXCLUDED_DIRS } from '@/services/lego_blocks/units/vaultConstantsBlock'
@@ -44,7 +44,6 @@ import { getSyncExcludedPathPrefixes, isPathSyncExcluded } from '@/services/lego
 import {
   getLastSyncTimestamp,
   isVaultIndexTrusted,
-  refreshHomeSnapshotAfterSync,
   waitForVaultSyncs,
 } from './vaultSyncOrch'
 
@@ -157,46 +156,48 @@ export async function syncChangedPaths(
   }
 
   // Moves and deletes, as incrementalSync does them.
-  const flags = getCapabilityFeatureFlags()
-  const suspectedDeletes = [...(await getNodesByPaths(goneNotes)).keys()]
-  let deletes = suspectedDeletes
-  let movedTo = new Set<string>()
-  if (flags.hybrid_sync_reconciliation_enabled && suspectedDeletes.length > 0) {
-    const reconciled = await reconcileMovesByUuid({
-      fs: vaultFs,
-      allEntries: notes,
-      cachedPaths: new Set((await getNodesByPaths(notes.map(entry => entry.path))).keys()),
-      suspectedDeletes,
-      maxFileSizeBytes: resolveMaxSyncFileSizeBytes(options),
-    })
-    deletes = reconciled.trueDeletes
-    movedTo = reconciled.movedNewPaths
-  }
-  await bulkDeleteNodesByPaths(deletes)
-  await bulkDeleteLinksForFiles(deletes)
+  const suspectedDeletes = [...new Set([...(await getNodesByPaths(goneNotes)).keys(), ...(await getVaultFileRecordsByPaths(goneNotes)).keys()])]
+  const { trueDeletes, deletedUuids, read: alreadyRead } = await reconcileMovesByUuid({
+    fs: vaultFs,
+    newEntries: notes.filter(entry => !indexed.has(entry.path)),
+    gonePaths: suspectedDeletes,
+    maxFileSizeBytes: resolveMaxSyncFileSizeBytes(options),
+  })
+  await bulkDeleteNodesByPaths(trueDeletes)
+  await bulkDeleteLinksForFiles(trueDeletes)
 
   // A file the index has at this very (mtime, size) was processed already, by
   // the app itself after a save or by a sync.
   const trusted = isVaultIndexTrusted()
   const toProcess = toVaultFileRecords(notes).flatMap((record, i) => {
-    const before = trusted && !movedTo.has(record.path) ? indexed.get(record.path) : undefined
+    const before = trusted ? indexed.get(record.path) : undefined
     return before?.mtime === record.mtime && before.size === record.size ? [] : [notes[i]]
   })
+
+  // The copy of a note that is gone takes its row.
+  for (const path of await getCopiesOfNotes(deletedUuids)) {
+    const stat = toProcess.some(entry => entry.path === path) || goneNotes.includes(path) ? null : await vaultFs.stat(path).catch(() => null)
+    if (stat) toProcess.push({ path, size: stat.size, mtime: stat.mtime, ctime: stat.ctime ?? 0 })
+  }
+  let marks: ReadMarksBlock | undefined
 
   const result = toProcess.length === 0 ? null : await syncEntries({
     fs: vaultFs,
     entries: toProcess,
+    alreadyRead,
+    onProcessed: async (_done, read) => { marks = read },
+    knownTextMarks: trusted ? await knownTextMarksBlock(indexed, toProcess.map(entry => entry.path)) : undefined,
     options,
     candidatePaths: await currentNotePaths(notes, goneNotes),
     linksStartEmpty: false,
-    autoHealEnabled: flags.yaml_fields_auto_heal_enabled,
+    autoHealEnabled: getCapabilityFeatureFlags().yaml_fields_auto_heal_enabled,
   })
   if (!result && goneNotes.length > 0) await currentNotePaths(notes, goneNotes)
 
   const failed = new Set(result?.errors.map(error => error.path))
   const wroteIndex = await applyFileIndexChanges({
     files: {
-      put: toVaultFileRecords(toProcess).map(record =>
+      put: toVaultFileRecords(toProcess, marks).map(record =>
         failed.has(record.path) ? { ...record, size: UNPROCESSED_FILE_SIZE } : record),
       remove: goneNotes,
     },
@@ -209,7 +210,6 @@ export async function syncChangedPaths(
   const changedNotes = (result?.parsedNodes ?? 0) > 0 || suspectedDeletes.length > 0
   const changedSomething = changedNotes || wroteIndex
   if (changedSomething) notifyVaultIndexChangedBlock()
-  if (changedNotes) refreshHomeSnapshotAfterSync('files', true)
 
   // Reading can fail for a moment; a key that belongs to another note stays so
   // until one of the two is edited, and a walk would not change it.

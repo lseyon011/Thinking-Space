@@ -15,8 +15,10 @@
  * same directory as its target, never in os.tmpdir().
  */
 
+import * as fs from 'fs';
 import * as fsPromises from 'fs/promises';
 import * as path from 'path';
+import { inFileTurnBlock } from './fileTurnBlock';
 
 /** Temps are dot-prefixed (hidden from Finder and from vault walks that skip
  *  dotfiles) and carry a distinctive infix so the vault watcher can ignore
@@ -83,16 +85,30 @@ async function resolveWriteTargetBlock(targetFullPath: string): Promise<string> 
   }
 }
 
-/** Preserve the target's permission bits across the replacement.
+/** What the target is, for the new file to take over.
  *
- *  `writeFile` on an existing file keeps its mode; rename installs the temp's
- *  mode instead. Without this, every save would quietly reset a file the user
- *  had chmod'd. */
-async function existingModeBlock(targetFullPath: string): Promise<number | null> {
+ *  `writeFile` on an existing file keeps its mode and its creation date; rename
+ *  installs the temp's instead. Without this, every save would quietly reset a
+ *  file the user had chmod'd, and a note of last year was "created" today. */
+async function existingFileBlock(targetFullPath: string): Promise<{ mode: number; bornMs: number } | null> {
   try {
-    return (await fsPromises.stat(targetFullPath)).mode & 0o777;
+    const { mode, birthtimeMs } = await fsPromises.stat(targetFullPath);
+    return { mode: mode & 0o777, bornMs: birthtimeMs };
   } catch {
     return null;
+  }
+}
+
+/** Gives a new file the creation date of the one it replaces. No call sets that date, but macOS moves it back to
+ *  a "changed" date that is before it; elsewhere this does nothing. A date is not worth a save: failure is ignored. */
+async function keepBirthBlock(handle: fsPromises.FileHandle, bornMs: number): Promise<void> {
+  if (process.platform !== 'darwin' || !(bornMs > 0)) return;
+  try {
+    const { atimeMs, mtimeMs, birthtimeMs } = await handle.stat();
+    if (bornMs >= birthtimeMs) return;
+    try { await handle.utimes(atimeMs / 1000, bornMs / 1000); } finally { await handle.utimes(atimeMs / 1000, mtimeMs / 1000); }
+  } catch {
+    // Ignored on purpose — see above.
   }
 }
 
@@ -126,6 +142,9 @@ async function writeAtomicBlock(
   targetFullPath: string,
   data: string | Uint8Array,
   encoding: BufferEncoding | null,
+  givenMode?: number,
+  /** Puts the finished temp in the target's place. Throws when it must not. */
+  swap: (tempPath: string, resolvedTarget: string) => Promise<void> = (tempPath, resolvedTarget) => fsPromises.rename(tempPath, resolvedTarget),
 ): Promise<void> {
   const resolvedTarget = await resolveWriteTargetBlock(targetFullPath);
   const dir = path.dirname(resolvedTarget);
@@ -138,17 +157,19 @@ async function writeAtomicBlock(
     await sweepAtomicTempsBlock(dir);
   }
 
-  const mode = await existingModeBlock(resolvedTarget);
+  const existing = await existingFileBlock(resolvedTarget);
+  const mode = givenMode ?? existing?.mode ?? null;
   const tempPath = atomicTempPathBlock(resolvedTarget);
 
   let handle: fsPromises.FileHandle | null = null;
   try {
-    handle = await fsPromises.open(tempPath, 'wx');
+    handle = await fsPromises.open(tempPath, 'wx', givenMode);
     if (typeof data === 'string') {
       await handle.writeFile(data, encoding ?? 'utf-8');
     } else {
       await handle.writeFile(data);
     }
+    if (existing) await keepBirthBlock(handle, existing.bornMs);
     // The whole point. Without this the rename can land before the bytes do,
     // and a power loss leaves a correctly-named, empty or partial file — the
     // exact failure atomicity was supposed to remove.
@@ -157,7 +178,7 @@ async function writeAtomicBlock(
     handle = null;
 
     if (mode !== null) await fsPromises.chmod(tempPath, mode);
-    await fsPromises.rename(tempPath, resolvedTarget);
+    await swap(tempPath, resolvedTarget);
   } catch (err) {
     await handle?.close().catch(() => {});
     await fsPromises.unlink(tempPath).catch(() => {});
@@ -167,21 +188,151 @@ async function writeAtomicBlock(
   await syncDirectoryBlock(dir);
 }
 
-/** Atomically write text. Replaces `fsPromises.writeFile(full, data, 'utf-8')`. */
+/** Atomically write text. Replaces `fsPromises.writeFile(full, data, 'utf-8')`.
+ *  With a `mode` the file has it from its first moment, also one that had
+ *  another; without, a file that is there keeps its own. */
 export async function atomicWriteFileBlock(
   targetFullPath: string,
   data: string,
   encoding: BufferEncoding = 'utf-8',
+  mode?: number,
 ): Promise<void> {
-  await writeAtomicBlock(targetFullPath, data, encoding);
+  await writeAtomicBlock(targetFullPath, data, encoding, mode);
 }
 
 /** Atomically write bytes. Replaces `fsPromises.writeFile(full, bytes)`. */
 export async function atomicWriteBytesBlock(
   targetFullPath: string,
   data: Uint8Array,
+  mode?: number,
 ): Promise<void> {
-  await writeAtomicBlock(targetFullPath, data, null);
+  await writeAtomicBlock(targetFullPath, data, null, mode);
+}
+
+/** What a refused write says. Only an error's words cross to the page, so it knows the refusal by this. */
+export const FILE_CHANGED_MARK_BLOCK = 'VAULT_FILE_CHANGED';
+
+function fileChangedErrorBlock(isGone: boolean): Error {
+  return new Error(`${FILE_CHANGED_MARK_BLOCK}${isGone ? ' (gone)' : ''}: something else changed this file, so it was not written.`);
+}
+
+/** Which version of a file is there, without its content: a stat never waits for iCloud to bring it. Null when there is none. */
+function versionOfBlock(stat: fs.BigIntStats | undefined): string | null {
+  return stat ? [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(' ') : null;
+}
+
+const LOOKS_BLOCK = 5;
+
+/**
+ * Writes only over the text (or bytes) the caller read; with `expected` null, only where no file is.
+ * Otherwise throws with `FILE_CHANGED_MARK_BLOCK`, and what is there stays.
+ *
+ * The file is read and compared without holding up the app: it may still be in iCloud, or on a slow
+ * disk. Then, in one step nothing in this process comes between, the same file must still be there
+ * and the new one takes its place. Our own programs, the app and each `thinkspc`, take turns at that step
+ * (`fileTurnBlock.ts`); another program has some microseconds left. A file that was only touched (iCloud, a tag) is read again.
+ */
+export async function atomicWriteIfUnchangedBlock(
+  targetFullPath: string,
+  data: string | Uint8Array,
+  expected: string | Uint8Array | null,
+): Promise<void> {
+  // Before anything is made: a folder that is gone is not made again for a file that was in it.
+  if (expected !== null && !fs.existsSync(targetFullPath)) throw fileChangedErrorBlock(true);
+  await writeAtomicBlock(targetFullPath, data, typeof data === 'string' ? 'utf-8' : null, undefined, async (tempPath, target) => {
+    const versionNow = () => versionOfBlock(fs.statSync(target, { bigint: true, throwIfNoEntry: false }));
+    if (expected === null) {
+      await inFileTurnBlock(target, () => {
+        if (fs.lstatSync(target, { throwIfNoEntry: false })) throw fileChangedErrorBlock(false);
+        fs.renameSync(tempPath, target);
+      });
+      return;
+    }
+    for (let look = 0; look < LOOKS_BLOCK; look++) {
+      const version = versionNow();
+      if (version === null) throw fileChangedErrorBlock(true);
+      const there = await fsPromises.readFile(target).catch((error: NodeJS.ErrnoException) => {
+        throw error.code === 'ENOENT' ? fileChangedErrorBlock(true) : error;
+      });
+      // Another encoding: what the page was given has lost some of its letters already, and saving would lose them here.
+      if (typeof expected === 'string' && !Buffer.from(there.toString('utf-8')).equals(there)) {
+        throw new Error('This file is not plain UTF-8 text. Saving would damage it, so it was not saved.');
+      }
+      // Text is compared as the page was given it: decoded the way `vault:read` does.
+      const isSame = typeof expected === 'string' ? there.toString('utf-8') === expected : there.equals(expected);
+      if (!isSame) throw fileChangedErrorBlock(false);
+      const isWritten = await inFileTurnBlock(target, () => {
+        if (versionNow() !== version) return false;
+        fs.renameSync(tempPath, target);
+        return true;
+      });
+      if (isWritten) return;
+    }
+    throw new Error('Something else keeps changing this file, so it was not written just now.');
+  });
+}
+
+/** What a page asks for: with `expected` left out whatever is there is replaced. */
+export function atomicWriteForPageBlock(targetFullPath: string, data: string | Uint8Array, expected: string | Uint8Array | null | undefined): Promise<void> {
+  if (expected !== undefined) return atomicWriteIfUnchangedBlock(targetFullPath, data, expected);
+  return typeof data === 'string' ? atomicWriteFileBlock(targetFullPath, data) : atomicWriteBytesBlock(targetFullPath, data);
+}
+
+/** The same write, step for step, for code that cannot wait: small files only
+ *  (settings, a schedule, a script), since nothing else runs meanwhile. */
+export function atomicWriteFileSyncBlock(targetFullPath: string, data: string | Uint8Array, mode?: number): void {
+  let target = targetFullPath;
+  try {
+    if (fs.lstatSync(target).isSymbolicLink()) target = fs.realpathSync(target);
+  } catch {
+    // Not there yet.
+  }
+  const dir = path.dirname(target);
+  fs.mkdirSync(dir, { recursive: true });
+  if (!sweptDirsBlock.has(dir)) {
+    sweptDirsBlock.add(dir);
+    void sweepAtomicTempsBlock(dir);
+  }
+  let finalMode = mode;
+  try {
+    finalMode ??= fs.statSync(target).mode & 0o777;
+  } catch {
+    // A new file, with the mode a new file gets.
+  }
+  const tempPath = atomicTempPathBlock(target);
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(tempPath, 'wx', mode);
+    fs.writeFileSync(fd, data);
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = null;
+    if (finalMode !== undefined) fs.chmodSync(tempPath, finalMode);
+    fs.renameSync(tempPath, target);
+  } catch (err) {
+    try { if (fd !== null) fs.closeSync(fd); } catch { /* closed already */ }
+    try { fs.unlinkSync(tempPath); } catch { /* was never made */ }
+    throw err;
+  }
+  try {
+    const folder = fs.openSync(dir, 'r');
+    try { fs.fsyncSync(folder); } finally { fs.closeSync(folder); }
+  } catch {
+    // As in syncDirectoryBlock: not every filesystem allows it.
+  }
+}
+
+/** The temp's name carries the process that made it. While that one runs (the
+ *  app, the command line) the write may still be going on. */
+function writerIsRunningBlock(tempName: string): boolean {
+  const pid = Number(tempName.slice(tempName.lastIndexOf(ATOMIC_TMP_INFIX_BLOCK) + ATOMIC_TMP_INFIX_BLOCK.length).split('-')[0]);
+  if (!Number.isInteger(pid) || pid <= 1) return false; // 1: made on a phone, which has no such number
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
 }
 
 /** Remove temps left behind by a process that died mid-write.
@@ -207,7 +358,7 @@ export async function sweepAtomicTempsBlock(dir: string): Promise<number> {
   for (const entry of entries) {
     if (!isAtomicTempPathBlock(entry)) continue;
     const target = atomicTargetFromTempBlock(entry);
-    if (!target) continue;
+    if (!target || writerIsRunningBlock(entry)) continue;
     try {
       // The target is what makes this temp disposable. No target, no sweep.
       await fsPromises.stat(path.join(dir, target));

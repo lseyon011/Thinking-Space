@@ -1,6 +1,12 @@
 import { getVaultFS } from '@/services/lego_blocks/integrations/fsBlock'
 import { getNodeByKey } from '@/services/lego_blocks/integrations/dbBlock'
-import { createNote, generateKey, stringifyNote } from '@/services/lego_blocks/units/yamlNoteBlock'
+import { parseMarkdownFrontmatterBlock, splitMarkdownFrontmatterBlock } from '@/services/lego_blocks/units/markdownFrontmatterBlock'
+import { editorLineEndingsBlock, restoreLineEndingsBlock } from '@/services/lego_blocks/units/lineEndingsBlock'
+import { splitNoteContentExactBlock } from '@/services/lego_blocks/units/noteComposerBlock'
+import { GENERATED_FRONTMATTER_KEYS_BLOCK, GENERATED_ONLY_TAGS_BLOCK } from '@/services/lego_blocks/units/noteHuskBlock'
+import { rewriteNoteBlock } from '@/services/lego_blocks/units/noteRewriteBlock'
+import { withPropertiesOfBlock } from '@/services/lego_blocks/units/propertyLinesBlock'
+import { createNote, generateKey, parseNote, stringifyNote, type YAMLNote } from '@/services/lego_blocks/units/yamlNoteBlock'
 import { syncSingleFile } from './vaultSyncOrch'
 import {
   MarkdownDocumentConflictError,
@@ -14,7 +20,7 @@ export async function getThoughtForEdit(path: string): Promise<{
   mtime: number
   hash: string
 }> {
-  return readMarkdownDocument(path)
+  return readMarkdownDocument(path, { anew: true })
 }
 
 export async function saveThoughtEdit(params: {
@@ -28,6 +34,9 @@ export async function saveThoughtEdit(params: {
 }
 
 export { MarkdownDocumentConflictError as ThoughtConflictError }
+
+/** Made for each file anew, or chosen on the page: nobody's own words. */
+const GENERATED_PROPERTIES: ReadonlySet<string> = new Set([...GENERATED_FRONTMATTER_KEYS_BLOCK, 'emotions'])
 
 export async function createThought(params: {
   folder_path: string
@@ -49,6 +58,10 @@ export async function createThought(params: {
    *  carries to what it came from (a highlight, say). Never overrides a field
    *  this function sets. */
   extra_frontmatter?: Record<string, string>
+  /** The header of the note this one takes the place of: what a person wrote there comes along as it is. */
+  header_before?: string
+  /** It is that very note at another place: its id, title and the day it was made stay too. */
+  same_note?: boolean
 }): Promise<{ output_path: string }> {
   const fs = getVaultFS()
   const outputPath = `${params.folder_path}/${params.filename}`
@@ -94,9 +107,53 @@ export async function createThought(params: {
   }
 
   await fs.mkdir(params.folder_path)
-  await fs.create(outputPath, stringifyNote(note))
+  const whole = bodyParts.length === 1 ? withOwnHeaderBlock(params.content, note, [...freeformTags, ...emotions.map(emotionToTag)]) : null
+  const text = whole ?? stringifyNote(note)
+  const before = params.header_before
+  await fs.create(outputPath, !before ? text
+    : params.same_note ? sameNoteBlock(before, text, note)
+      : withPropertiesOfBlock(text, before, GENERATED_PROPERTIES))
   await syncSingleFile(outputPath, fs)
   return { output_path: outputPath }
+}
+
+/** `text` under the header the note had, with the tags chosen since. */
+function sameNoteBlock(header: string, text: string, made: YAMLNote): string {
+  const { frontmatter, body } = splitNoteContentExactBlock(text)
+  const moved = withPropertiesOfBlock(`${header}${body}`, frontmatter, new Set())
+  const note = parseNote(moved)
+  if (!note) return withPropertiesOfBlock(text, header, GENERATED_PROPERTIES)
+  const chosen = made.frontmatter.tags ?? []
+  const own = (note.frontmatter.tags ?? []).filter(tag => !GENERATED_ONLY_TAGS_BLOCK.has(tag))
+  const tags = [...new Set([...chosen, ...own])]
+  if (tags.length > 0 || note.frontmatter.tags) note.frontmatter.tags = tags
+  return rewriteNoteBlock(moved, note)
+}
+
+/** A text that has a header already (a whole note, restored from a draft) keeps it letter by letter, with the
+ *  generated fields it lacks below its own: never a second header above it. Null when it has none that can be
+ *  read, or when tags were chosen that it does not have. */
+function withOwnHeaderBlock(content: string, made: YAMLNote, chosenTags: string[]): string | null {
+  const text = editorLineEndingsBlock(content)
+  const { frontmatter, body } = splitNoteContentExactBlock(text)
+  const own = parseNoteHeaderBlock(content)
+  if (!frontmatter || !own) return null
+  const ownTags = Array.isArray(own.tags) ? own.tags : []
+  if (chosenTags.some(tag => !ownTags.includes(tag))) return null
+  const lacking = Object.fromEntries(Object.entries(made.frontmatter).filter(([field]) => !(field in own)))
+  if (Object.keys(lacking).length === 0) return content
+  const { frontmatterBlock: added } = splitMarkdownFrontmatterBlock(stringifyNote({ ...made, frontmatter: lacking as unknown as YAMLNote['frontmatter'], body: '' }))
+  const lines = added.split('\n').slice(1, -2)
+  return restoreLineEndingsBlock(content, `${frontmatter.slice(0, -'---\n'.length)}${lines.join('\n')}\n---\n${body}`)
+}
+
+function parseNoteHeaderBlock(content: string): Record<string, unknown> | null {
+  try {
+    const { frontmatter } = parseMarkdownFrontmatterBlock(content)
+    return Object.keys(frontmatter).length > 0 ? frontmatter : null
+  } catch {
+    return null
+  }
 }
 
 function deriveTitleFromFilename(filename: string): string {

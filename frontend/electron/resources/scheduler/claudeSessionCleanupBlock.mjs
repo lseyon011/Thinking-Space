@@ -29,27 +29,35 @@
 //     We match on the 8-char short id prefix so the date and slug parts
 //     don't need to be known.
 //
-// This module is standalone ESM with no external deps beyond Node core,
+// This module needs only Node core and the scheduler's own file beside it,
 // so it works identically from runner.mjs (imported at load time) and
 // from the Electron main process (dynamic-imported at runtime).
 
-import { existsSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
+import { writeTextAtomic } from './schedulerStateBlock.mjs';
 
 const HOME = homedir();
 
 export const CLAUDE_PROJECTS_DIR = join(HOME, '.claude', 'projects');
 export const CLAUDE_HISTORY_PATH = join(HOME, '.claude', 'history.jsonl');
 
-// Vault location where render-session.sh drops rendered session markdown.
-// Kept in one place so both runner.mjs and the summarizer path point at the
-// same location — if the user relocates the vault, only this constant moves.
-export const VAULT_CLAUDE_SESSIONS_DIR = join(
-  HOME,
-  'Library', 'Mobile Documents', 'iCloud~md~obsidian', 'Documents',
-  'Long-Term-Memory-iCloud', 'ai-activity', 'raw-sessions', 'claude-code',
-);
+const APP_CONFIG_PATH = join(HOME, '.thinking-space', 'config.json');
+
+// Where a SessionEnd hook drops rendered session markdown, in the person's own
+// vault. The app writes the vault's path to config.json on every launch. Read
+// per call, so a vault that moved is followed without a restart. Null when no
+// vault is known: then nothing in any vault is touched.
+export function vaultClaudeSessionsDir() {
+  try {
+    const vaultRoot = JSON.parse(readFileSync(APP_CONFIG_PATH, 'utf8'))?.vaultRoot;
+    if (typeof vaultRoot !== 'string' || !isAbsolute(vaultRoot.trim())) return null;
+    return join(vaultRoot.trim(), 'ai-activity', 'raw-sessions', 'claude-code');
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Delete every trace of a Claude Code CLI session identified by `sessionId`.
@@ -84,10 +92,7 @@ export function deleteClaudeSessionFilesBlock(sessionId) {
         return true;
       });
       if (changed) {
-        const next = kept.join('\n');
-        const temp = `${CLAUDE_HISTORY_PATH}.${process.pid}.tmp`;
-        writeFileSync(temp, next, 'utf8');
-        renameSync(temp, CLAUDE_HISTORY_PATH);
+        writeTextAtomic(CLAUDE_HISTORY_PATH, kept.join('\n'), statSync(CLAUDE_HISTORY_PATH).mode & 0o777);
         removed.push(CLAUDE_HISTORY_PATH);
       }
     } catch { /* best effort */ }
@@ -108,15 +113,16 @@ export function deleteClaudeSessionFilesBlock(sessionId) {
 
   // 3. Vault md mirror keyed by `YYYY-MM-DD_<sid8>[_slug].md`. We don't
   // know the date/slug, so match on the 8-char short-id prefix.
-  if (existsSync(VAULT_CLAUDE_SESSIONS_DIR)) {
+  const sessionsDir = vaultClaudeSessionsDir();
+  if (sessionsDir && existsSync(sessionsDir)) {
     const shortId = sessionId.slice(0, 8);
     let files;
-    try { files = readdirSync(VAULT_CLAUDE_SESSIONS_DIR); } catch { files = []; }
+    try { files = readdirSync(sessionsDir); } catch { files = []; }
     for (const name of files) {
       if (!/^\d{4}-\d{2}-\d{2}_/.test(name)) continue;
       const afterDate = name.slice(11); // strip "YYYY-MM-DD_"
       if (afterDate === `${shortId}.md` || afterDate.startsWith(`${shortId}_`)) {
-        const p = join(VAULT_CLAUDE_SESSIONS_DIR, name);
+        const p = join(sessionsDir, name);
         try { unlinkSync(p); removed.push(p); }
         catch { /* best effort */ }
       }

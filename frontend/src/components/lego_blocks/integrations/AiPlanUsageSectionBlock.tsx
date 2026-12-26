@@ -16,8 +16,10 @@ import {
 } from '@/services/lego_blocks/units/aiPlanUsageHistoryBlock'
 import { projectLabelBlock } from '@/services/lego_blocks/units/projectRegistryBlock'
 
-// Lazy for the same reason as the Trend chart: recharts must not be statically
+// Lazy for the same reason as the Trend chart: a chart must not be statically
 // reachable from the entry (STARTUP-PERFORMANCE.md).
+/** One empty list, so a filtered chart's props stay the same between redraws. */
+const NO_WEEKS: never[] = []
 const AiPlanUsageChartBlock = lazy(() => import('@/components/lego_blocks/units/AiPlanUsageChartBlock'))
 
 const PROVIDER_LABEL_BLOCK: Record<AiLimitsProviderIdBlock, string> = {
@@ -146,7 +148,7 @@ export default function AiPlanUsageSectionBlock({
       {hasHistory && (
         <div className="space-y-3">
           <div className="px-3">
-            <p className="text-xs text-muted-foreground">
+            <p className="text-label leading-4 text-muted-foreground">
               Weekly limit used each day
               {filterProject ? ` · ${projectLabelBlock(filterProject)}` : ''}
               {filterProject && hasBars && (
@@ -157,15 +159,15 @@ export default function AiPlanUsageSectionBlock({
             </p>
           </div>
           {hasBars ? (
-            <Suspense fallback={<div className="h-44" />}>
+            <Suspense fallback={<div className="h-60" />}>
               <AiPlanUsageChartBlock
                 days={days}
-                weeks={filterProject ? [] : weeks}
+                weeks={filterProject ? NO_WEEKS : weeks}
                 filterProject={filterProject}
               />
             </Suspense>
           ) : (
-            <p className="py-6 text-center text-xs text-muted-foreground">
+            <p className="py-6 text-center text-label leading-4 text-muted-foreground">
               No {PROVIDER_LABEL_BLOCK[provider]} weekly usage recorded
               {filterProject ? ` for ${projectLabelBlock(filterProject)}` : ''} in this range
             </p>

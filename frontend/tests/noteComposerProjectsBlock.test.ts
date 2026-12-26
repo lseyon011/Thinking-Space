@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest'
+import { noteKindFolderBlock, numberedFilenameBlock } from '@/services/lego_blocks/units/noteComposerBlock'
 import {
-  noteKindShortcutIdBlock,
-  numberedFilenameBlock,
   projectDestinationsBlock,
   projectForSegmentsBlock,
   unreachableQuickDestinationPathsBlock,
   vaultRelativeProjectRootBlock,
-} from '@/services/lego_blocks/units/noteComposerBlock'
+} from '@/services/lego_blocks/units/noteDestinationsBlock'
 
 /** Shaped like the real `.thinking-space/projects.json`, including the two
  *  cases that are projects but not destinations. */
@@ -59,14 +58,14 @@ describe('noteComposerBlock — projects as destinations', () => {
 })
 
 describe('noteComposerBlock — note kind seeds the folder', () => {
-  it('maps each kind to its built-in folder shortcut', () => {
-    expect(noteKindShortcutIdBlock('thought')).toBe('thoughts')
-    expect(noteKindShortcutIdBlock('meeting')).toBe('meetings')
-    expect(noteKindShortcutIdBlock('todo')).toBe('todo')
+  it('maps each kind to its folder', () => {
+    expect(noteKindFolderBlock('thought')).toBe('thoughts')
+    expect(noteKindFolderBlock('meeting')).toBe('meetings')
+    expect(noteKindFolderBlock('todo')).toBe('todos')
   })
 
   it('seeds nothing for None — untagged is not unfiled', () => {
-    expect(noteKindShortcutIdBlock('none')).toBeNull()
+    expect(noteKindFolderBlock('none')).toBeNull()
   })
 })
 

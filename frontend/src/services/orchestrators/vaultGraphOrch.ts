@@ -7,8 +7,10 @@
 // Snapshot + in-flight dedupe mirror aiActivityCacheBlock so re-entering the
 // tab is instant.
 
-import { getVaultFS, type VaultFS } from '@/services/lego_blocks/integrations/fsBlock'
+import { getVaultFS, type VaultEntry, type VaultFS, isElectron } from '@/services/lego_blocks/integrations/fsBlock'
 import { getAllLinks } from '@/services/lego_blocks/integrations/dbBlock'
+import { listSyncedNotesOrch } from '@/services/orchestrators/vaultSyncOrch'
+import { getSyncExcludedPathPrefixes, isPathSyncExcluded } from '@/services/lego_blocks/units/vaultSyncExclusionsBlock'
 import { loadAiActivity } from '@/services/lego_blocks/integrations/aiActivityCacheBlock'
 import { loadGitFileBirthsBlock } from '@/services/lego_blocks/units/gitFileBirthBlock'
 import {
@@ -25,16 +27,17 @@ import {
   CODE_GRAPH_NODE_EXTENSIONS,
   CODE_SCAN_MAX_BYTES,
 } from '@/services/lego_blocks/units/codeImportScanBlock'
+import { keptForBlock } from '@/services/lego_blocks/units/keptForBlock'
 import { getStoredVaultRoot } from '@/services/lego_blocks/units/storageKeyBlock'
-import { isElectron } from '@/services/orchestrators/runtimeOrch'
 import {
   readAiActivityMappingBlock,
   resolveCanonicalProjectBlock,
 } from '@/services/lego_blocks/units/aiActivityMappingBlock'
 
-export type { VaultGraphData, VaultGraphNode, VaultGraphLink } from '@/services/lego_blocks/integrations/vaultGraphBlock'
+export type { VaultGraphData, VaultGraphNode } from '@/services/lego_blocks/integrations/vaultGraphBlock'
 
-const SNAPSHOT_TTL_MS = 5 * 60_000
+/** The graph last built; one on the screen is held by its page. */
+const built = keptForBlock<VaultGraphData>(5 * 60_000)
 
 /** Hard ceiling on scanned code files — beyond this the force sim degrades
  *  anyway; most-recently-modified wins so active code survives the cut. */
@@ -43,7 +46,6 @@ const CODE_SCAN_MAX_FILES = 6000
 /** Parallel content reads — each is one small IPC round-trip. */
 const CODE_READ_CONCURRENCY = 24
 
-let _snapshot: { data: VaultGraphData; ts: number } | null = null
 let _inflight: Promise<VaultGraphData> | null = null
 
 /** Import edges for the vault's code files: read the scannable ones with
@@ -72,12 +74,23 @@ async function loadCodeLinks(
   return buildCodeGraphLinksBlock(contents, codeEntries.map(e => e.path))
 }
 
-async function performLoad(): Promise<VaultGraphData> {
+/** Every note and code file. The notes come from the index a sync has just listed, so only code
+ *  files are asked for their date and size; `force` goes through the whole vault. */
+async function listGraphFiles(fs: VaultFS, force: boolean): Promise<VaultEntry[]> {
+  const notes = force ? null : await listSyncedNotesOrch().catch(() => null)
+  if (notes) return [...notes, ...await fs.walkVault(CODE_GRAPH_NODE_EXTENSIONS)]
+  const excluded = getSyncExcludedPathPrefixes()
+  // Data a tab's syncs write is no note, here and in the list above.
+  return (await fs.walkVault(['.md', ...CODE_GRAPH_NODE_EXTENSIONS]))
+    .filter(entry => !entry.path.endsWith('.md') || !isPathSyncExcluded(entry.path, excluded))
+}
+
+async function performLoad(force: boolean): Promise<VaultGraphData> {
   const fs = getVaultFS()
   const vaultRoot = getStoredVaultRoot() ?? ''
   const vaultFolderName = vaultRoot.split('/').filter(Boolean).pop() ?? ''
 
-  const walked = await fs.walkVault(['.md', ...CODE_GRAPH_NODE_EXTENSIONS])
+  const walked = await listGraphFiles(fs, force)
   // Build outputs would drown the real files — for markdown too (dist/ docs).
   const entries = walked.filter(e => !isGeneratedCodePathBlock(e.path))
   const codeEntries = entries
@@ -88,7 +101,7 @@ async function performLoad(): Promise<VaultGraphData> {
   const [noteLinks, codeLinks, activity, births] = await Promise.all([
     getAllLinks(),
     loadCodeLinks(fs, codeEntries),
-    loadAiActivity(fs).catch(() => ({ sessions: [], reparsed: 0 })),
+    loadAiActivity(fs).catch(() => null),
     isElectron() && vaultRoot
       ? // No pathspec: births for every file, code included.
         loadGitFileBirthsBlock(vaultRoot, []).catch(() => new Map<string, number>())
@@ -119,13 +132,13 @@ async function performLoad(): Promise<VaultGraphData> {
   }
   const projectRoots = [...rootToKey.keys()]
 
-  return buildVaultGraphBlock({
+  const graph = buildVaultGraphBlock({
     // Nodes: all markdown, plus the capped/most-recent code set (uncapped code
     // entries would appear as permanently link-less nodes).
     entries: [...entries.filter(e => e.path.endsWith('.md')), ...codeEntries],
     links: [...noteLinks, ...codeLinks],
     births,
-    sessions: activity.sessions,
+    sessions: activity?.sessions ?? [],
     vaultFolderName,
     nowMs: Date.now(),
     nodeExtensions: ['.md', ...CODE_GRAPH_NODE_EXTENSIONS],
@@ -136,23 +149,24 @@ async function performLoad(): Promise<VaultGraphData> {
       return rootToKey.get(projectPrefixOfBlock(path, projectRoots)) ?? mapped
     },
   })
+  return activity ? graph : { ...graph, sessionsUnread: true }
 }
 
 export async function loadVaultGraph(options: { force?: boolean } = {}): Promise<VaultGraphData> {
   const { force = false } = options
 
-  if (!force && _snapshot && Date.now() - _snapshot.ts < SNAPSHOT_TTL_MS) {
-    return _snapshot.data
-  }
+  const known = force ? null : built.get()
+  if (known) return known
   if (!force && _inflight) return _inflight
   if (force) {
-    _snapshot = null
+    built.clear()
     _inflight = null
   }
 
-  const promise = performLoad()
+  const promise = performLoad(force)
     .then(data => {
-      _snapshot = { data, ts: Date.now() }
+      // One without its sessions is made again at the next visit
+      if (!data.sessionsUnread) built.set(data)
       _inflight = null
       return data
     })

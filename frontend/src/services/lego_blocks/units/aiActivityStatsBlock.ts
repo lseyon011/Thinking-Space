@@ -2,51 +2,24 @@
 // week/month/year period rollups over chains. Pure functions over
 // already-parsed data — no IO, cheap enough to run in render memos.
 
+import { countSittingsBlock } from '@/services/lego_blocks/units/aiActivitySittingCountBlock'
 import type { ActivityChain } from '@/services/lego_blocks/units/aiActivityParserBlock'
 import { estimateSessionCostUsd } from '@/services/lego_blocks/units/aiPriceTableBlock'
-import { isoDayLocalBlock, mondayOfBlock, MONTH_SHORT_BLOCK } from '@/services/lego_blocks/units/localDateBlock'
+import { wakingDayBlock } from '@/services/lego_blocks/units/wakingDayBlock'
+import { mergedSpansMsBlock, workedSpansBlock } from '@/services/lego_blocks/units/workedSpansBlock'
+import { humanDurationBlock, isoDayLocalBlock, mondayOfBlock, MONTH_SHORT_BLOCK } from '@/services/lego_blocks/units/localDateBlock'
 
 /**
- * Wall-clock time across chains: merge overlapping [start, end] windows before
- * summing so two chains running in the same minute aren't double-counted.
- * Single-instant chains (end==start) contribute 0.
+ * Wall-clock time across chains: that of their sittings, what overlaps once (workedSpansBlock).
+ * Counting a chain's own span called its breaks, and the time an agent worked between two of the
+ * person's turns, the person's time (2026-12-23: over 29 days, 254 hours for 209).
  */
-export function mergedDurationMsBlock(chains: ReadonlyArray<ActivityChain>): number {
-  const intervals: Array<[number, number]> = []
-  for (const c of chains) {
-    const start = Date.parse(c.startedIso)
-    const end = Date.parse(c.endedIso ?? c.startedIso)
-    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue
-    intervals.push([start, end])
-  }
-  if (intervals.length === 0) return 0
-  intervals.sort((a, b) => a[0] - b[0])
-  let totalMs = 0
-  let [curStart, curEnd] = intervals[0]
-  for (let i = 1; i < intervals.length; i++) {
-    const [s, e] = intervals[i]
-    if (s > curEnd) {
-      totalMs += curEnd - curStart
-      curStart = s
-      curEnd = e
-    } else if (e > curEnd) {
-      curEnd = e
-    }
-  }
-  totalMs += curEnd - curStart
-  return totalMs
-}
+export const mergedDurationMsBlock = (chains: ReadonlyArray<ActivityChain>): number => mergedSpansMsBlock(workedSpansBlock(chains))
 
 /** `12h 4m`, `3h`, `45m`, `<1m`, or `—` for zero. */
 export function fmtDurationMsBlock(ms: number): string {
   if (ms <= 0) return '—'
-  const totalMin = Math.round(ms / 60_000)
-  if (totalMin < 1) return '<1m'
-  const hours = Math.floor(totalMin / 60)
-  const mins = totalMin % 60
-  if (hours === 0) return `${mins}m`
-  if (mins === 0) return `${hours}h`
-  return `${hours}h ${mins}m`
+  return Math.round(ms / 60_000) < 1 ? '<1m' : humanDurationBlock(ms)
 }
 
 export type AggregateGranularity = 'week' | 'set' | 'month' | 'year'
@@ -60,7 +33,7 @@ export interface AggregatePeriodRow {
   startIso: string
   endIso: string
   chains: number
-  sessions: number
+  sittings: number
   msgs: number
   durationMs: number
   /** Fresh input tokens (cache reads/writes excluded — those are in `cachedTokens`). */
@@ -88,11 +61,12 @@ function fmtMonthDay(d: Date): string {
   return `${MONTH_SHORT_BLOCK[d.getMonth()]} ${d.getDate()}`
 }
 
+/** The period a day is in. */
 function periodOf(
-  startedIso: string,
+  dayIso: string,
   granularity: AggregateGranularity,
 ): { key: string; label: string; startIso: string; endIso: string } {
-  const d = new Date(startedIso)
+  const d = new Date(dayIso + 'T00:00:00')
   if (granularity === 'week') {
     const start = mondayOfBlock(d)
     const end = new Date(start)
@@ -143,10 +117,10 @@ function periodOf(
   }
 }
 
-/** Stable bucket key for the period a chain's start falls in — lets callers
- *  group chains the same way `aggregateChainsByPeriodBlock` buckets rows. */
-export function periodKeyOfBlock(startedIso: string, granularity: AggregateGranularity): string {
-  return periodOf(startedIso, granularity).key
+/** Stable bucket key for the period a day is in — lets callers group chains (by
+ *  their `wakingDayBlock`) the way `aggregateChainsByPeriodBlock` buckets rows. */
+export function periodKeyOfBlock(dayIso: string, granularity: AggregateGranularity): string {
+  return periodOf(dayIso, granularity).key
 }
 
 export interface ProjectDigest {
@@ -246,7 +220,7 @@ export function aggregateProjectMetricsByPeriodBlock(
   const chainsByGroup = new Map<string, ActivityChain[]>() // `${periodKey}\u0000${project}`
   const projects = new Set<string>()
   for (const c of chains) {
-    const p = periodOf(c.startedIso, granularity)
+    const p = periodOf(wakingDayBlock(c.startedIso), granularity)
     if (!periodByKey.has(p.key)) periodByKey.set(p.key, p)
     projects.add(c.project)
     const groupKey = `${p.key}\u0000${c.project}`
@@ -310,7 +284,7 @@ export function aggregateChainsByPeriodBlock(
 ): AggregatePeriodRow[] {
   const map = new Map<string, AggregatePeriodRow>()
   for (const c of chains) {
-    const p = periodOf(c.startedIso, granularity)
+    const p = periodOf(wakingDayBlock(c.startedIso), granularity)
     let row = map.get(p.key)
     if (!row) {
       row = {
@@ -319,7 +293,7 @@ export function aggregateChainsByPeriodBlock(
         startIso: p.startIso,
         endIso: p.endIso,
         chains: 0,
-        sessions: 0,
+        sittings: 0,
         msgs: 0,
         durationMs: 0,
         inputTokens: 0,
@@ -334,7 +308,7 @@ export function aggregateChainsByPeriodBlock(
       map.set(p.key, row)
     }
     row.chains += 1
-    row.sessions += c.sessions.length
+    row.sittings += countSittingsBlock(c.sessions)
     row.msgs += c.msgCount
     const cStart = Date.parse(c.startedIso)
     const cEnd = Date.parse(c.endedIso ?? c.startedIso)
@@ -365,7 +339,7 @@ export function aggregateChainsByPeriodBlock(
   // the chains themselves (cheap — same map keys).
   const chainsByKey = new Map<string, ActivityChain[]>()
   for (const c of chains) {
-    const key = periodOf(c.startedIso, granularity).key
+    const key = periodOf(wakingDayBlock(c.startedIso), granularity).key
     const arr = chainsByKey.get(key)
     if (arr) arr.push(c)
     else chainsByKey.set(key, [c])

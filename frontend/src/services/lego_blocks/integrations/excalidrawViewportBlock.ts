@@ -1,23 +1,11 @@
 import type { ExcalidrawCanvasApiBlock } from '@/services/lego_blocks/integrations/excalidrawIntegrationBlock'
 
 // ---------------------------------------------------------------------------
-// Timing constants
+// Constants
 // ---------------------------------------------------------------------------
 
-export const SCENE_CHANGE_EMIT_INTERVAL_MS = 320
-export const SCENE_CHANGE_EMIT_INTERVAL_IOS_MS = 500
-export const SCENE_CHANGE_EMIT_INTERVAL_LARGE_SCENE_MS = 640
-export const SCENE_CHANGE_EMIT_INTERVAL_LARGE_SCENE_IOS_MS = 900
-export const MINIMAP_UPDATE_INTERVAL_MS = 240
-export const MINIMAP_UPDATE_INTERVAL_LARGE_SCENE_MS = 420
-export const MINIMAP_UPDATE_INTERVAL_IOS_MS = 360
-export const MINIMAP_UPDATE_INTERVAL_LARGE_SCENE_IOS_MS = 760
-export const PENCIL_STYLE_UPDATE_INTERVAL_MS = 40
-export const PENCIL_STROKE_WIDTH_DELTA_THRESHOLD = 0.14
-export const PENCIL_OPACITY_DELTA_THRESHOLD = 2
 export const COMPACT_VIEW_MIN_ZOOM = 0.22
 export const VIEW_ANALYSIS_TIMEOUT_MS = 180
-export const ENABLE_NATIVE_PENCIL_PRESSURE_BRIDGE = false
 
 // ---------------------------------------------------------------------------
 // Utility functions
@@ -59,10 +47,12 @@ export function readZoomFromAppState(appState: Record<string, unknown>): number 
   return null
 }
 
-export function readCurrentOpacityFromAppState(appState: Record<string, unknown>): number {
-  const raw = appState.currentItemOpacity
-  if (typeof raw !== 'number' || !Number.isFinite(raw)) return 100
-  return Math.min(100, Math.max(1, Math.round(raw)))
+/** Whether the drawing says where it was left. Reading one fills in a view the
+ *  file does not have, and saves have written that one: the origin at 100% is
+ *  nobody's view, and may show nothing (a mindmap has its root far from it). */
+export function sceneKeepsOwnViewBlock(appState: Record<string, unknown> | undefined): boolean {
+  if (typeof appState?.scrollX !== 'number') return false
+  return appState.scrollX !== 0 || (appState.scrollY ?? 0) !== 0 || (readZoomFromAppState(appState) ?? 1) !== 1
 }
 
 // ---------------------------------------------------------------------------

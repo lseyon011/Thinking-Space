@@ -58,7 +58,14 @@ folders sit outside the vault.
     stable across incremental saves before relying on it.**
   - EPUB: the package identifier; content hash when missing.
   - Markdown, RSS article: the node key.
-- The path is stored inside the file as a hint and refreshed on open.
+- The path is stored inside the file as a hint, with `at`, when it was last known; the
+  newest `at` wins. It follows a rename or move in the app, and is put right on open
+  when the old path is gone.
+- A document known only by its path (a note without a uuid) has its folder of marks
+  moved with it: written at the new place first, then taken from the old.
+- `was`, in the file's `source`, lists the ids the document had before (that move, or a
+  uuid given to the note later). Review answers stay filed under the old id and are
+  looked up through it: drop `was`, and cards already answered come back.
 
 ## Record
 
@@ -158,6 +165,8 @@ the notebook and in review like any highlight.
 2. Journal locally in the same tick (the `readingJournalBlock` pattern).
 3. Vault write, coalesced; flush when the app is hidden. No timers (Energy).
 4. Drain the journal at next launch; forget an entry only once the vault holds it.
+5. A device's own file that is there and cannot be read is never written over: the
+   marks wait in the journal. A damaged one is copied to `<file>.damaged-<time>` first.
 
 ## Read path
 

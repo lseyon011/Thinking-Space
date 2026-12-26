@@ -1,13 +1,10 @@
-import { useEffect, useState, type Dispatch, type SetStateAction } from 'react'
-import { DEFAULT_EXPLORER_FOLDER_COLOR_PRESET_BLOCK, ExplorerFolderColorPreferenceBlock } from '@/services/orchestrators/vaultUiPreferencesOrch'
-import { type SettingsTabId } from '@/components/orchestrators/SettingsOrch'
+import { showTabErrorNoticeBlock } from '@/services/lego_blocks/units/tabNoticeBlock'
+import { useEffect, useRef } from 'react'
+import type { ExplorerFolderColorPreferenceBlock } from '@/services/orchestrators/vaultUiPreferencesOrch'
+import { useSettingsAutoSaveBlock, useSettingsDraftBlock } from '@/components/lego_blocks/hooks/shared/useSettingsAutoSaveBlock'
 
 function createExplorerColorRuleId(): string {
   return `explorer-color-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
-}
-
-function createExplorerRuleKey(rule: Pick<ExplorerFolderColorPreferenceBlock, 'folderPath' | 'includeDescendants'>): string {
-  return `${normalizeExplorerFolderPathInput(rule.folderPath)}::${rule.includeDescendants ? 'all' : 'single'}`
 }
 
 function normalizeExplorerFolderPathInput(value: string): string {
@@ -18,93 +15,47 @@ function normalizeExplorerFolderPathInput(value: string): string {
 export function useExplorerColorSettingsBlock({
   explorerFolderColorRules,
   onExplorerFolderColorRulesChange,
-  setBusyAction,
-  setError,
-  setMessage,
 }: {
   explorerFolderColorRules: ExplorerFolderColorPreferenceBlock[]
   onExplorerFolderColorRulesChange: (nextRules: ExplorerFolderColorPreferenceBlock[]) => Promise<void> | void
-  setBusyAction: Dispatch<SetStateAction<SettingsTabId | null>>
-  setError: Dispatch<SetStateAction<string | null>>
-  setMessage: Dispatch<SetStateAction<string | null>>
 }) {
-  const [explorerFolderColorRulesDraft, setExplorerFolderColorRulesDraft] = useState<ExplorerFolderColorPreferenceBlock[]>(
-    () => explorerFolderColorRules,
-  )
-  const [explorerRulesDirty, setExplorerRulesDirty] = useState(false)
+  const { draft: explorerFolderColorRulesDraft, dirty: explorerRulesDirty, edit, wasSaved, follow } = useSettingsDraftBlock(explorerFolderColorRules)
+  // What this page saved last, cleaned. When it comes back as the saved rules, the
+  // draft stays as typed: "reading/" saves as "reading", and resetting the draft then
+  // would eat the slash before the next folder's name.
+  const lastSavedRef = useRef<string | null>(null)
   useEffect(() => {
-    setExplorerFolderColorRulesDraft(explorerFolderColorRules)
-    setExplorerRulesDirty(false)
-  }, [explorerFolderColorRules])
-  const onAddExplorerColorRule = () => {
-    setExplorerFolderColorRulesDraft((prev) => [
+    const own = lastSavedRef.current !== null && JSON.stringify(explorerFolderColorRules) === lastSavedRef.current
+    lastSavedRef.current = null
+    if (!own) follow(explorerFolderColorRules)
+  }, [explorerFolderColorRules, follow])
+  /** Gives a folder a colour, and that entry's id so the page can open it to pick which. */
+  const onAddExplorerColorRule = (folderPath: string): string => {
+    const id = createExplorerColorRuleId()
+    edit((prev) => [
       ...prev,
       {
-        id: createExplorerColorRuleId(),
-        folderPath: '',
+        id,
+        folderPath,
         color: '#6aaafa',
         includeDescendants: true,
       },
     ])
-    setExplorerRulesDirty(true)
-    setMessage(null)
-    setError(null)
+    return id
   }
 
   const onUpdateExplorerColorRule = (
     ruleId: string,
     patch: Partial<ExplorerFolderColorPreferenceBlock>,
   ) => {
-    setExplorerFolderColorRulesDraft((prev) => prev.map((rule) => {
+    edit((prev) => prev.map((rule) => {
       if (rule.id !== ruleId) return rule
       return { ...rule, ...patch }
     }))
-    setExplorerRulesDirty(true)
-    setMessage(null)
-    setError(null)
   }
 
   const onRemoveExplorerColorRule = (ruleId: string) => {
-    setExplorerFolderColorRulesDraft((prev) => prev.filter((rule) => rule.id !== ruleId))
-    setExplorerRulesDirty(true)
-    setMessage(null)
-    setError(null)
-  }
-
-  const onResetExplorerColorRules = () => {
-    setExplorerFolderColorRulesDraft(explorerFolderColorRules)
-    setExplorerRulesDirty(false)
-    setMessage('Explorer color rules reset to saved values.')
-    setError(null)
-  }
-
-  const onLoadLegacyExplorerColorRules = () => {
-    setExplorerFolderColorRulesDraft((prev) => {
-      const merged = [...prev]
-      const indexByKey = new Map<string, number>()
-      merged.forEach((rule, index) => {
-        indexByKey.set(createExplorerRuleKey(rule), index)
-      })
-      DEFAULT_EXPLORER_FOLDER_COLOR_PRESET_BLOCK.forEach((preset) => {
-        const key = createExplorerRuleKey(preset)
-        const foundIndex = indexByKey.get(key)
-        if (foundIndex == null) {
-          merged.push({
-            ...preset,
-          })
-          indexByKey.set(key, merged.length - 1)
-          return
-        }
-        merged[foundIndex] = {
-          ...merged[foundIndex],
-          color: preset.color,
-        }
-      })
-      return merged
-    })
-    setExplorerRulesDirty(true)
-    setMessage('Legacy explorer color preset loaded. Save Explorer Settings to persist.')
-    setError(null)
+    edit((prev) => prev.filter((rule) => rule.id !== ruleId))
   }
 
   const onSaveExplorerColorRules = async () => {
@@ -114,19 +65,25 @@ export function useExplorerColorSettingsBlock({
         folderPath: normalizeExplorerFolderPathInput(rule.folderPath),
       }))
       .filter((rule) => rule.folderPath.length > 0)
-    setBusyAction('explorer')
-    setMessage(null)
-    setError(null)
     try {
+      lastSavedRef.current = JSON.stringify(sanitized)
       await onExplorerFolderColorRulesChange(sanitized)
-      setExplorerRulesDirty(false)
-      setMessage('Explorer settings saved.')
+      wasSaved(explorerFolderColorRulesDraft)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save explorer settings')
-    } finally {
-      setBusyAction(null)
+      showTabErrorNoticeBlock('The folder colours could not be saved', err)
+      throw err
     }
   }
 
-  return { explorerFolderColorRulesDraft, explorerRulesDirty, onAddExplorerColorRule, onUpdateExplorerColorRule, onRemoveExplorerColorRule, onResetExplorerColorRules, onLoadLegacyExplorerColorRules, onSaveExplorerColorRules }
+  useSettingsAutoSaveBlock({
+    draft: explorerFolderColorRulesDraft,
+    dirty: explorerRulesDirty,
+    // A rule with no folder yet is still being filled in.
+    ready: explorerFolderColorRulesDraft.every(rule => normalizeExplorerFolderPathInput(rule.folderPath).length > 0),
+    save: onSaveExplorerColorRules,
+    restore: rules => edit(() => rules),
+    saved: explorerFolderColorRules,
+    what: 'Folder colours',
+  })
+  return { explorerFolderColorRulesDraft, explorerRulesDirty, onAddExplorerColorRule, onUpdateExplorerColorRule, onRemoveExplorerColorRule, onSaveExplorerColorRules }
 }

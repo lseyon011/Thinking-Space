@@ -1,3 +1,4 @@
+import { viewTopOf } from '@/components/lego_blocks/hooks/shared/usePdfPlaceBlock'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   computePdfReadingRestoreDeltaBlock,
@@ -7,7 +8,7 @@ import {
   type PdfReadingPositionBlock,
 } from '@/services/lego_blocks/units/pdfReadingPositionBlock'
 import {
-  pushPdfReadingPositionsOrch,
+  pushReadingPositionsOrch,
   readRoamedPdfReadingPositionOrch,
 } from '@/services/orchestrators/pdfReadingPositionSyncOrch'
 
@@ -38,8 +39,16 @@ import {
 const SAVE_DEBOUNCE_MS_BLOCK = 400
 const VAULT_PUSH_DEBOUNCE_MS_BLOCK = 5000
 
+/* Typing in another pane is not the reader moving through this file. */
+function isTypingBlock({ target }: KeyboardEvent): boolean {
+  const field = target as HTMLElement | null
+  return Boolean(field && (field.isContentEditable || /^(?:INPUT|TEXTAREA|SELECT)$/.test(field.tagName)))
+}
+
 export function usePdfReadingPositionBlock(params: {
   path: string
+  /** Changes when the open file is replaced: the place is put back in the new one. */
+  version: number
   /** Real reading surfaces only — a preview must not move the bookmark. */
   enabled: boolean
   numPages: number
@@ -51,7 +60,7 @@ export function usePdfReadingPositionBlock(params: {
   displayedScale: number
 }): void {
   const {
-    path, enabled, numPages, viewportRef, surfaceRef, pageRefs, metricsByPage, displayedScale,
+    path, version, enabled, numPages, viewportRef, surfaceRef, pageRefs, metricsByPage, displayedScale,
   } = params
 
   const restoreTargetRef = useRef<PdfReadingPositionBlock | null>(null)
@@ -76,7 +85,7 @@ export function usePdfReadingPositionBlock(params: {
     }
     if (!pushDirtyRef.current) return
     pushDirtyRef.current = false
-    void pushPdfReadingPositionsOrch()
+    void pushReadingPositionsOrch()
   }, [])
 
   const saveLocalBlock = useCallback(() => {
@@ -131,7 +140,7 @@ export function usePdfReadingPositionBlock(params: {
       cancelled = true
       flushBlock()
     }
-  }, [enabled, flushBlock, path])
+  }, [enabled, flushBlock, path, version])
 
   /* Before paint, so the document never visibly opens at page 1 and jumps. */
   useLayoutEffect(() => {
@@ -150,7 +159,7 @@ export function usePdfReadingPositionBlock(params: {
 
       viewport.scrollTop += computePdfReadingRestoreDeltaBlock({
         position: page === target.page ? target : { page, offset: 0 },
-        viewportTop: viewport.getBoundingClientRect().top,
+        viewportTop: viewTopOf(viewport),
         pageRect,
       })
     }
@@ -170,7 +179,7 @@ export function usePdfReadingPositionBlock(params: {
 
       const position = locatePdfReadingPositionBlock({
         numPages: numPagesRef.current,
-        viewportTop: viewport.getBoundingClientRect().top,
+        viewportTop: viewTopOf(viewport),
         pageRectFor: (page) => pageRefs.current?.get(page)?.getBoundingClientRect() ?? null,
       })
       if (!position) return
@@ -195,10 +204,7 @@ export function usePdfReadingPositionBlock(params: {
     }
 
     const handleKeyDownBlock = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null
-      /* Typing in another pane is not the reader moving through this file. */
-      if (target && (target.isContentEditable || /^(?:INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return
-      releaseRestoreBlock()
+      if (!isTypingBlock(event)) releaseRestoreBlock()
     }
 
     /* On iOS this is the last callback that runs before the process can be

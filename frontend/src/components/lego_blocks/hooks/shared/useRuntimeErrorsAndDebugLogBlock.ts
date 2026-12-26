@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { setAppReportBlock } from '@/services/lego_blocks/units/appReportsBlock'
 import { copyTextToClipboardBlock } from '@/services/lego_blocks/units/clipboardBlock'
 import { addDebugLogListenerBlock, dispatchDebugLogBlock, installConsoleInterceptBlock, popsUpBlock, type DebugLogEntryBlock } from '@/services/lego_blocks/units/debugLogBlock'
 import { captureUnhandledRejectionReportBlock, captureWindowErrorReportBlock, isBenignWindowErrorBlock, createRuntimeErrorReportBlock, formatRuntimeErrorReportForClipboardBlock, formatRuntimeErrorReportsForClipboardBlock, type RuntimeErrorReportBlock } from '@/services/lego_blocks/units/runtimeErrorBlock'
+import { tellMainOfErrorBlock } from '@/services/lego_blocks/units/tellMainOfErrorBlock'
 import { consumeRecentExcalidrawCrashMarkerBlock } from '@/services/lego_blocks/units/excalidrawCrashMarkerBlock'
 import { sameRuntimeErrorReport, formatRuntimeErrorDebugDetailsBlock } from '@/components/lego_blocks/units/appShellPartsBlock'
 
@@ -84,14 +86,8 @@ export function useRuntimeErrorsAndDebugLogBlock({ currentRoute }: { currentRout
 
   useEffect(() => {
     return () => {
-      if (runtimeErrorCopyResetTimeoutRef.current !== null) {
-        window.clearTimeout(runtimeErrorCopyResetTimeoutRef.current)
-        runtimeErrorCopyResetTimeoutRef.current = null
-      }
-      if (debugToastTimerRef.current !== null) {
-        window.clearTimeout(debugToastTimerRef.current)
-        debugToastTimerRef.current = null
-      }
+      window.clearTimeout(runtimeErrorCopyResetTimeoutRef.current ?? undefined)
+      window.clearTimeout(debugToastTimerRef.current ?? undefined)
     }
   }, [])
 
@@ -134,6 +130,7 @@ export function useRuntimeErrorsAndDebugLogBlock({ currentRoute }: { currentRout
   useEffect(() => {
     installConsoleInterceptBlock()
     return addDebugLogListenerBlock((entry) => {
+      tellMainOfErrorBlock(entry)
       setDebugLogEntries(prev => [...prev, entry].slice(-500))
       if (entry.level === 'error' || entry.level === 'warn') setDebugUnreadCount(prev => prev + 1)
       if (popsUpBlock(entry)) {
@@ -146,6 +143,8 @@ export function useRuntimeErrorsAndDebugLogBlock({ currentRoute }: { currentRout
       }
     })
   }, [])
+
+  useEffect(() => { setAppReportBlock({ consoleNew: debugUnreadCount }) }, [debugUnreadCount])
 
   const openDebugPanel = useCallback(() => {
     setDebugPanelOpen(true)

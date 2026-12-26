@@ -3,7 +3,7 @@
 // frontend/electron/src/lego_blocks/scheduleStorageBlock.ts
 //
 // The bridge accessor uses a local typed cast to avoid mutating the global
-// ElectronAPI declaration in fsBlock.ts — schedules methods are optional on
+// ElectronAPI declaration in electronApiBlock.ts — schedules methods are optional on
 // the window.electronAPI surface and only present when running in Electron.
 
 export type ScheduleSessionModeBlock = 'new' | 'continue' | 'resume'
@@ -130,12 +130,6 @@ export interface TelegramConvStatusBlock {
   inboundCount: number
 }
 
-export interface ScheduleServerInfoBlock {
-  port: number
-  secret: string
-  baseUrl: string
-}
-
 export interface NotificationsConfigBlock {
   ntfy: {
     topic: string | null
@@ -150,8 +144,6 @@ interface ScheduleBridgeApi {
   schedulesGet?(key: string): Promise<ScheduleSpecBlock | null>
   schedulesSave?(spec: ScheduleSpecBlock): Promise<ScheduleSpecBlock>
   schedulesDelete?(key: string): Promise<boolean>
-  schedulesServerInfo?(): Promise<ScheduleServerInfoBlock | null>
-  schedulesKickstart?(label: string): Promise<void>
   schedulesFireNow?(key: string, options?: { streamChannel?: string }): Promise<ScheduleRunResultBlock>
   schedulesStatus?(label: string): Promise<ScheduleStatusBlock>
   schedulesListLaunchdLabels?(): Promise<string[]>
@@ -195,23 +187,17 @@ export async function getScheduleBlock(key: string): Promise<ScheduleSpecBlock |
 export async function saveScheduleBlock(spec: ScheduleSpecBlock): Promise<ScheduleSpecBlock> {
   const bridge = requireBridge()
   if (!bridge.schedulesSave) throw new Error('schedulesSave bridge unavailable')
-  return bridge.schedulesSave(spec)
+  try {
+    // Main asks the person first when what the schedule runs is new or changed
+    return await bridge.schedulesSave(spec)
+  } catch (error) {
+    throw new Error((error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
+  }
 }
 
 export async function deleteScheduleBlock(key: string): Promise<boolean> {
   const bridge = requireBridge()
   return (await bridge.schedulesDelete?.(key)) ?? false
-}
-
-export async function getScheduleServerInfoBlock(): Promise<ScheduleServerInfoBlock | null> {
-  const bridge = requireBridge()
-  return (await bridge.schedulesServerInfo?.()) ?? null
-}
-
-export async function kickstartScheduleBlock(label: string): Promise<void> {
-  const bridge = requireBridge()
-  if (!bridge.schedulesKickstart) throw new Error('schedulesKickstart bridge unavailable')
-  await bridge.schedulesKickstart(label)
 }
 
 export async function fireScheduleByIpcBlock(

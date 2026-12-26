@@ -1,12 +1,11 @@
 // The app shell's fixed data, moved out of App.tsx unchanged (2026-12-18): the rail's list of
-// tabs, and the small formatters the shell's panels use. Its icons: appShellNavIconsBlock.tsx.
-import { Building2, Compass, FlaskConical, LibraryBig, Warehouse, Waypoints } from 'lucide-react'
-import { NewNoteNavIcon, OrganizerNavIcon, ToolsNavIcon, WebullNavIcon, type NavIcon } from '@/components/lego_blocks/units/appShellNavIconsBlock'
-import { personalTabRouteBlock } from '@/components/lego_blocks/units/personalTabManifestBlock'
+// tabs, and the small formatters the shell's panels use. Its icons come from the icon store (appIconsBlock.ts).
+import { createElement } from 'react'
+import { TextNavIcon, type NavIcon } from '@/components/lego_blocks/units/appShellNavIconsBlock'
+import * as APP_ICONS from '@/components/lego_blocks/units/ui/appIconsBlock'
+import { personalTabRouteBlock, type PersonalTabManifestBlock } from '@/components/lego_blocks/units/personalTabManifestBlock'
 import { PERSONAL_TABS_BLOCK } from '@/components/lego_blocks/units/personalTabsBlock'
-import { PrivateSiResearchBlock } from '@/personal_extension/components/lego_blocks/units/privatePersonalBlock'
-import { REAL_ESTATE_TAB_AVAILABLE } from '@/personal_extension/components/lego_blocks/units/privateRealEstateBlock'
-import { OUTLOOK_TAB_AVAILABLE } from '@/personal_extension/components/lego_blocks/units/privateOutlookBlock'
+import { FILES_PLACE_NAME_BLOCK } from '@/services/lego_blocks/units/appNameBlock'
 import { OWNER_ONLY_ROUTES_BLOCK, isRouteHiddenBlock } from '@/services/lego_blocks/units/hiddenSurfacesBlock'
 import type { RuntimeErrorReportBlock } from '@/services/lego_blocks/units/runtimeErrorBlock'
 import type { ExplorerFolderColorPreferenceBlock } from '@/services/lego_blocks/units/vaultUiPreferencesBlock'
@@ -24,11 +23,18 @@ export interface NavItem {
   to: string
   label: string
   icon: NavIcon
-  /** Rail icon size override — defaults to the standard 17px; the f9/Webull
-   * mark reads smaller than the line glyphs so it keeps 18px. */
+  /** Rail icon size override — defaults to the standard 17px; a text
+   * mark reads smaller than the line glyphs so it gets 18px. */
   railIconClassName?: string
+  /** The word under the icon when the rail shows names (Settings → Navigation); `label` when left out. */
+  railLabel?: string
   activePaths?: string[]
+  /** Right-clicking its icon offers "Refresh everything": it fetches things. */
+  refreshes?: boolean
 }
+
+/** What the rail writes under an item's icon: short enough for its 64 px. */
+export const railLabelOfBlock = (item: NavItem): string => item.railLabel ?? item.label
 
 export const RAIL_ICON_CLASS = 'h-[17px] w-[17px]'
 
@@ -37,11 +43,6 @@ export interface GitActionSummary {
   finishedAt: number
   message?: string
   error?: string
-}
-
-export interface SyncPanelAnchor {
-  top: number
-  right: number
 }
 
 export function sameRuntimeErrorReport(left: RuntimeErrorReportBlock, right: RuntimeErrorReportBlock): boolean {
@@ -69,76 +70,58 @@ export function formatRuntimeErrorDebugDetailsBlock(report: RuntimeErrorReportBl
     .join('\n')
 }
 
-export function formatSyncTimestamp(value: number | null): string {
-  if (!value) return 'none yet'
-  return new Date(value).toLocaleString()
+/** Whether a personal tab sits near the top of the rail, right after New Note (`order` below 0). */
+export const isFrontTabBlock = (tab: PersonalTabManifestBlock): boolean => (tab.order ?? 100) < 0
+
+const personalNavItem = (tab: PersonalTabManifestBlock): NavItem => {
+  const text = tab.iconText
+  return {
+    to: personalTabRouteBlock(tab.id),
+    label: tab.label,
+    icon: text ? ({ className }) => createElement(TextNavIcon, { text, className }) : tab.icon as NavIcon,
+    ...(text ? { railIconClassName: 'h-[18px] w-[18px]' } : {}),
+    refreshes: Boolean(tab.sync),
+  }
 }
 
-// Schedules is reached from ⌘K, not the Tools list, but it still lights the
-
-// Tools rail item so the rail never shows nothing selected.
-
-export const TOOLS_NAV_ACTIVE_PATHS: readonly string[] = [
-  '/tools',
-  '/ai/schedules',
-]
-
 export const PRIMARY_NAV_ITEMS: NavItem[] = [
-  { to: '/thinking-space', label: 'Thinking Space', icon: Compass },
-  { to: '/new-thought', label: 'New Note', icon: NewNoteNavIcon },
-  { to: '/webull', label: 'Webull', icon: WebullNavIcon, railIconClassName: 'h-[18px] w-[18px]' },
-  {
-    to: '/thinking-organizer',
-    label: 'Thinking Organizer',
-    icon: OrganizerNavIcon,
-    activePaths: ['/file-organizer'],
-  },
+  { to: '/thinking-space', label: FILES_PLACE_NAME_BLOCK, icon: APP_ICONS.explorer },
+  { to: '/new-thought', label: 'New note', icon: APP_ICONS.newNote },
+  ...PERSONAL_TABS_BLOCK.filter(isFrontTabBlock).map(personalNavItem),
   // Reading holds the highlights and their review; AI Textbooks is one of its
-  // views when the private folder provides it (privatePersonalBlock), and
+  // views when the private folder provides it (privateFolderBlock), and
   // keeps its own address.
-  { to: '/reading', label: 'Reading', icon: LibraryBig, activePaths: ['/textbooks'] },
-  ...(PrivateSiResearchBlock ? [{ to: '/si-research', label: 'si-research', icon: FlaskConical }] : []),
-  // Private (personal_extension/realestate): only on the rail when that folder is cloned in.
-  ...(REAL_ESTATE_TAB_AVAILABLE ? [{ to: '/real-estate', label: 'Real Estate', icon: Building2 }] : []),
-  // Private, same folder: CUC warehouse work (Outlook email watch, CAMIT dashboard).
-  ...(OUTLOOK_TAB_AVAILABLE ? [{ to: '/wh-work', label: 'WH Work', icon: Warehouse }] : []),
+  { to: '/reading', label: 'Reading', icon: APP_ICONS.reading, activePaths: ['/textbooks'] },
   // The person's own tabs, found on disk (personalTabsBlock.ts): one rail item each, never listed by hand.
-  ...PERSONAL_TABS_BLOCK.map(tab => ({ to: personalTabRouteBlock(tab.id), label: tab.label, icon: tab.icon })),
+  // One whose order is below 0 sits near the top, above.
+  ...PERSONAL_TABS_BLOCK.filter(tab => !isFrontTabBlock(tab)).map(personalNavItem),
 ].filter(item => !isRouteHiddenBlock(item.to))
 
-// The native iOS rail is a fixed list (RailView.swift); the owner's rows (Webull, Reading,
+/** The same items with each personal tab as `tabs` names it (the person may rename one in Settings). */
+export function withPersonalTabNamesBlock(items: NavItem[], tabs: PersonalTabManifestBlock[]): NavItem[] {
+  const named = new Map(tabs.map(tab => [personalTabRouteBlock(tab.id), tab]))
+  return items.map((item) => {
+    const tab = named.get(item.to)
+    return tab ? personalNavItem(tab) : item
+  })
+}
 
-// si-research) show there only when this build has them, so it is told which ones exist.
+// The native iOS rail is a fixed list (RailView.swift); the owner's row (Reading)
+
+// shows there only when this build has it, so it is told which ones exist.
 
 export const NATIVE_OPTIONAL_NAV_ITEM_IDS = PRIMARY_NAV_ITEMS
   .map(item => item.to)
   .filter(to => OWNER_ONLY_ROUTES_BLOCK.has(to))
   .join(',')
 
-export const TOOLS_NAV_ITEM: NavItem = {
-  to: '/tools',
-  label: 'Tools',
-  icon: ToolsNavIcon,
-  activePaths: TOOLS_NAV_ACTIVE_PATHS as string[],
-}
-
-// Vault Graph is a primary destination (a place you explore), not a quick
-
-// utility — so it sits on the main rail right after Tools rather than inside it.
-
+// A place you explore: on the rail in a group of its own, under the tabs.
 export const VAULT_GRAPH_NAV_ITEM: NavItem = {
   to: '/vault-graph',
-  label: 'Thinking Space Graph',
-  icon: Waypoints,
+  label: 'Graph',
+  icon: APP_ICONS.graph,
+  railIconClassName: 'h-[18px] w-[18px]',
 }
-
-// Custom Shapes glyph for Tools — lucide's Shapes layout (triangle top,
-
-// square bottom-left, circle bottom-right) and stroke weight, but with a
-
-// true equilateral triangle (side 7.8, height 7.8 × √3⁄2 ≈ 6.75), which the
-
-// stock glyph doesn't have.
 
 export function escapeCssAttrValueBlock(value: string): string {
   return value

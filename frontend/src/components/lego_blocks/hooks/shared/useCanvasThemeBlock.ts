@@ -36,8 +36,6 @@ export interface CanvasThemeTokens {
   popoverText: string
   popoverTextMuted: string
   popoverHighlight: string
-  minimapBg: string
-  minimapBorder: string
   minimapViewport: string
   minimapViewportFill: string
   anchorPanelBg: string
@@ -116,15 +114,13 @@ const DARK: CanvasThemeTokens = {
   popoverText: 'rgba(255,255,255,0.92)',
   popoverTextMuted: 'rgba(255,255,255,0.4)',
   popoverHighlight: 'rgba(255,255,255,0.06)',
-  minimapBg: 'rgba(10, 10, 12, 0.85)',
-  minimapBorder: 'rgba(255,255,255,0.08)',
   minimapViewport: 'rgba(255,255,255,0.65)',
   minimapViewportFill: 'rgba(255,255,255,0.06)',
   anchorPanelBg: 'rgba(20, 20, 24, 0.55)',
   anchorPanelBorder: 'rgba(255,255,255,0.05)',
   anchorPanelShadow: '0 12px 36px rgba(0,0,0,0.45)',
   anchorHeading: 'rgba(255,255,255,0.95)',
-  anchorEyebrow: 'rgba(255,255,255,0.45)',
+  anchorEyebrow: 'rgba(255,255,255,0.62)',
 }
 
 // Light-mode tokens shared between day + golden (only backdrop/nebula change).
@@ -156,15 +152,13 @@ const LIGHT_GLASS: Omit<
   popoverText: 'rgba(20,20,24,0.92)',
   popoverTextMuted: 'rgba(20,20,24,0.45)',
   popoverHighlight: 'rgba(20,20,24,0.05)',
-  minimapBg: 'rgba(255, 255, 255, 0.9)',
-  minimapBorder: 'rgba(20,20,24,0.1)',
   minimapViewport: 'rgba(20,20,24,0.6)',
   minimapViewportFill: 'rgba(20,20,24,0.05)',
   anchorPanelBg: 'rgba(255, 255, 255, 0.65)',
   anchorPanelBorder: 'rgba(20,20,24,0.06)',
   anchorPanelShadow: '0 8px 24px rgba(20,20,24,0.06)',
   anchorHeading: 'rgba(20,20,24,0.92)',
-  anchorEyebrow: 'rgba(20,20,24,0.45)',
+  anchorEyebrow: 'rgba(20,20,24,0.64)',
 }
 
 const DAY: CanvasThemeTokens = {

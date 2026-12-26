@@ -12,13 +12,18 @@
 // but they are shown as legacy: a rename here only relabels the activity views,
 // while a real project also owns its chain directory and organizer records.
 
+import { FIELD_FRAME_CLASS_BLOCK, InputBlock, NativeSelectBlock } from '@/components/lego_blocks/units/ui/ControlsBlock'
+import { cn } from '@/lib/utils'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { InlineEditorBlock, preloadInlineEditorBlock, type InlineEditorBlockHandle } from '@/components/lego_blocks/units/ui/InlineEditorBlock'
 import { SettingsGroupBlock, SettingsRowBlock } from '@/components/lego_blocks/units/SettingsGroupBlock'
+import { DialogBlock } from '@/components/lego_blocks/units/ui/DialogBlock'
+import { SettingsOpenRowBlock } from '@/components/lego_blocks/units/SettingsRowPartsBlock'
 import { Button } from '@/components/lego_blocks/units/ui/button'
 import { useAiActivityBlock } from '@/components/lego_blocks/hooks/shared/useAiActivityBlock'
 import { useProjectsBlock } from '@/components/lego_blocks/hooks/shared/useProjectsBlock'
 import { getProjectColor } from '@/components/lego_blocks/units/aiActivityColorsBlock'
+import { formatTabCountBlock } from '@/services/lego_blocks/units/tabFormatBlock'
 import { addProjectBlock } from '@/services/lego_blocks/integrations/projectsStorageBlock'
 import { loadProjectRegistryBlock } from '@/services/lego_blocks/integrations/projectRegistryLoaderBlock'
 import { projectLabelBlock } from '@/services/lego_blocks/units/projectRegistryBlock'
@@ -43,6 +48,9 @@ const DEFAULT_NEW_COLOR = '#38bdf8'
  *  handful they are almost always one-off checkouts, and an over-broad root
  *  set claims other projects' sessions. */
 const ADOPT_MAX_ROOTS = 4
+
+/** Folders with no project shown on the page itself; the rest are in "See everything found". */
+const FOUND_ROWS_SHOWN = 5
 
 function strokeToHex(stroke: string): string {
   const m = /rgb\((\d+),\s*(\d+),\s*(\d+)\)/.exec(stroke)
@@ -84,15 +92,16 @@ function attributionTextBlock(source: ProjectAttributionSourceBlock, via: string
   if (source === 'root') return `folder ${via}`
   if (source === 'alias') return `alias "${via}"`
   if (source === 'rule') return `rule "${via}"`
-  return 'not claimed — folder name'
+  return 'by the folder’s own name'
 }
 
 export default function AiActivityProjectMappingSettingsBlock() {
-  const activity = useAiActivityBlock('all')
+  const activity = useAiActivityBlock('all', 'both')
   const { projects: defined } = useProjectsBlock()
   const [settings, setSettings] = useState<AiActivityMappingSettings>(() => readAiActivityMappingBlock())
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<AdoptErrorBlock | null>(null)
+  const [allOpen, setAllOpen] = useState(false)
 
   const commit = (next: AiActivityMappingSettings) => {
     setSettings(writeAiActivityMappingBlock(next))
@@ -203,52 +212,72 @@ export default function AiActivityProjectMappingSettingsBlock() {
     commit({ ...settings, rules: settings.rules.filter(r => r.id !== id) })
   }
 
+  // What needs the person: folders they worked in that no project has, busiest first.
+  const unclaimed = projects.filter(p => !p.isNoise && !p.isUnknown && !definedKeys.has(p.name.trim()))
+
   return (
     <>
-      <SettingsGroupBlock
-        heading="Detected projects"
-        description={(
-          <>
-            What the activity parser actually found: every project, the working directories behind it,
-            and what claimed it. The paths are the evidence and aren't editable. To change a name,
-            folders, aliases or color, edit the project in <span className="font-medium">Projects</span>{' '}
-            — anything here that isn't a project yet can be made one.
-          </>
-        )}
-      >
-        {activity.loading && projects.length === 0 && <SettingsRowBlock label="Loading activity…" />}
-        {!activity.loading && projects.length === 0 && (
-          <SettingsRowBlock label="No AI activity found yet." />
-        )}
-        {projects.map(p => (
-          <ProjectRow
-            key={p.name}
-            canonical={p.name}
-            meta={`${p.totalChains} chain${p.totalChains === 1 ? '' : 's'} · ${p.totalMsgs} msg${p.totalMsgs === 1 ? '' : 's'}${p.isNoise ? ' · noise' : p.isUnknown ? ' · unknown' : ''}`}
-            details={detailsByProject.get(p.name) ?? null}
-            // Compared trimmed: a stored key never carries padding (the
-            // reader empties one that does), so an untidy detected name would
-            // otherwise never match the project it was just adopted into, and
-            // the button would stay live over a project that already exists.
-            isDefined={definedKeys.has(p.name.trim())}
-            isBucket={p.isNoise || p.isUnknown}
-            hasColorOverride={!!settings.colors[p.name]}
-            busy={busy === p.name}
-            error={error?.project === p.name ? error.message : null}
-            onColor={hex => setColor(p.name, hex)}
-            onResetColor={() => setColor(p.name, null)}
-            onAdopt={() => void adopt(p.name, detailsByProject.get(p.name)?.dirs ?? [])}
-          />
-        ))}
-      </SettingsGroupBlock>
+      {projects.length > 0 && (
+        <SettingsGroupBlock heading="Found in your sessions" footnote={unclaimed.length > 0 ? 'Folders you worked in that are not in a project yet.' : undefined}>
+          {unclaimed.slice(0, FOUND_ROWS_SHOWN).map((p) => {
+            const dirs = detailsByProject.get(p.name)?.dirs ?? []
+            const failed = error?.project === p.name ? error.message : null
+            return (
+              <SettingsRowBlock
+                key={p.name}
+                inline
+                label={projectLabelBlock(p.name)}
+                description={failed
+                  ? <span className="text-destructive">{failed}</span>
+                  : <span className="block break-all">{`${formatTabCountBlock(p.totalChains, 'piece of work', 'pieces of work')}${dirs[0] ? ` in ${dirs[0]}` : ''}`}</span>}
+                control={<Button type="button" variant="outline" disabled={busy !== null} onClick={() => { void adopt(p.name, dirs) }}>{busy === p.name ? 'Adding…' : 'Add'}</Button>}
+              />
+            )
+          })}
+          <SettingsOpenRowBlock label="See everything found" description="Each project, the folders behind it, and why they were matched" value={String(projects.length)} onOpen={() => setAllOpen(true)} />
+        </SettingsGroupBlock>
+      )}
+
+      {allOpen && (
+        <DialogBlock
+          title="Found in your sessions"
+          description="Every project the app found, busiest first, with the folders its sessions ran in and what matched them."
+          width={640}
+          onClose={() => setAllOpen(false)}
+          footer={<Button type="button" onClick={() => setAllOpen(false)}>Done</Button>}
+        >
+          <SettingsGroupBlock>
+            {projects.map(p => (
+              <ProjectRow
+                key={p.name}
+                canonical={p.name}
+                meta={`${formatTabCountBlock(p.totalChains, 'piece of work', 'pieces of work')} · ${p.totalMsgs} message${p.totalMsgs === 1 ? '' : 's'}${p.isNoise ? ' · noise' : p.isUnknown ? ' · unknown' : ''}`}
+                details={detailsByProject.get(p.name) ?? null}
+                // Compared trimmed: a stored key never carries padding (the
+                // reader empties one that does), so an untidy detected name would
+                // otherwise never match the project it was just adopted into, and
+                // the button would stay live over a project that already exists.
+                isDefined={definedKeys.has(p.name.trim())}
+                isBucket={p.isNoise || p.isUnknown}
+                hasColorOverride={!!settings.colors[p.name]}
+                busy={busy === p.name}
+                error={error?.project === p.name ? error.message : null}
+                onColor={hex => setColor(p.name, hex)}
+                onResetColor={() => setColor(p.name, null)}
+                onAdopt={() => void adopt(p.name, detailsByProject.get(p.name)?.dirs ?? [])}
+              />
+            ))}
+          </SettingsGroupBlock>
+        </DialogBlock>
+      )}
 
       {/* Legacy rules. Never offered for new use — a rule relabels activity
           views only, while a project also owns its chains and records. Kept
           editable so the ones people already rely on can be seen and undone. */}
       {settings.rules.length > 0 && (
         <SettingsGroupBlock
-          heading="Mapping rules (legacy)"
-          description="These run before folders and aliases and override both. They predate projects having folders of their own; prefer adding the folder or alias to the project instead, then remove the rule here."
+          heading="Older matching rules"
+          description="These win over a project’s folders. A folder on the project does the same job; once it is there, remove the rule."
         >
           {settings.rules.map(rule => (
             <RuleRow
@@ -312,38 +341,37 @@ function ProjectRow({
         ) : (
           // Undefined projects have nowhere else to store a color, so the
           // override stays available here.
-          <input
+          <InputBlock
             type="color"
             value={swatch}
             onChange={e => onColor(e.target.value)}
-            className="h-6 w-6 shrink-0 cursor-pointer rounded border border-border/60 bg-transparent p-0"
             title="Set color"
             aria-label={`Color for ${label}`}
           />
         )}
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-2">
-            <span className="truncate text-sm font-medium text-foreground">{label}</span>
+            <span className="truncate text-reading leading-5 font-medium text-foreground">{label}</span>
             {label !== canonical && (
-              <span className="truncate font-mono text-caption text-muted-foreground/60" title="Filed under">
+              <span className="truncate font-mono text-caption text-muted-foreground" title="Filed under">
                 {canonical}
               </span>
             )}
           </div>
-          <div className="truncate text-xs text-muted-foreground">{meta}</div>
+          <div className="truncate text-label leading-4 text-muted-foreground">{meta}</div>
         </div>
         {/* An override wins over the project's own color, so it must always be
             clearable — otherwise a stale one is invisible and permanent. */}
         {hasColorOverride && (
-          <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={onResetColor} title="Use the project's color">
+          <Button variant="outline" size="sm" aria-label={`Reset the color of ${label}`} onClick={onResetColor} title="Use the project's color">
             Reset color
           </Button>
         )}
         {isDefined ? (
-          <span className="shrink-0 text-xs text-muted-foreground/70">In Projects</span>
+          <span className="shrink-0 text-label leading-4 text-muted-foreground">In Projects</span>
         ) : isBucket ? null : (
-          <Button size="sm" variant="outline" className="h-7 text-xs" disabled={busy} onClick={onAdopt}>
-            {busy ? 'Adding…' : 'Make this a project'}
+          <Button variant="outline" size="sm" aria-label={`Add ${label}`} onClick={onAdopt} busy={busy}>
+            Add
           </Button>
         )}
       </div>
@@ -354,22 +382,18 @@ function ProjectRow({
 
       {details && (
         <div className="space-y-0.5 pl-8">
-          <div className="text-caption text-muted-foreground/70">
+          <div className="text-caption text-muted-foreground">
             {attributionTextBlock(details.source, details.via)}
           </div>
           {visibleDirs.map(dir => (
-            <div key={dir} className="truncate font-mono text-caption text-muted-foreground/60" title={dir}>
+            <div key={dir} className="truncate font-mono text-caption text-muted-foreground" title={dir}>
               {dir}
             </div>
           ))}
           {dirs.length > 1 && (
-            <button
-              type="button"
-              onClick={() => setShowAll(v => !v)}
-              className="text-caption text-muted-foreground/70 underline-offset-2 hover:underline"
-            >
+            <Button variant="link" size="sm" onClick={() => setShowAll(v => !v)}>
               {showAll ? 'Show less' : `+${dirs.length - 1} more folder${dirs.length === 2 ? '' : 's'}`}
-            </button>
+            </Button>
           )}
         </div>
       )}
@@ -391,17 +415,23 @@ function RuleTextFieldBlock({ value, onChange, placeholder, ariaLabel }: {
   ariaLabel: string
 }) {
   const editorRef = useRef<InlineEditorBlockHandle | null>(null)
+  // As typed. A rule keeps no space at an end and none may be empty, which a name is on its way to another.
+  const [typed, setTyped] = useState(value)
   useEffect(() => { preloadInlineEditorBlock() }, [])
   return (
     <div
       onMouseDown={(e) => { if (e.target === e.currentTarget) { e.preventDefault(); editorRef.current?.focus() } }}
-      className="flex h-8 min-w-0 flex-1 items-center rounded border border-input bg-background px-2 text-sm focus-within:border-ring"
+      className={cn(FIELD_FRAME_CLASS_BLOCK, 'flex h-8 min-w-0 flex-1 items-center px-2')}
     >
       <InlineEditorBlock
         ref={editorRef}
         className="min-w-0 flex-1 overflow-hidden"
-        value={value}
-        onChange={onChange}
+        value={typed}
+        onChange={(next) => {
+          setTyped(next)
+          if (next.trim()) onChange(next)
+        }}
+        onBlur={() => setTyped(value)}
         placeholder={placeholder}
         ariaLabel={ariaLabel}
         markdown={false}
@@ -413,36 +443,35 @@ function RuleTextFieldBlock({ value, onChange, placeholder, ariaLabel }: {
 function RuleRow({ rule, onChange, onRemove }: RuleRowProps) {
   return (
     <SettingsRowBlock stacked className="flex-row flex-wrap items-center gap-2">
-      <input
+      <InputBlock
         type="checkbox"
         checked={rule.enabled}
         onChange={e => onChange({ enabled: e.target.checked })}
-        className="h-4 w-4 shrink-0 cursor-pointer"
         title={rule.enabled ? 'Enabled' : 'Disabled'}
         aria-label="Rule enabled"
       />
-      <select
+      <NativeSelectBlock
         value={rule.mode}
         onChange={e => onChange({ mode: e.target.value as AiActivityRuleMode })}
-        className="h-8 rounded border border-input bg-background px-2 text-xs outline-none focus:border-ring"
+        aria-label="How the name matches"
       >
         <option value="exact">name is</option>
         <option value="contains">contains</option>
-      </select>
+      </NativeSelectBlock>
       <RuleTextFieldBlock
         value={rule.match}
         onChange={next => onChange({ match: next })}
         placeholder={rule.mode === 'exact' ? 'detected name' : 'name or path fragment'}
         ariaLabel="Match"
       />
-      <span className="text-xs text-muted-foreground">→</span>
+      <span className="text-label leading-4 text-muted-foreground">→</span>
       <RuleTextFieldBlock
         value={rule.output}
         onChange={next => onChange({ output: next })}
         placeholder="project name"
         ariaLabel="Project name"
       />
-      <Button size="sm" variant="ghost" className="h-7 text-xs text-destructive hover:text-destructive" onClick={onRemove}>
+      <Button variant="outline" destructive size="sm" onClick={onRemove}>
         Remove
       </Button>
     </SettingsRowBlock>

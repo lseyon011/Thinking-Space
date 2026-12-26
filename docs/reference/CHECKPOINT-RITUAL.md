@@ -8,11 +8,14 @@ At a major checkpoint, once told to ship:
 
 1. Commit (per `agents/TEMPLATES/COMMIT_MESSAGE_TEMPLATE.md`) and push.
 2. Run `./scripts/checkpoint-ship.sh` (in the background — takes ~2–3 min). It builds the unpacked .app, verifies the startup-perf contract, signs, and swaps `/Applications/Thinking Space.app` in place (detached swap, so it also works from the app's own embedded terminal). Full output goes to `~/.thinking-space/logs/`; stdout is a ~4-line summary — read that, not the log, unless it failed.
+   After a ship, look at the newest file in `~/Library/Logs/Thinking Space/`: new errors and crashes stand there ([blocks/problems.md](blocks/problems.md)).
 3. The script refuses dirty/unpushed trees by design — don't work around that; commit first.
    The install stages the new app beside the old one and swaps by rename, so a write blocked part-way by macOS App Management can never leave a half-deleted app (it did on 2026-10-20: a broken `/Applications` copy and a working `~/Applications` one, which then fought over `/usr/local/bin/thinkspc` with an admin-password prompt). The summary names where the app actually landed, warns when `/Applications` was blocked (fix: System Settings → Privacy & Security → App Management → allow your terminal), and warns when two copies are installed — keep one.
 4. **iOS checkpoints**: if the checkpoint touched iOS-relevant surfaces (`frontend/ios/**`, or web code that renders in the iPhone shell — shared `frontend/src` counts), ALSO run `./scripts/checkpoint-ship-ios.sh` (in the background). It builds the web bundle, runs `cap sync`, xcodebuilds Release (`generic/platform=iOS`, automatic signing, persistent derived data at `~/.thinking-space/tmp/ios-derived` for fast incrementals), and installs + relaunches on the user's configured device(s) via `devicectl` (config `~/.thinking-space/ios-device.json` `{"deviceNames": ["Ichigo", "Ikigai"]}` — iPhone + iPad, one build installs to every listed device; legacy singular `deviceName` still honored; env override `TS_IOS_DEVICE` takes comma-separated names; auto-adopts a sole paired iPhone). Install retries 4× per device — the first wireless contact often hits a cold CoreDevice tunnel. Ship succeeds if AT LEAST ONE device takes the install; unreachable extras are reported per-device, never block the checkpoint. Needs each device on USB or the same Wi-Fi. Both ship scripts build the shared `frontend/dist` (electron vs capacitor targets) and serialize that phase via `~/.thinking-space/tmp/dist-build.lock`, so launching Mac + iOS ships together is safe (before the lock, a concurrent run once packed the Mac app from a capacitor-flavored dist → ERR_FILE_NOT_FOUND on `ltm-app://`). `--dirty` skips the clean/pushed preflight for mid-session on-device iteration (personal test build, no /Applications swap); the no-flag form stays strict. Read the ~5-line stdout summary, not the log.
 
-DMG creation stays a separate deliberate release step; checkpoints install the app directly.
+**A copy with its own name** ([APP-IDENTITY.md](APP-IDENTITY.md)): both ships read `app-identity.json` from the private repository. The Mac ship installs `/Applications/<name>.app` and, after a rename, replaces the app under its old name (found by bundle id, copied to `~/.thinking-space/backup/` first). Both refuse to install when the built app's bundle id is not the one this Mac has shipped, and the Mac ship also when the data folder or Keychain name would move. Ship from a checkout that has the private repository: without it the name goes back to Thinking Space.
+
+DMG creation stays a separate deliberate release step ([make-a-release.md](../workflows/make-a-release.md)); checkpoints install the app directly.
 
 ## iOS Provisioning Expiry (Free Provisioning)
 
@@ -59,7 +62,7 @@ allows. (Apple's documented free-tier quota is 10 App IDs per 7 days and covers
   `MIN_MINT_INTERVAL_DAYS` floor makes a runaway loop unable to burn mints.
 - `TS_IOS_DRY_NOTIFY=1` prints the Telegram body instead of sending it.
 
-**Never sign while the Mac is locked — `./scripts/ios-signing-guard.sh`.** Xcode
+**Never let Xcode sign while the Mac is locked — `./scripts/ios-signing-guard.sh`.** Xcode
 27 keeps the Apple ID in a keychain that is unreadable on a locked Mac, and
 `xcodebuild -allowProvisioningUpdates` answers the failed read by deleting the
 account. Every later build says `No Accounts` until someone signs in by hand.
@@ -67,8 +70,24 @@ The renewal job used to run at 03:30, on a Mac that was asleep, and so kept
 signing Xcode out: from October to December 2026 the sign-outs mostly first show
 in the 03:30 run. (Cause as reported by others, idvorkin/bug-kit#50; our logs fit
 it, and Xcode's own log lines had rotated away before we looked.) Every script
-that signs calls the guard first and runs xcodebuild under `caffeinate -dis` so
+that signs through Xcode calls the guard first and runs xcodebuild under `caffeinate -dis` so
 the idle timer cannot lock the screen mid-build. A new one must do the same.
+
+**A ship on a locked Mac goes through without the account** (2026-12-23). Only
+renewing a profile needs the Apple ID. On a locked Mac `checkpoint-ship-ios.sh`
+builds with signing off (`CODE_SIGNING_ALLOWED=NO`, no `-allowProvisioningUpdates`)
+and signs the app itself from the profile (`sign_unsigned` in `ios-signing-lib.sh`).
+Tried on a locked Mac, also with the keychain refused to the build: the Apple ID
+stayed, and the app had the same files and entitlements as one Xcode signed. It
+stops and asks for an unlock when the app gets an `.entitlements` file or an
+extension, which it does not know how to sign, or when a profile has run out and no
+renewal job looks after that device. The renewal job never builds this way: it
+builds to get new profiles.
+
+**What a ship cannot install now, the renewal job does later.** A device that is
+away or refuses for the moment gets its signed copy left in `ios-ready`; one whose
+profile has run out gets the app after the next renewal. The ship says `WAITS` for
+it. Nobody has to run anything again.
 
 A locked *phone or iPad* on this Wi-Fi is the natural state, and installs work in
 it: 205 ships landed on a locked device. The one exception is a device
@@ -85,9 +104,14 @@ come from the local, uncommitted `~/.thinking-space/ios-auto-renew.json`; its
 profile covering only one of them, and an open Xcode window re-mints one
 whenever the cache is cleared:
 
-- **Sign**, from 3 days before expiry, only while the Mac is in use. The built
-  app is re-signed with that device's profile into `~/.thinking-space/ios-ready/`.
-  A failed build waits 3 hours.
+- **Sign**, from 3 days before expiry, only while the Mac is in use. The app last
+  shipped (`~/.thinking-space/ios-shipped/`) is re-signed with that device's new
+  profile into `~/.thinking-space/ios-ready/`. The build only makes Xcode mint the
+  profile: until 2026-12-23 it was also what got installed, and from a checkout that
+  was behind it would have put an older app over a newer ship.
+  A failed build waits 3 hours. The ship script passes xcodebuild
+  `-destination id=<udid>` for the device that needs a profile: with a generic
+  destination Xcode chose the device itself and kept leaving the iPad out.
 - **Deliver**, whenever the device is reachable, Mac locked or not, retried every
   run with no rebuild. The copy is deleted once installed. A ship records its own
   installs in the same state file and drops a waiting copy, so an older build

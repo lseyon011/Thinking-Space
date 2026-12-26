@@ -3,6 +3,7 @@ import { promises as fs, watch as fsWatch } from 'fs';
 import os from 'os';
 import path from 'path';
 import { atomicWriteFileBlock } from './atomicWriteBlock';
+import { readJsonToChangeSyncBlock } from './jsonFileBlock';
 
 // Folders outside the vault that the user has chosen to link, such as a papers
 // library or a code repo. The main process owns the list: a folder joins it only
@@ -44,7 +45,6 @@ export const CODE_TEXT_NAMES = new Set(['readme', 'license', 'makefile', 'docker
 // Keys pasted into an otherwise ordinary file, such as a run's saved config.
 export const SECRET_CONTENT = /-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk-ant-[\w-]{20,}|sk-[A-Za-z0-9_-]{32,}|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_\w{40,}|AKIA[0-9A-Z]{16}|hf_[A-Za-z0-9]{30,}|xox[baprs]-[\w-]{20,})/;
 // Documents only. Anything that can run (.app, .command, .sh, .pkg, .py, ...) is refused by not being listed.
-const OPENABLE_EXTENSIONS = new Set(['.pdf', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.md', '.txt', '.html', '.pptx', '.docx', '.xlsx', '.csv']);
 
 /** Hidden files, and names that usually hold a secret. Never read, listed or opened, even inside a linked folder. */
 export function isBlockedLinkedNameBlock(name: string): boolean {
@@ -75,12 +75,15 @@ export function parseLinkedFoldersBlock(text: string): LinkedFolderBlock[] {
 export async function readLinkedFoldersBlock(file: string): Promise<LinkedFolderBlock[]> {
   try {
     return parseLinkedFoldersBlock(await fs.readFile(file, 'utf8'));
-  } catch {
+  } catch (error) {
+    // Taken for "none linked", the next change would be written over all of them.
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('The list of linked folders could not be read just now. Try again.');
     return [];
   }
 }
 
 export async function writeLinkedFoldersBlock(file: string, folders: LinkedFolderBlock[]): Promise<void> {
+  readJsonToChangeSyncBlock(file); // a damaged list is moved aside, not written over
   await atomicWriteFileBlock(file, JSON.stringify(folders, null, 2));
 }
 
@@ -136,14 +139,6 @@ export async function listLinkedFolderBlock(root: string, relPath: unknown): Pro
     folders: shown.filter(entry => entry.isDirectory()).map(entry => entry.name).sort(),
     files: shown.filter(entry => entry.isFile()).map(entry => entry.name).sort(),
   };
-}
-
-/** The file to hand to the system's default app: documents only, never anything that can run. */
-export async function linkedFileToOpenBlock(root: string, relPath: unknown): Promise<string> {
-  const real = await resolveLinkedPathBlock(root, relPath);
-  if (!OPENABLE_EXTENSIONS.has(path.extname(real).toLowerCase())) throw new Error('That kind of file cannot be opened from here.');
-  if (!(await fs.stat(real)).isFile()) throw new Error('That is not a file.');
-  return real;
 }
 
 /** A path in a code folder: a file's size, or one level of a folder with sizes. Nothing is loaded. */

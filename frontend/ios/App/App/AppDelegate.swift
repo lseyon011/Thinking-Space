@@ -44,7 +44,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window?.windowScene = windowScene
     }
 
-    func sceneWillResignActive(_ scene: UIScene) {}
+    /// The last moment that surely comes: from the app switcher the app may be ended without another. The page
+    /// then keeps what was typed (leavingAppBlock.ts).
+    func sceneWillResignActive(_ scene: UIScene) {
+        (window?.rootViewController as? RootShellViewController)?.runInPage("window.dispatchEvent(new Event('ltm-app-inactive'))")
+    }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
         if let vc = window?.rootViewController as? RootShellViewController {
@@ -66,12 +70,12 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 // Main.storyboard must reference "RootShellViewController" as the custom class.
  
 class LTMBridgeViewController: CAPBridgeViewController, WKScriptMessageHandler {
-    private let shellBackgroundColor = UIColor(
-        red: 242.0 / 255.0,
-        green: 242.0 / 255.0,
-        blue: 247.0 / 255.0,
-        alpha: 1.0
-    )
+    /// What stands behind the page until the web says its colour, light or dark with the shell.
+    private let shellBackgroundColor = UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 20.0 / 255.0, green: 22.0 / 255.0, blue: 26.0 / 255.0, alpha: 1.0)
+            : UIColor(red: 242.0 / 255.0, green: 242.0 / 255.0, blue: 247.0 / 255.0, alpha: 1.0)
+    }
 
     private var inlineWebViewPlugin: InlineWebViewPlugin?
     private var scrollObserver: NSKeyValueObservation?
@@ -103,7 +107,9 @@ class LTMBridgeViewController: CAPBridgeViewController, WKScriptMessageHandler {
     override open func capacitorDidLoad() {
         super.capacitorDidLoad()
         configureShellSurface()
-        
+        installSafeAreaScript()
+        followSeeingSettings()
+
         // Ensure WebView fills entire screen including safe areas
         if let webView = webView ?? bridge?.webView {
             webView.frame = view.bounds
@@ -111,9 +117,9 @@ class LTMBridgeViewController: CAPBridgeViewController, WKScriptMessageHandler {
         }
         
         bridge?.registerPluginInstance(FolderPickerPlugin())
-        bridge?.registerPluginInstance(PencilEventsPlugin())
         bridge?.registerPluginInstance(VaultWalkPlugin())
         bridge?.registerPluginInstance(IdleTimerPlugin())
+        bridge?.registerPluginInstance(SecretStorePlugin())
         let webViewPlugin = InlineWebViewPlugin()
         inlineWebViewPlugin = webViewPlugin
         bridge?.registerPluginInstance(webViewPlugin)
@@ -129,6 +135,7 @@ class LTMBridgeViewController: CAPBridgeViewController, WKScriptMessageHandler {
         // WKContentView only exists once the web view has laid out, so this
         // cannot move up into capacitorDidLoad.
         installKeyboardAccessoryBar()
+        tellSafeArea(force: true)
 
         // Set up native scroll detection on iPhone/iPad after view appears
         if nativeChromeIdiom && scrollObserver == nil {
@@ -138,59 +145,76 @@ class LTMBridgeViewController: CAPBridgeViewController, WKScriptMessageHandler {
             if let webView = webView ?? bridge?.webView {
                 webView.configuration.userContentController.add(self, name: "chromeScroll")
                 print("[Chrome] ✅ Registered chromeScroll message handler")
-                
-                // Remove bottom safe area padding from web content since we handle it natively
-                removeBottomSafeAreaPadding(from: webView)
             }
         }
     }
     
-    private func removeBottomSafeAreaPadding(from webView: WKWebView) {
-        let removeBottomPaddingJS = """
-        (function() {
-            // Override any bottom safe area padding since native chrome handles it
-            const style = document.createElement('style');
-            style.id = 'native-chrome-override';
-            style.textContent = `
-                :root {
-                    --safe-area-inset-bottom: 0px !important;
-                }
-                body {
-                    padding-bottom: 0px !important;
-                    margin-bottom: 0px !important;
-                }
-                html {
-                    padding-bottom: 0px !important;
-                    margin-bottom: 0px !important;
-                }
-            `;
-            
-            // Wait for document to be ready
-            if (document.head) {
-                const existing = document.getElementById('native-chrome-override');
-                if (existing) existing.remove();
-                document.head.appendChild(style);
-                console.log('[Chrome] 🎨 Removed bottom safe area padding from web content');
-            } else {
-                document.addEventListener('DOMContentLoaded', function() {
-                    const existing = document.getElementById('native-chrome-override');
-                    if (existing) existing.remove();
-                    document.head.appendChild(style);
-                    console.log('[Chrome] 🎨 Removed bottom safe area padding from web content (deferred)');
-                });
-            }
-        })();
-        """
-        
-        webView.evaluateJavaScript(removeBottomPaddingJS) { result, error in
-            if let error = error {
-                print("[Chrome] ⚠️ Failed to inject bottom padding removal JS: \(error)")
-            } else {
-                print("[Chrome] ✅ Bottom padding removal JavaScript injected")
-            }
+    // MARK: - The safe areas, told to the page
+    //
+    // `env(safe-area-inset-*)` cannot be relied on in this shell: WebKit gives a page that loads
+    // early in the app's life, or again after its process was ended, 0 at the top and never corrects
+    // it, and the page then stands under the clock (2026-12-24). So the window's own insets are
+    // written into the page's `--safe-area-inset-*` (base.css): when a page starts to load, before it
+    // draws, and whenever they change. The window's and not this view's: a page that slides in from
+    // the side is outside the screen for a moment, and nothing about the clock has changed.
+
+    private static let safeAreaMessage = "ltmSafeArea"
+    private var toldSafeArea: UIEdgeInsets?
+
+    private func installSafeAreaScript() {
+        guard let controller = (webView ?? bridge?.webView)?.configuration.userContentController else { return }
+        controller.add(SafeAreaAsker(self), name: Self.safeAreaMessage)
+        controller.addUserScript(WKUserScript(
+            source: "window.webkit.messageHandlers.\(Self.safeAreaMessage).postMessage(null)",
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        ))
+    }
+
+    func tellSafeArea(force: Bool = false) {
+        guard let webView = webView ?? bridge?.webView, let insets = view.window?.safeAreaInsets else { return }
+        if !force, toldSafeArea == insets { return }
+        toldSafeArea = insets
+        let sides: [(String, CGFloat)] = [("top", insets.top), ("right", insets.right), ("bottom", insets.bottom), ("left", insets.left)]
+        let set = sides.map { "s.setProperty('--safe-area-inset-\($0.0)','\(Double($0.1))px');" }.joined()
+        webView.evaluateJavaScript("(()=>{const s=document.documentElement.style;\(set)\(seeingSettings)window.dispatchEvent(new Event('ltm-safe-area'))})()")
+    }
+
+    /// "Increase contrast" and "Reduce transparency", told in the same breath: `themes/contrast.css`
+    /// answers them. WebKit has no media query for the second, and by an attribute the Mac app and the
+    /// browser stay as they are.
+    private var seeingSettings: String {
+        [("ltmContrast", "more", UIAccessibility.isDarkerSystemColorsEnabled), ("ltmSolid", "true", UIAccessibility.isReduceTransparencyEnabled), ("ltmVoiceover", "true", UIAccessibility.isVoiceOverRunning)]
+            .map { $0.2 ? "document.documentElement.dataset.\($0.0)='\($0.1)';" : "delete document.documentElement.dataset.\($0.0);" }.joined()
+    }
+
+    private func followSeeingSettings() {
+        for name in [UIAccessibility.darkerSystemColorsStatusDidChangeNotification, UIAccessibility.reduceTransparencyStatusDidChangeNotification, UIAccessibility.voiceOverStatusDidChangeNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(seeingSettingsChanged), name: name, object: nil)
         }
     }
-    
+
+    @objc private func seeingSettingsChanged() {
+        tellSafeArea(force: true)
+        showPageColor(chromeState?.topScrimColor.map { UIColor($0) })
+    }
+
+    override open func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        tellSafeArea()
+    }
+
+    /// The content controller keeps its handlers alive; this one does not keep the view controller.
+    private final class SafeAreaAsker: NSObject, WKScriptMessageHandler {
+        weak var owner: LTMBridgeViewController?
+        init(_ owner: LTMBridgeViewController) { self.owner = owner }
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            owner?.tellSafeArea(force: true)
+            // A page that starts again knows nothing of an article laid over the one before.
+            owner?.dismissInlineWebView()
+        }
+    }
+
     override open func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         
@@ -198,7 +222,7 @@ class LTMBridgeViewController: CAPBridgeViewController, WKScriptMessageHandler {
         if let webView = webView ?? bridge?.webView {
             webView.frame = view.bounds
         }
-        
+        tellSafeArea()
     }
     
     // WKScriptMessageHandler
@@ -228,6 +252,13 @@ class LTMBridgeViewController: CAPBridgeViewController, WKScriptMessageHandler {
         inlineWebViewPlugin?.resumeWebView()
     }
 
+    /// A keyboard takes light or dark from the field at the moment it comes up, and the page says a
+    /// moment later what it is: from the night sky to a white note it stayed dark. Called after each
+    /// change; with no keyboard up it does nothing.
+    func keyboardFollowsPage() {
+        webView?.scrollView.subviews.first { $0.isFirstResponder }?.reloadInputViews()
+    }
+
     /// Replace UIKit's form accessory bar — the ‹prev› ‹next› ✓ strip meant for
     /// tabbing between fields in a web form — with our own single Done button.
     /// In a full-screen editor there is exactly one field, so the arrows are
@@ -249,8 +280,9 @@ class LTMBridgeViewController: CAPBridgeViewController, WKScriptMessageHandler {
         let selector = #selector(getter: UIResponder.inputAccessoryView)
         guard let template = class_getInstanceMethod(UIResponder.self, selector) else { return }
 
+        _ = LTMKeyboardAccessoryBar.shared // made now, so that it hears of the first keys
         let ourAccessory: @convention(block) (AnyObject) -> UIView? = { _ in
-            LTMKeyboardAccessoryBar.shared
+            LTMKeyboardAccessoryBar.isShown ? LTMKeyboardAccessoryBar.shared : nil
         }
         let imp = imp_implementationWithBlock(ourAccessory)
 
@@ -276,12 +308,28 @@ class LTMBridgeViewController: CAPBridgeViewController, WKScriptMessageHandler {
         contentView.reloadInputViews()
     }
 
+    /// The colour behind the web page, always the one the page has at its top (`topScrimColor` from
+    /// the web; nil on Home, whose picture runs up there). iOS fades whatever scrolls under the clock
+    /// into the scroll view's background, bars or no bars: when this was one fixed light grey, a dark
+    /// page had a light strip at the top (2026-12-24).
+    ///
+    /// With "Reduce transparency" that fade is a solid strip with a hard edge, in a colour that is not the
+    /// picture's: where the page says no colour there is none (Home, 2026-12-25).
+    func showPageColor(_ color: UIColor?) {
+        if #available(iOS 26.0, *) {
+            (webView ?? bridge?.webView)?.scrollView.topEdgeEffect.isHidden = color == nil && UIAccessibility.isReduceTransparencyEnabled
+        }
+        let color = color ?? shellBackgroundColor
+        view.backgroundColor = color
+        guard let webView = webView ?? bridge?.webView else { return }
+        webView.backgroundColor = color
+        webView.scrollView.backgroundColor = color
+    }
+
     private func configureShellSurface() {
-        view.backgroundColor = shellBackgroundColor
         guard let nativeWebView = webView ?? bridge?.webView else { return }
         nativeWebView.isOpaque = false
-        nativeWebView.backgroundColor = shellBackgroundColor
-        nativeWebView.scrollView.backgroundColor = shellBackgroundColor
+        showPageColor(chromeState?.topScrimColor.map { UIColor($0) })
 
         if #available(iOS 11.0, *) {
             nativeWebView.scrollView.contentInsetAdjustmentBehavior = nativeChromeIdiom
@@ -469,39 +517,15 @@ public class FolderPickerPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDe
         }
     }
 
+    /// Answers with where the folder is now. Not on Capacitor's queue, which all plugins share: it is asked at every
+    /// start and every return, the system may ask iCloud, and the bars and every file call would wait for that.
     @objc func restoreBookmark(_ call: CAPPluginCall) {
-        guard let bookmarkData = UserDefaults.standard.data(forKey: "vault-folder-bookmark") else {
-            call.reject("No bookmark saved")
-            return
-        }
-
-        do {
-            var isStale = false
-            let url = try URL(
-                resolvingBookmarkData: bookmarkData,
-                options: [],
-                relativeTo: nil,
-                bookmarkDataIsStale: &isStale
-            )
-
-            let accessing = url.startAccessingSecurityScopedResource()
-
-            if isStale {
-                if let newData = try? url.bookmarkData(
-                    options: .minimalBookmark,
-                    includingResourceValuesForKeys: nil,
-                    relativeTo: nil
-                ) {
-                    UserDefaults.standard.set(newData, forKey: "vault-folder-bookmark")
-                }
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                call.resolve(["url": try VaultFolder.reopen().path])
+            } catch {
+                call.reject("The folder cannot be reached: \(error.localizedDescription)", "NO_FOLDER")
             }
-
-            call.resolve([
-                "url": url.path,
-                "accessing": accessing,
-            ])
-        } catch {
-            call.reject("Failed to restore bookmark: \(error.localizedDescription)")
         }
     }
 
@@ -515,20 +539,12 @@ public class FolderPickerPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDe
         }
 
         let accessing = url.startAccessingSecurityScopedResource()
-
-        do {
-            let bookmarkData = try url.bookmarkData(
-                options: .minimalBookmark,
-                includingResourceValuesForKeys: nil,
-                relativeTo: nil
-            )
-            UserDefaults.standard.set(bookmarkData, forKey: "vault-folder-bookmark")
-        } catch {
-            print("Failed to create bookmark: \(error)")
-        }
+        let name = VaultFolder.choose(url)
+        TabPictures.clear()
 
         pendingCall?.resolve([
             "url": url.path,
+            "name": name,
             "accessing": accessing,
         ])
         pendingCall = nil
@@ -537,193 +553,6 @@ public class FolderPickerPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDe
     public func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
         pendingCall?.reject("User cancelled folder selection")
         pendingCall = nil
-    }
-}
-
-// MARK: - PencilEventsPlugin
-
-/// Native Capacitor plugin that exposes Apple Pencil signals to the web layer.
-/// Emits:
-/// - `pencilDoubleTap`
-/// - `pencilMetrics` (force/tilt/azimuth/location samples)
-@objc(PencilEventsPlugin)
-public class PencilEventsPlugin: CAPPlugin, CAPBridgedPlugin, UIPencilInteractionDelegate, UIGestureRecognizerDelegate {
-    public let identifier = "PencilEventsPlugin"
-    public let jsName = "PencilEvents"
-    public let pluginMethods: [CAPPluginMethod] = [
-        CAPPluginMethod(name: "start", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "stop", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "status", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "addListener", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "removeAllListeners", returnType: CAPPluginReturnPromise),
-    ]
-
-    private var monitoring = false
-    private var pencilInteraction: UIPencilInteraction?
-    private var samplingGesture: PencilSamplingGestureRecognizer?
-
-    @objc func start(_ call: CAPPluginCall) {
-        DispatchQueue.main.async {
-            self.startMonitoring()
-            call.resolve([
-                "monitoring": self.monitoring,
-            ])
-        }
-    }
-
-    @objc func stop(_ call: CAPPluginCall) {
-        DispatchQueue.main.async {
-            self.stopMonitoring()
-            call.resolve([
-                "monitoring": self.monitoring,
-            ])
-        }
-    }
-
-    @objc func status(_ call: CAPPluginCall) {
-        call.resolve([
-            "monitoring": monitoring,
-            "supportsPencilInteraction": true,
-        ])
-    }
-
-    private func startMonitoring() {
-        if monitoring { return }
-        guard let targetView = bridge?.webView ?? bridge?.viewController?.view else {
-            return
-        }
-
-        if #available(iOS 12.1, *) {
-            let interaction = UIPencilInteraction()
-            interaction.delegate = self
-            targetView.addInteraction(interaction)
-            pencilInteraction = interaction
-        }
-
-        let recognizer = PencilSamplingGestureRecognizer()
-        recognizer.cancelsTouchesInView = false
-        recognizer.delaysTouchesBegan = false
-        recognizer.delaysTouchesEnded = false
-        recognizer.delegate = self
-        recognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
-        recognizer.onSample = { [weak self, weak targetView] touch, phase in
-            self?.emitPencilMetrics(touch: touch, phase: phase, in: targetView)
-        }
-        targetView.addGestureRecognizer(recognizer)
-        samplingGesture = recognizer
-
-        monitoring = true
-    }
-
-    private func stopMonitoring() {
-        if let recognizer = samplingGesture {
-            recognizer.view?.removeGestureRecognizer(recognizer)
-        }
-        samplingGesture = nil
-
-        if let interaction = pencilInteraction {
-            bridge?.webView?.removeInteraction(interaction)
-            bridge?.viewController?.view.removeInteraction(interaction)
-        }
-        pencilInteraction = nil
-        monitoring = false
-    }
-
-    public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        return touch.type == .pencil
-    }
-
-    public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-        return true
-    }
-
-    @available(iOS 12.1, *)
-    public func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
-        notifyListeners("pencilDoubleTap", data: [
-            "timestamp": Date().timeIntervalSince1970 * 1000,
-            "preferredAction": preferredActionLabel(UIPencilInteraction.preferredTapAction),
-        ])
-    }
-
-    private func emitPencilMetrics(touch: UITouch, phase: String, in view: UIView?) {
-        var payload: [String: Any] = [
-            "phase": phase,
-            "timestamp": Date().timeIntervalSince1970 * 1000,
-        ]
-
-        let force = touch.force
-        let maxForce = touch.maximumPossibleForce
-        if force.isFinite { payload["force"] = force }
-        if maxForce.isFinite && maxForce > 0 {
-            payload["maxForce"] = maxForce
-            payload["normalizedPressure"] = max(0, min(force / maxForce, 1))
-        }
-
-        let altitude = touch.altitudeAngle
-        if altitude.isFinite { payload["altitudeAngle"] = altitude }
-
-        if let view {
-            let azimuth = touch.azimuthAngle(in: view)
-            if azimuth.isFinite { payload["azimuthAngle"] = azimuth }
-            let point = touch.preciseLocation(in: view)
-            if point.x.isFinite { payload["locationX"] = point.x }
-            if point.y.isFinite { payload["locationY"] = point.y }
-        }
-
-        notifyListeners("pencilMetrics", data: payload)
-    }
-
-    @available(iOS 12.1, *)
-    private func preferredActionLabel(_ action: UIPencilPreferredAction) -> String {
-        switch action {
-        case .switchEraser:
-            return "switchEraser"
-        case .switchPrevious:
-            return "switchPrevious"
-        case .showColorPalette:
-            return "showColorPalette"
-        case .ignore:
-            return "ignore"
-        @unknown default:
-            return "unknown"
-        }
-    }
-
-    deinit {
-        stopMonitoring()
-    }
-}
-
-private final class PencilSamplingGestureRecognizer: UIGestureRecognizer {
-    var onSample: ((UITouch, String) -> Void)?
-
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        handleTouches(touches, phase: "began")
-        if state == .possible { state = .began }
-    }
-
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-        handleTouches(touches, phase: "moved")
-        if state != .failed && state != .cancelled { state = .changed }
-    }
-
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-        handleTouches(touches, phase: "ended")
-        if state != .failed && state != .cancelled { state = .ended }
-    }
-
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-        handleTouches(touches, phase: "cancelled")
-        state = .cancelled
-    }
-
-    override func reset() {
-        super.reset()
-    }
-
-    private func handleTouches(_ touches: Set<UITouch>, phase: String) {
-        guard let touch = touches.first(where: { $0.type == .pencil }) else { return }
-        onSample?(touch, phase)
     }
 }
 
@@ -853,47 +682,55 @@ public class InlineWebViewPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDeleg
             self.edgeSwipeOverlay?.removeFromSuperview()
             self.edgeSwipeOverlay = nil
             self.isSuspended = false
+            self.isAwayWithApp = false
         }
     }
 
     /// Internal: suspend for app background (called from bridge VC, not from JS).
     func suspendWebView() {
         DispatchQueue.main.async {
-            guard let wkView = self.inlineWebView, !self.isSuspended else { return }
-            self.suspendedFrame = wkView.frame
-            wkView.frame = CGRect(x: -9999, y: 0, width: wkView.frame.width, height: wkView.frame.height)
-            self.edgeSwipeOverlay?.isHidden = true
-            self.isSuspended = true
+            guard self.inlineWebView != nil, !self.isSuspended else { return }
+            self.putAway()
+            self.isAwayWithApp = true
         }
     }
 
     /// Internal: resume after app foreground (called from bridge VC, not from JS).
     func resumeWebView() {
         DispatchQueue.main.async {
-            guard let wkView = self.inlineWebView, self.isSuspended else { return }
-            wkView.frame = self.suspendedFrame
-            self.edgeSwipeOverlay?.isHidden = false
-            if let overlay = self.edgeSwipeOverlay {
-                overlay.frame = CGRect(x: 0, y: self.suspendedFrame.minY, width: 28, height: self.suspendedFrame.height)
-            }
-            self.isSuspended = false
+            // One the page itself had put away, under a sheet or the search, stays away until the page brings it back.
+            guard self.isAwayWithApp else { return }
+            self.bringBack(to: self.suspendedFrame)
         }
     }
 
     private var isSuspended = false
+    /// Put away only because the app went to the background.
+    private var isAwayWithApp = false
     private var suspendedFrame: CGRect = .zero
+
+    private func putAway() {
+        guard let wkView = inlineWebView else { return }
+        if !isSuspended { suspendedFrame = wkView.frame }
+        wkView.frame = CGRect(x: -9999, y: 0, width: wkView.frame.width, height: wkView.frame.height)
+        edgeSwipeOverlay?.isHidden = true
+        isSuspended = true
+    }
+
+    private func bringBack(to frame: CGRect) {
+        inlineWebView?.frame = frame
+        edgeSwipeOverlay?.isHidden = false
+        edgeSwipeOverlay?.frame = CGRect(x: 0, y: frame.minY, width: 28, height: frame.height)
+        isSuspended = false
+        isAwayWithApp = false
+    }
 
     /// Move the WKWebView offscreen instead of destroying it, preserving all
     /// session state (cookies, scroll position, form data, auth sessions).
     @objc func suspend(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            guard let wkView = self.inlineWebView else {
-                call.resolve(); return
-            }
-            self.suspendedFrame = wkView.frame
-            wkView.frame = CGRect(x: -9999, y: 0, width: wkView.frame.width, height: wkView.frame.height)
-            self.edgeSwipeOverlay?.isHidden = true
-            self.isSuspended = true
+            self.putAway()
+            self.isAwayWithApp = false
             call.resolve()
         }
     }
@@ -906,16 +743,10 @@ public class InlineWebViewPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDeleg
         let h = CGFloat(call.getFloat("height") ?? 0)
 
         DispatchQueue.main.async {
-            guard let wkView = self.inlineWebView, self.isSuspended else {
+            guard self.inlineWebView != nil, self.isSuspended else {
                 call.resolve(["resumed": false]); return
             }
-            let frame = self.nativeFrame(x: x, y: y, width: w, height: h)
-            wkView.frame = frame
-            self.edgeSwipeOverlay?.isHidden = false
-            if let overlay = self.edgeSwipeOverlay {
-                overlay.frame = CGRect(x: 0, y: frame.minY, width: 28, height: frame.height)
-            }
-            self.isSuspended = false
+            self.bringBack(to: self.nativeFrame(x: x, y: y, width: w, height: h))
             call.resolve(["resumed": true])
         }
     }
@@ -927,6 +758,8 @@ public class InlineWebViewPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDeleg
         let h = CGFloat(call.getFloat("height") ?? 0)
         DispatchQueue.main.async {
             let frame = self.nativeFrame(x: x, y: y, width: w, height: h)
+            // Turned or resized while it is away: that is where it comes back to.
+            if self.isSuspended { self.suspendedFrame = frame; call.resolve(); return }
             self.inlineWebView?.frame = frame
             if let overlay = self.edgeSwipeOverlay {
                 overlay.frame = CGRect(x: 0, y: frame.minY, width: 28, height: frame.height)
@@ -982,6 +815,19 @@ public class InlineWebViewPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDeleg
         }
     }
 
+    /// The page never came: no network, no such site. The empty view goes, so that the app's own
+    /// page can say so in its place. A link that fails leaves the page it was on.
+    public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        let error = error as NSError
+        // Not failures: another page was asked for meanwhile, or the address is handed to another app.
+        let isReplaced = error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled
+        let isHandedOver = error.domain == "WebKitErrorDomain" && error.code == 102
+        guard webView === inlineWebView, webView.backForwardList.currentItem == nil,
+              !isReplaced, !isHandedOver else { return }
+        closeWebView()
+        notifyListeners("loadFailed", data: ["message": error.localizedDescription])
+    }
+
     // MARK: - getCurrentUrl
 
     @objc func getCurrentUrl(_ call: CAPPluginCall) {
@@ -1012,6 +858,8 @@ public class InlineWebViewPlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDeleg
 /// runtime override that vends it (`installKeyboardAccessoryBar`) has no
 /// per-webview state to carry.
 final class LTMKeyboardAccessoryBar: UIToolbar {
+    /// Not while the page has its own way to put the keyboard away (TopChromeState.showsKeyboardDone).
+    static var isShown = true
     static let shared: LTMKeyboardAccessoryBar = {
         let bar = LTMKeyboardAccessoryBar()
         bar.configure()
@@ -1055,7 +903,20 @@ final class LTMKeyboardAccessoryBar: UIToolbar {
         // An inputAccessoryView is sized from its frame, not by sizeToFit.
         frame = CGRect(x: 0, y: 0, width: UIScreen.main.bounds.width, height: Self.barHeight)
         autoresizingMask = .flexibleWidth
+        isHidden = true
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(keysMoved), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        center.addObserver(self, selector: #selector(keysGone), name: UIResponder.keyboardDidHideNotification, object: nil)
     }
+
+    /// Seen only while there are keys to put away. Typed on a real keyboard, this bar comes up alone (on the iPad
+    /// with the row of shortcuts), and the ✓ lay on the dock. iOS says nothing of the bar alone, only of keys.
+    @objc private func keysMoved(_ note: Notification) {
+        guard let end = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else { return }
+        isHidden = end.height < Self.barHeight + 120
+    }
+
+    @objc private func keysGone() { isHidden = true }
 
     /// Resign whoever holds first responder — no reference to the web view
     /// needed, and it stays correct if the focused field ever moves.

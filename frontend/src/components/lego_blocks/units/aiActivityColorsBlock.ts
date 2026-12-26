@@ -2,20 +2,17 @@
 // Same color for the same project everywhere (chips, heatmap tint, stacked
 // area, sparkline) so the eye learns the mapping over time.
 //
-// Two guarantees:
-//  1. Fixed per project — a project prefers a color derived from a stable hash
-//     of its name, not its activity rank, so it doesn't change just because it
-//     got busier/quieter or the range changed.
-//  2. No two active projects share a color — the visible set is registered
-//     (busiest first) and assigned DISTINCT palette slots; on a hash collision
-//     the busier project keeps the color and the other probes to the next free
-//     slot. The palette holds 60 distinct colors, so this scales well past the
-//     handful of projects most people have.
+// One project, one colour, on every page and every day. The colour comes from the project's
+// name alone, or, when two projects in Settings ▸ Projects want the same one, from which was
+// added first. How busy a project is and which others are on the page never count.
 //
-// Resolution order in getProjectColor: user override (Settings ▸ AI Activity) >
-// noise/unknown buckets > registered slot > stable hash fallback.
+// Resolution order in getProjectColor: the colour a person picked (Settings ▸ Projects) >
+// noise/unknown buckets > a defined project's own slot > the slot of the name's hash.
+// Defined projects never share a colour (up to 60); a folder that is no project may share one.
 
 import { resolveProjectColorOverrideBlock } from '@/services/lego_blocks/units/aiActivityMappingBlock'
+import { readCachedProjectKeysBlock } from '@/services/lego_blocks/units/projectRegistryBlock'
+import { chartPartsBlock, CHART_NOISE_BLOCK, CHART_SERIES_BLOCK, CHART_UNKNOWN_BLOCK } from '@/services/lego_blocks/units/chartPaletteBlock'
 
 export interface ProjectColorEntry {
   /** Primary stroke / chip text color. */
@@ -109,28 +106,13 @@ function hslToRgb(h: number, s: number, l: number): [number, number, number] {
   ]
 }
 
-// Hand-picked leading colors — calm, cool tones first (sky blue at slot 0 so
-// F9's forced preference lands on a recognizable blue). These keep the curated
-// feel for the first several projects; the rest of the palette is generated.
-const CURATED_RGB: ReadonlyArray<[number, number, number]> = [
-  [56, 189, 248], // sky
-  [52, 211, 153], // emerald
-  [167, 139, 250], // violet
-  [45, 212, 191], // teal
-  [129, 140, 248], // indigo
-  [251, 191, 36], // amber
-  [251, 146, 60], // orange
-  [251, 113, 133], // rose
-  [232, 121, 249], // fuchsia
-]
-
 // Total distinct colors available. Generated slots extend the curated set using
 // golden-angle hue stepping (maximizes separation between successive slots) with
 // a small lightness cycle so nearby hues still read apart.
 const PALETTE_SIZE = 60
 
 function buildPalette(isDark: boolean): ReadonlyArray<ProjectColorEntry> {
-  const out: ProjectColorEntry[] = CURATED_RGB.map(([r, g, b]) => paletteEntry(r, g, b, isDark))
+  const out: ProjectColorEntry[] = CHART_SERIES_BLOCK.map(([r, g, b]) => paletteEntry(r, g, b, isDark))
   const GOLDEN_ANGLE = 137.508
   // Offset the generated hues off the curated ones so they don't near-duplicate.
   let hue = 24
@@ -146,24 +128,17 @@ function buildPalette(isDark: boolean): ReadonlyArray<ProjectColorEntry> {
 const PALETTE: ReadonlyArray<ProjectColorEntry> = buildPalette(false)
 const DARK_PALETTE: ReadonlyArray<ProjectColorEntry> = buildPalette(true)
 
-// Forced color preferences by project name. F9 → slot 0 (sky blue) per user
-// request; still overridable in Settings. Extend here for any project that
-// should own a specific color regardless of hashing.
-const PREFERRED_SLOT: Record<string, number> = {
-  F9: 0,
-}
-
 // Warm clay/terracotta — distinct from the grey empty-cell background so an
 // unknown-project day actually shows up on the heatmap (previously it blended
 // in with empty cells because both were grey).
-const UNKNOWN_ENTRY: ProjectColorEntry = paletteEntry(217, 119, 87, false)
-const UNKNOWN_ENTRY_DARK: ProjectColorEntry = paletteEntry(217, 119, 87, true)
+const UNKNOWN_ENTRY: ProjectColorEntry = paletteEntry(...CHART_UNKNOWN_BLOCK, false)
+const UNKNOWN_ENTRY_DARK: ProjectColorEntry = paletteEntry(...CHART_UNKNOWN_BLOCK, true)
 
 // Dusty mauve — visible against the grey empty-cell background while still
 // reading as a "noise / background activity" bucket (auto-commits, telegram
 // pings, etc.). Previously a stone-grey that blended into empty cells.
-const NOISE_ENTRY: ProjectColorEntry = paletteEntry(190, 130, 160, false)
-const NOISE_ENTRY_DARK: ProjectColorEntry = paletteEntry(190, 130, 160, true)
+const NOISE_ENTRY: ProjectColorEntry = paletteEntry(...CHART_NOISE_BLOCK, false)
+const NOISE_ENTRY_DARK: ProjectColorEntry = paletteEntry(...CHART_NOISE_BLOCK, true)
 
 /** Parse `#rrggbb` into [r,g,b]; returns null if not a 6-digit hex. */
 function hexToRgb(hex: string): [number, number, number] | null {
@@ -195,7 +170,7 @@ function hashSlot(name: string): number {
 }
 
 /** First unused slot at or after `preferred`, wrapping around. Falls back to
- *  `preferred` only when all 60 slots are taken (>60 registered projects). */
+ *  `preferred` only when all 60 slots are taken (>60 projects). */
 function firstFreeSlot(preferred: number, used: Set<number>): number {
   for (let i = 0; i < PALETTE.length; i += 1) {
     const slot = (preferred + i) % PALETTE.length
@@ -204,38 +179,24 @@ function firstFreeSlot(preferred: number, used: Set<number>): number {
   return preferred
 }
 
-// Resolved distinct-slot assignment for the currently-registered project set.
-const slotByName = new Map<string, number>()
+let dealtFor: readonly string[] | null = null
+let slotByKey = new Map<string, number>()
 
-/**
- * Assign every visible project a DISTINCT palette slot. Call with the project
- * names ordered busiest-first so, on a hash collision, the busier project keeps
- * its preferred color and the quieter one is bumped — guaranteeing two active
- * projects never share a color. Buckets ([noise], <unknown>) and projects with
- * a user override are skipped (they have dedicated colors and don't consume a
- * palette slot).
- */
-export function registerProjectColors(namesBusiestFirst: readonly string[]): void {
-  slotByName.clear()
+/** The slots of the defined projects, dealt in the order they were added, so a new one moves no
+ *  other's. A project with a picked colour keeps its slot too: picking one moves nobody either. */
+function definedSlots(): Map<string, number> {
+  const keys = readCachedProjectKeysBlock()
+  if (keys === dealtFor) return slotByKey
   const used = new Set<number>()
-  const assignable = namesBusiestFirst.filter(
-    n => !isBucketName(n) && !resolveProjectColorOverrideBlock(n),
-  )
-  // Pass 1: forced preferences (e.g. F9 → blue) claim their slot first.
-  for (const name of assignable) {
-    const pref = PREFERRED_SLOT[name]
-    if (pref == null || slotByName.has(name)) continue
-    const slot = firstFreeSlot(pref, used)
-    slotByName.set(name, slot)
+  slotByKey = new Map()
+  for (const key of keys) {
+    if (isBucketName(key) || slotByKey.has(key)) continue
+    const slot = firstFreeSlot(hashSlot(key), used)
+    slotByKey.set(key, slot)
     used.add(slot)
   }
-  // Pass 2: everyone else prefers their hashed slot, probing past collisions.
-  for (const name of assignable) {
-    if (slotByName.has(name)) continue
-    const slot = firstFreeSlot(hashSlot(name), used)
-    slotByName.set(name, slot)
-    used.add(slot)
-  }
+  dealtFor = keys
+  return slotByKey
 }
 
 export function getProjectColor(name: string, isDark = false): ProjectColorEntry {
@@ -248,13 +209,13 @@ export function getProjectColor(name: string, isDark = false): ProjectColorEntry
   if (name.startsWith('[') && name.endsWith(']')) return isDark ? NOISE_ENTRY_DARK : NOISE_ENTRY
   if (name === '<unknown>') return isDark ? UNKNOWN_ENTRY_DARK : UNKNOWN_ENTRY
   const palette = isDark ? DARK_PALETTE : PALETTE
-  // Registered projects use their distinct assigned slot; anything not in the
-  // current active set (or asked for before registration) falls back to its
-  // stable hash slot so it still gets a consistent color.
-  const assigned = slotByName.get(name)
-  if (assigned != null) return palette[assigned]
-  return palette[hashSlot(name)]
+  return palette[definedSlots().get(name) ?? hashSlot(name)]
 }
+
+/** A project's fill for a chart that knows itself whether it is day or night, and its strong colour for a mark in words. */
+export const projectSurfaceBlock = (name: string): { light: string; dark: string } => ({ light: getProjectColor(name).fill, dark: getProjectColor(name, true).fill })
+/** What no project is named for, or all the small ones together. */
+export const REST_SURFACE_BLOCK = { light: chartPartsBlock(false).rest, dark: chartPartsBlock(true).rest }
 
 /** The charts keep every project's colour; the legend under each lists only
  *  the range's biggest few, then "+N more". Hover cards show everything. */
@@ -265,4 +226,5 @@ export const LEGEND_TOP_PROJECTS = 4
  *  and empty right margin take the same width, so the plots — and their
  *  legends — start and end on the same lines down the card. */
 export const CHART_GUTTER_PX = 60
-
+/** The same margin at the right of the charts that have no totals there. */
+export const CHART_ROOM_CLASS_BLOCK = 'pr-[60px] max-sm:pr-3'

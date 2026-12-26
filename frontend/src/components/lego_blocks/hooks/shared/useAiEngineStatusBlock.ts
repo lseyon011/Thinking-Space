@@ -1,12 +1,12 @@
 // Engine state plus queue depth, for the surfaces that summarise AI work
-// without listing it: the AI section of the ⋯ menu and the dot on its button.
+// without listing it: the ⋯ menu, the AI engine and runs sheet and the dot on the ⋯ button.
 //
 // Event-driven only. The engine monitor polls while there is work; this hook
 // just listens, so an idle app runs no timer for it (docs/contracts/ENERGY.md).
 // `refreshWhen` asks for one probe each time it turns true (a menu opening), so
 // a surface opened while idle shows the engine as it is now, not as last seen.
 
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   getEngineStateBlock,
   isEngineSupervisedBlock,
@@ -62,11 +62,13 @@ export function useAiEngineStatusBlock(refreshWhen = false): AiEngineStatusBlock
     if (refreshWhen) void refreshEngineStateBlock().catch(() => undefined)
   }, [refreshWhen])
 
-  return {
+  const supervised = isEngineSupervisedBlock()
+  // The same object while nothing changed: the top bar is memoised on it (switching-places.md)
+  return useMemo(() => ({
     engine,
     running: depth.inFlight,
     queued: depth.queued,
-    supervised: isEngineSupervisedBlock(),
+    supervised,
     recentTokensPerSecond: tps,
-  }
+  }), [engine, depth, supervised, tps])
 }

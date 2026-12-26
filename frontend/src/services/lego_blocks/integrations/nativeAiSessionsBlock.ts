@@ -10,6 +10,7 @@ import {
   type NativeSource,
 } from '@/services/lego_blocks/units/nativeAiSessionParserBlock'
 import type { ParsedSession } from '@/services/lego_blocks/units/aiActivityParserBlock'
+import type { TranscriptPieceBlock } from '../../../../electron/src/lego_blocks/transcriptPieceBlock'
 
 interface NativeListEntry {
   source: NativeSource
@@ -31,7 +32,7 @@ interface NativeApi {
   nativeAiSessionsList?: () => Promise<NativeListEntry[]>
   nativeAiSessionRead?: (source: NativeSource, relPath: string) => Promise<string>
   nativeAiSessionReadSince?: (source: NativeSource, relPath: string, sinceMs: number) => Promise<string>
-  nativeAiSessionReadPiece?: (source: NativeSource, relPath: string, offset: number) => Promise<{ text: string; next: number | null }>
+  nativeAiSessionReadPiece?: (source: NativeSource, relPath: string, offset: number) => Promise<TranscriptPieceBlock>
   nativeAiSessionReadBetween?: (source: NativeSource, relPath: string, startMs: number, endMs: number) => Promise<string>
   nativeAiSessionsGetRoots?: () => Promise<NativeAiSessionRoots>
   nativeAiSessionsSetRoots?: (
@@ -74,14 +75,9 @@ export async function setNativeAiSessionRoots(
   return api.nativeAiSessionsSetRoots(roots)
 }
 
+/** Every transcript on this computer; none on other clients. Throws when they cannot be listed: that is not "none". */
 export async function listNativeAiSessions(): Promise<NativeListEntry[]> {
-  const api = getApi()
-  if (!api) return []
-  try {
-    return (await api.nativeAiSessionsList!()) ?? []
-  } catch {
-    return []
-  }
+  return (await getApi()?.nativeAiSessionsList!()) ?? []
 }
 
 /** Claude Code's permanent prompt log (`~/.claude/history.jsonl`). Returns ''
@@ -105,12 +101,89 @@ export async function readNativeAiSession(
   return api.nativeAiSessionRead!(source, relPath)
 }
 
-/** A transcript's lines from `sinceMs` on, cut by each line's timestamp, never the whole file; null where the
- *  platform can't do this, so the caller skips it rather than falling back to a full read. */
-export async function readNativeAiSessionSince(source: NativeSource, relPath: string, sinceMs: number): Promise<string | null> {
-  const api = getApi()
-  if (!api?.nativeAiSessionReadSince) return null
-  return api.nativeAiSessionReadSince(source, relPath, sinceMs)
+/** How far back a follower starts, whatever its window: a session writing enormous amounts can't fill memory. */
+const MAX_FOLLOW_BYTES = 16 * 1024 * 1024
+const LINE_TIME = /"timestamp":"([^"]+)"/
+
+export interface TranscriptFollowerBlock {
+  /** The transcript's sessions as it stands now. */
+  read: (entry: NativeListEntry) => Promise<ParsedSession[]>
+}
+
+/**
+ * Follows a transcript that grows: the first read takes its lines from `sinceMs` on (16 MB back at most), or
+ * the whole of it when that is null, every later one only what was written since. Thirty busy sessions were
+ * each read again on every change (2026-12-24). It gives what a whole read gives. A file that became shorter,
+ * or was written anew, is started over. Null where the platform can't read a piece, so the caller decides
+ * whether a full read is worth it.
+ */
+export function followTranscriptBlock(
+  source: NativeSource,
+  relPath: string,
+  sinceMs: number | null,
+  spawnKickoffPatterns: readonly string[] = [],
+): TranscriptFollowerBlock | null {
+  const readPiece = getApi()?.nativeAiSessionReadPiece
+  if (!readPiece) return null
+  const begin = () => {
+    const env = { source, relPath, mtime: 0, spawnKickoffPatterns }
+    /** `offset`: up to here every line was taken; null before the first read. */
+    return { env, parse: startNativeAiSessionParseBlock(env), offset: null as number | null, isInWindow: sinceMs === null }
+  }
+  let at = begin()
+
+  /** False when what stands at `offset` is not the start of a line: another file now. */
+  const readOn = async (size: number): Promise<boolean> => {
+    const isGoingOn = at.offset !== null && at.offset > 0
+    if (at.offset !== null && size < at.offset) return false
+    let next: number | null = at.offset ?? (sinceMs === null ? 0 : Math.max(0, size - MAX_FOLLOW_BYTES))
+    while (next !== null) {
+      const piece: TranscriptPieceBlock = await readPiece(source, relPath, next)
+      if (isGoingOn && piece.isCut) return false
+      for (const line of piece.text.split('\n')) {
+        at.isInWindow ||= Date.parse(LINE_TIME.exec(line)?.[1] ?? '') >= (sinceMs ?? 0)
+        if (at.isInWindow) at.parse.line(line)
+      }
+      at.offset = piece.end
+      next = piece.next
+    }
+    return true
+  }
+
+  // One read after another, whoever asks: two at once would take the same lines twice.
+  let turn: Promise<unknown> = Promise.resolve()
+  return {
+    read(entry) {
+      const mine = turn.then(async () => {
+        if (!await readOn(entry.size)) {
+          at = begin()
+          await readOn(entry.size)
+        }
+        at.env.mtime = entry.mtime
+        return at.parse.finish()
+      })
+      turn = mine.catch(() => { at = begin() })
+      return mine
+    },
+  }
+}
+
+/** A transcript written to this lately is followed, so that the next load reads only what is new in it. Following holds
+ *  some hundred bytes for each of its lines; one that wakes later is read whole once: 100 ms for 100 MB, the page never held
+ *  up for more than 2 (2026-12-25). It was an hour. */
+const FOLLOWED_FOR_MS = 20 * 60_000
+const followed = new Map<string, { patterns: string; mtime: number; follower: TranscriptFollowerBlock }>()
+
+function followerOf(entry: NativeListEntry, spawnKickoffPatterns: readonly string[]): TranscriptFollowerBlock | null {
+  const since = (Date.now() - FOLLOWED_FOR_MS) / 1000
+  for (const [key, { mtime }] of followed) if (mtime < since) followed.delete(key)
+  if (entry.mtime < since) return null
+  const key = `${entry.source}/${entry.relPath}`
+  const patterns = JSON.stringify(spawnKickoffPatterns)
+  const known = followed.get(key)
+  const follower = known?.patterns === patterns ? known.follower : followTranscriptBlock(entry.source, entry.relPath, null, spawnKickoffPatterns)
+  if (follower) followed.set(key, { patterns, mtime: entry.mtime, follower })
+  return follower
 }
 
 /**
@@ -127,11 +200,13 @@ export async function loadAndParseNativeAiSession(
     // A piece at a time where the platform can: a whole 350 MB transcript was ~700 MB as one string here,
     // with the parse itself adding ~40 MB. Fed the same lines, the parse gives the same answer.
     const api = getApi()
+    const follower = followerOf(entry, spawnKickoffPatterns)
+    if (follower) return await follower.read(entry)
     if (api?.nativeAiSessionReadPiece) {
       const parse = startNativeAiSessionParseBlock({ source: entry.source, relPath: entry.relPath, mtime: entry.mtime, spawnKickoffPatterns })
       let offset: number | null = 0
       while (offset !== null) {
-        const piece: { text: string; next: number | null } = await api.nativeAiSessionReadPiece(entry.source, entry.relPath, offset)
+        const piece: TranscriptPieceBlock = await api.nativeAiSessionReadPiece(entry.source, entry.relPath, offset)
         for (const raw of piece.text.split('\n')) parse.line(raw)
         offset = piece.next
       }

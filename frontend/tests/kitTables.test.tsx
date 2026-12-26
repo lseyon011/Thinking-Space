@@ -3,11 +3,13 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { DataTableBlock, markdownTableComponentsBlock, NumberGridBlock, StatCellBlock, StatStripBlock, TableTreeCellBlock, type DataTableColumnBlock } from '@/components/kit'
+import { DataTableBlock, NumberGridBlock, StatCellBlock, StatStripBlock, SummaryPanelBlock, TabPictureBlock, TableNameCellBlock, type DataTableColumnBlock } from '@/kit/UIKit'
+import { markdownTableComponentsBlock } from '@/kit/DocumentKit'
+import { evenColumnChoicesBlock } from '@/services/lego_blocks/units/evenColumnsBlock'
 
 vi.mock('@/components/lego_blocks/hooks/useTabLayoutBlock', () => ({ useTabLayoutBlock: () => ({ isPhone: false, isDesktopApp: true }) }))
 
-afterEach(cleanup)
+afterEach(() => { cleanup(); localStorage.clear() })
 
 interface GapRow { id: string; year: string; cost: number; kids?: GapRow[] }
 const ROWS: GapRow[] = [
@@ -16,7 +18,7 @@ const ROWS: GapRow[] = [
   { id: 'old', year: '2025', cost: 3 },
 ]
 const COLUMNS: Array<DataTableColumnBlock<GapRow>> = [
-  { key: 'id', header: 'Gap', cell: (row, place) => <TableTreeCellBlock place={place}>{row.id}</TableTreeCellBlock> },
+  { key: 'id', header: 'Gap', cell: (row, place) => <TableNameCellBlock place={place} name={row.id} /> },
   { key: 'year', header: 'Year' },
   { key: 'cost', header: 'Cost', align: 'right', sortFirst: 'desc' },
 ]
@@ -53,11 +55,37 @@ describe('DataTableBlock: groups that fold', () => {
   })
 })
 
+describe('DataTableBlock: a column that says only how its figure is written', () => {
+  const bills = [{ id: 'a', what: 'Tiles', day: '2026-12-03', owed: 2250.5, rooms: ['Bath', 'Hall'] }, { id: 'b', what: 'Paint', day: null, owed: null, rooms: [] }]
+  const columns: Array<DataTableColumnBlock<(typeof bills)[number]>> = [
+    { key: 'what', header: 'What' },
+    { key: 'day', header: 'Day' },
+    { key: 'owed', header: 'Owed', align: 'right', formatValue: value => `€${value.toFixed(2)}`, blank: 'No price yet' },
+    { key: 'half', header: 'Half', align: 'right', value: row => row.owed && row.owed / 2, formatValue: value => `€${value.toFixed(2)}` },
+    { key: 'rooms', header: 'Rooms' },
+  ]
+  it('writes it so in the cell, and a day as a day, not as they are stored', () => {
+    render(<DataTableBlock rows={bills} columns={columns} rowKey={row => row.id} />)
+    const [tiles, paint] = [...document.querySelectorAll('tbody tr')].map(row => [...row.querySelectorAll('td')].map(cell => cell.textContent))
+    expect(tiles.slice(2)).toEqual(['€2250.50', '€1125.25', 'Bath, Hall'])
+    expect(tiles[1]).toMatch(/Dec/)
+    expect(tiles[1]).not.toContain('2026-12')
+    expect(paint.slice(0, 5)).toEqual(['Paint', '—', 'No price yet', '—', '—'])
+  })
+})
+
+describe('TabPictureBlock with a size', () => {
+  it('is no `block`: a phone card sets those in a line, where it would lose its size', () => {
+    const { container } = render(<TabPictureBlock tab="plants" path="personal-tabs/plants/a.jpg" title="Fern" size={44} />)
+    expect((container.firstElementChild as HTMLElement).classList).not.toContain('block')
+  })
+})
+
 describe('DataTableBlock: rows under rows', () => {
-  it('keeps what is under a row with it, in its own order, when sorted', () => {
+  it('sorts what is under a row too, and keeps it with its row', () => {
     render(<DataTableBlock rows={ROWS} columns={COLUMNS} rowKey={row => row.id} childrenOf={row => row.kids ?? []} />)
     fireEvent.click(screen.getByRole('button', { name: 'Cost' }))
-    expect(names()).toEqual(['plain', 'theme', 'child-b', 'child-a', 'old'])
+    expect(names()).toEqual(['plain', 'theme', 'child-a', 'child-b', 'old'])
   })
 
   it('folds a row on a click in place of opening it', () => {
@@ -109,15 +137,30 @@ describe('DataTableBlock: the rest', () => {
     expect(screen.getByText('old').closest('tr')!.className).toContain('color-mix')
     expect(screen.getByText('Cost').closest('th')!.className).toContain('sticky top-0')
   })
+})
 
-  it('draws a header that sticks to the page as its own table, and scrolls it with the rows', () => {
-    render(<DataTableBlock rows={ROWS} columns={COLUMNS} rowKey={row => row.id} headerSticksToPage tableWidth="900px" pinFirstColumn />)
-    const [head, body] = screen.getAllByRole('table')
-    expect(head.querySelector('tbody')).toBeNull()
-    expect(body.querySelector('thead')).toBeNull()
-    body.parentElement!.scrollLeft = 40
-    fireEvent.scroll(body.parentElement!)
-    expect(head.parentElement!.scrollLeft).toBe(40)
+describe('a column whose key holds "|" (a cross table: "May|amount")', () => {
+  const months = Array.from({ length: 14 }, (_, at) => ({ id: `row ${at}`, 'May|amount': `may ${at}`, May: 'other' }))
+  const columns = [{ key: 'id', header: 'Name' }, { key: 'May|amount', header: 'Amount' }]
+
+  it('is drawn, and found by its words', () => {
+    render(<DataTableBlock rows={months} columns={columns} rowKey={row => row.id} />)
+    expect(screen.getByText('Amount')).toBeTruthy()
+    expect(screen.getByText('may 13')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /find/i }))
+    fireEvent.change(document.querySelector('.ltm-table-find')!, { target: { value: 'may 13' } })
+    expect(names()).toEqual(['row 13'])
+  })
+
+  it('does not draw the cells again when the page makes the same list of columns anew', () => {
+    const cell = vi.fn((row: (typeof months)[number]) => row.id)
+    const steady = [{ key: 'id', header: 'Name', cell }, columns[1]]
+    const table = () => <DataTableBlock rows={[...months]} columns={steady} rowKey={rowKey} />
+    const rowKey = (row: (typeof months)[number]) => row.id
+    const { rerender } = render(table())
+    const drawn = cell.mock.calls.length
+    rerender(table())
+    expect(cell.mock.calls.length).toBe(drawn)
   })
 })
 
@@ -145,6 +188,83 @@ describe('NumberGridBlock', () => {
   it('has no heading row when nothing is written in it', () => {
     render(<NumberGridBlock columns={[{ key: 'v', label: null }]} rows={[{ key: 'r', label: 'Price', cells: ['$4'] }]} />)
     expect(document.querySelector('thead')).toBeNull()
+  })
+})
+
+describe('SummaryPanelBlock across', () => {
+  const figures = (count: number) => Array.from({ length: count }, (_, at) => ({ label: `Bed ${at}`, value: `${at} lb` }))
+  const grid = () => screen.getByText('Bed 0').closest<HTMLElement>('.grid')!
+  const columns = () => grid().style.gridTemplateColumns
+
+  it('puts eight figures in two lines of four, and leaves an empty one out', () => {
+    render(<SummaryPanelBlock across label="Picked" note="This year" rows={[...figures(8), { label: 'Fertiliser', value: '' }]} />)
+    expect(grid().children).toHaveLength(8)
+    expect(columns()).toBe('repeat(4, minmax(0, 1fr))')
+    expect(screen.queryByText('Fertiliser')).toBeNull()
+    expect(screen.getByText('This year')).toBeTruthy()
+  })
+
+  it('has its own figure first, and up to seven on one line', () => {
+    render(<SummaryPanelBlock across label="Picked" value="50 lb" rows={figures(6)} />)
+    expect(grid().firstElementChild!.textContent).toBe('Picked50 lb')
+    expect(columns()).toBe('repeat(7, minmax(0, 1fr))')
+  })
+
+  const money = [{ label: 'Rent', value: '$60', amount: 60, history: [5, 5] }, { label: 'Food', value: '$30', amount: 30 }]
+  const parts = (over: object = {}) => render(<SummaryPanelBlock across look="parts" label="Left" value="$10" amount={10} whole={{ amount: 100, words: 'of $100' }} rows={money} {...over} />)
+  const bar = () => document.querySelector('[data-parts]')
+
+  it('as parts: one bar, and each part says its name, its figure and its share', () => {
+    parts()
+    expect([...bar()!.children].map(part => (part as HTMLElement).style.flexGrow)).toEqual(['60', '30', '10'])
+    expect(document.body.textContent).toContain('Left, 10% of the whole$10of $100')
+    expect(document.body.textContent).toContain('Rent, 60% of the whole$60')
+  })
+
+  it.each([
+    ['more was spent than came in', { amount: -10, rows: [money[0], { ...money[1], amount: 50 }] }, 'below zero'],
+    ['they do not come to the whole', { whole: { amount: 150, words: 'of $150' } }, 'come to 100'],
+    ['one has no amount', { rows: [money[0], { label: 'Food', value: '$30' }] }, 'no `amount`'],
+    ['nothing is said of the whole', { whole: undefined }, '`whole` is missing'],
+    ['there is one figure', { value: undefined, rows: [{ ...money[0], amount: 100 }] }, 'one part alone'],
+    ['there are too many to tell apart', { amount: 0, rows: Array.from({ length: 11 }, (_, at) => ({ label: `P${at}`, value: '$9', amount: 100 / 11 })) }, 'more than 10'],
+  ])('is plain, with every figure, and says why, when %s', (_when, over, why) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    parts(over)
+    expect(bar()).toBeNull()
+    expect(document.querySelectorAll('[data-figure]').length).toBeGreaterThan(0)
+    expect(warn.mock.calls.flat().join()).toContain(why)
+    warn.mockRestore()
+  })
+
+  it('rounded shares are still a whole', () => {
+    parts({ value: undefined, amount: undefined, rows: ['a', 'b', 'c'].map(label => ({ label, value: '33%', amount: 33 })) })
+    expect(bar()!.children).toHaveLength(3)
+  })
+
+  it('with lines: one under each figure that has a history, said in words, and the room of the others stays', () => {
+    render(<SummaryPanelBlock across look="lines" label="Left" value="$10" history={[4, null, 12, 10]} rows={money} />)
+    expect(document.querySelectorAll('svg')).toHaveLength(2)
+    expect(document.querySelectorAll('.h-\\[30px\\]')).toHaveLength(3)
+    expect(document.body.textContent).toContain('From 4 to 10, lowest 4, highest 12.')
+  })
+
+  it('without any history it is plain, and is not told so when it was asked for plain', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { rerender } = render(<SummaryPanelBlock across label="Left" rows={[money[1]]} />)
+    expect(warn).not.toHaveBeenCalled()
+    rerender(<SummaryPanelBlock across look="lines" label="Left" rows={[money[1]]} />)
+    expect(document.querySelector('svg')).toBeNull()
+    expect(warn.mock.calls.flat().join()).toContain('`history`')
+    warn.mockRestore()
+  })
+
+  it('stands even at every width: no cell is left alone on the last line', () => {
+    expect(evenColumnChoicesBlock(6)).toEqual([6, 3, 2, 1])
+    expect(evenColumnChoicesBlock(7)).toEqual([7, 4, 2, 1])
+    expect(evenColumnChoicesBlock(8)).toEqual([4, 3, 2, 1])
+    expect(evenColumnChoicesBlock(13)).toEqual([7, 5, 2, 1])
+    expect(evenColumnChoicesBlock(0)).toEqual([1])
   })
 })
 
@@ -182,7 +302,7 @@ describe('DataTableBlock: long tables', () => {
 
   it('sorts all of them, not only those drawn', () => {
     render(<DataTableBlock rows={many} columns={columns} rowKey={row => row.id} maxHeight={600} />)
-    fireEvent.click(screen.getByRole('button', { name: /Amount/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Amount' }))
     const top = drawnRows()[0].querySelectorAll('td')
     expect(top[1].textContent).toBe('19999')
     expect(top[1].className).toContain('tabular-nums')

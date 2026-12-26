@@ -1,10 +1,13 @@
 import { type Dispatch, type MutableRefObject, type SetStateAction } from 'react'
+import { createPortal } from 'react-dom'
 import MarkdownRenderedBodyBlock from '@/components/lego_blocks/units/MarkdownRenderedBodyBlock'
 import { Workflow } from 'lucide-react'
 import ReadingTextMarksBlock from '@/components/lego_blocks/integrations/ReadingTextMarksBlock'
-import MarkdownMindmapPanelBlock from '@/components/lego_blocks/integrations/MarkdownMindmapPanelBlock'
+import MarkdownMindmapPanelBlock from '@/components/lego_blocks/integrations/MarkdownMindmapPanelLazyBlock'
 import DocumentAiReadSlotBlock from '@/components/lego_blocks/units/DocumentAiReadSlotBlock'
 import MarkdownSectionContentsBlock from '@/components/lego_blocks/integrations/MarkdownSectionContentsBlock'
+import { IconButtonBlock } from '@/components/lego_blocks/units/ui/TabActionsBlock'
+import { StateLineBlock } from '@/components/lego_blocks/units/ui/StateBlock'
 import { cn } from '@/lib/utils'
 import { thinkingSpaceMarkdownUrlTransformBlock } from '@/services/lego_blocks/integrations/markdownUrlTransformBlock'
 import { DOCUMENT_FONT_STACKS_BLOCK } from '@/services/lego_blocks/integrations/markdownEditorSettingsBlock'
@@ -12,6 +15,10 @@ import { type MarkdownTableOfContentsItemBlock } from '@/services/lego_blocks/un
 import { type ReadingMarkSourceBlock } from '@/services/lego_blocks/units/readingMarkBlock'
 import type { Components, Options } from 'react-markdown'
 import type { MarkdownEditorSettingsBlock } from '@/services/lego_blocks/integrations/markdownEditorSettingsBlock'
+
+/** Around the text. On the phone its end stands clear of the dock; on both there is a finger's room under the last line, to write on there. */
+const PHONE_ROOM = 'px-5 pt-1 pb-[calc(var(--ltm-safe-bottom,0px)+8.5rem)] [&_h1:first-child]:mt-3'
+const ROOM = 'px-8 py-7 [html[data-ltm-ios]_&]:pb-16'
 
 /** A markdown document being read: the rendered view and its panels. Moved out of MarkdownDocumentBlock.tsx unchanged (2026-12-18). */
 export default function MarkdownDocumentViewPaneBlock({
@@ -25,6 +32,7 @@ export default function MarkdownDocumentViewPaneBlock({
   hideTopBarInView,
   isHeaderHidden,
   isIosPhone,
+  readingToolsHost,
   isLinkedDocument,
   markdownComponents,
   markdownRehypePlugins,
@@ -35,6 +43,7 @@ export default function MarkdownDocumentViewPaneBlock({
   readingTextSource,
   renderedViewMarkdown,
   scrollViewToHeading,
+  shownPieces,
   setReadingTextElement,
   setViewMindmapPanelOpen,
   shouldRelaxWhitespacePreservation,
@@ -54,6 +63,8 @@ export default function MarkdownDocumentViewPaneBlock({
   hideTopBarInView: boolean
   isHeaderHidden: boolean
   isIosPhone: boolean
+  /** The place in the header's row for Contents and Mindmap. */
+  readingToolsHost: HTMLElement | null
   isLinkedDocument: boolean
   markdownComponents: Components
   markdownRehypePlugins: NonNullable<Options["rehypePlugins"]>
@@ -63,6 +74,8 @@ export default function MarkdownDocumentViewPaneBlock({
   readingTextRef: MutableRefObject<HTMLElement | null>
   readingTextSource: ReadingMarkSourceBlock
   renderedViewMarkdown: string
+  /** The text as far as it is drawn, each piece parsed for itself. */
+  shownPieces: string[]
   scrollViewToHeading: (heading: MarkdownTableOfContentsItemBlock) => Promise<void>
   setReadingTextElement: (element: HTMLElement | null) => void
   setViewMindmapPanelOpen: Dispatch<SetStateAction<boolean>>
@@ -71,56 +84,44 @@ export default function MarkdownDocumentViewPaneBlock({
   viewMindmapPanelOpen: boolean
   viewerStripRef: MutableRefObject<HTMLDivElement | null>
 }) {
+  // The phone's header has Contents, and Mindmap in its menu; nothing floats there.
+  const showPill = (hideTopBarInView || isHeaderHidden) && !isIosPhone
+  const mindmapButton = supportsMindmap && (
+    <IconButtonBlock size="sm" side="bottom" icon={Workflow} label={viewMindmapPanelOpen ? 'Hide mindmap' : 'Show mindmap'} on={viewMindmapPanelOpen} onClick={() => setViewMindmapPanelOpen(prev => !prev)} />
+  )
   return (
     <>
     <div>
       <div
-        // The PDF reader's controls row, left-aligned (centred read as
-        // lost on a wide pane with one or two buttons), under the title on a
-        // card-white strip with a rule. Reading never slides the title
-        // away; when the header is hidden from the nav toggle the strip
-        // becomes the floating pill in place — the
-        // strip's surface and rule fade out, the controls take on the
-        // pill's, and the contents hang under it as a sheet of their own.
+        // Contents and Mindmap stand in the header's row. This strip takes no
+        // room: the contents hang off it, and while the header is away it
+        // holds the two as a floating pill, which its contents then hang off (`relative`). Only with the top bar hidden for
+        // good does the pill keep its own room, so it never covers the title.
         ref={viewerStripRef}
         className={cn(
-          'sticky z-30 flex border-b px-2 py-2 [container-type:inline-size]',
-          'transition-[transform,background-color,border-color] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]',
-          '[&>div]:pointer-events-auto [&>div]:rounded-full [&>div]:border [&>div]:px-1.5 [&>div]:py-1',
-          '[&>div]:transition-[background-color,border-color,box-shadow] [&>div]:duration-300 [&>div]:ease-[cubic-bezier(0.32,0.72,0,1)]',
-          hideTopBarInView || isHeaderHidden
-            ? 'pointer-events-none border-transparent bg-transparent [&>div]:border-border/60 [&>div]:bg-glass/95 [&>div]:shadow-float [&>div]:backdrop-blur-xl'
-            : 'border-border/50 bg-card [&>div]:border-transparent [&>div]:bg-transparent [&>div]:shadow-none',
+          'pointer-events-none sticky z-30 flex items-start px-2 [container-type:inline-size]',
+          'transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] [&>div]:pointer-events-auto',
+          hideTopBarInView && !isIosPhone ? 'py-2' : 'h-0',
+          // iPhone: 44pt rows in the contents.
+          isIosPhone && '[&_button]:min-h-11',
         )}
         style={{
           top: headerHeight,
           transform: isHeaderHidden ? `translateY(-${headerHeight}px)` : undefined,
         }}
       >
-        <div className="flex min-w-0 items-center gap-0.5 [&>button]:rounded-full [&>div>button]:rounded-full">
-          {/* Mindmap first: the Contents button grows and shrinks with the
-              section being read, and would push anything after it around. */}
-          {supportsMindmap && (
-            <button
-              type="button"
-              onClick={() => setViewMindmapPanelOpen(prev => !prev)}
-              className={cn(
-                'inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-muted-foreground hover:bg-muted hover:text-foreground',
-                viewMindmapPanelOpen && 'bg-muted text-foreground',
-              )}
-              title={viewMindmapPanelOpen ? 'Hide mindmap preview' : 'Show mindmap preview'}
-            >
-              <Workflow className="h-3.5 w-3.5" />
-              Mindmap
-            </button>
-          )}
+        <div className={cn('flex min-w-0 items-center gap-1', showPill && 'relative rounded-press border border-border/60 bg-glass px-1.5 py-1 shadow-float', showPill && !hideTopBarInView && 'mt-2')}>
           <MarkdownSectionContentsBlock
             content={displayContent}
             container={contentScrollRef.current}
             stripRef={viewerStripRef}
-            floating={hideTopBarInView || isHeaderHidden}
+            floating={showPill}
+            buttonHost={readingToolsHost}
+            inline={showPill}
             onSelectHeading={scrollViewToHeading}
           />
+          {showPill && mindmapButton}
+          {!isIosPhone && readingToolsHost && createPortal(mindmapButton, readingToolsHost)}
         </div>
       </div>
       <MarkdownMindmapPanelBlock
@@ -132,18 +133,13 @@ export default function MarkdownDocumentViewPaneBlock({
       <DocumentAiReadSlotBlock path={path} className={cn(isIosPhone ? 'px-5 pt-4' : 'px-8 pt-6')} />
 
       <div
-        className={cn('space-y-2', isIosPhone ? 'px-5 py-5' : 'px-8 py-7')}
+        className={cn('space-y-2', isIosPhone ? PHONE_ROOM : ROOM)}
         onPointerDown={handleViewPointerDown}
         onPointerMove={handleViewPointerMove}
         onPointerUp={clearLongPressTimer}
         onPointerCancel={clearLongPressTimer}
         onPointerLeave={clearLongPressTimer}
       >
-        {pendingFullRender && (
-          <div className="rounded-lg border border-border/50 bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
-            Rendering full document...
-          </div>
-        )}
         <div
           ref={setReadingTextElement}
           className={cn(
@@ -153,19 +149,26 @@ export default function MarkdownDocumentViewPaneBlock({
           )}
           style={{
             fontFamily: DOCUMENT_FONT_STACKS_BLOCK[editorSettings.documentFontFamily],
-            fontSize: `${editorSettings.documentFontSizePx}px`,
+            fontSize: `calc(${editorSettings.documentFontSizePx}px * var(--grow-read, 1))`,
           }}
           data-markdown-nav-root
         >
-          <MarkdownRenderedBodyBlock
-            remarkPlugins={markdownRemarkPlugins}
-            rehypePlugins={markdownRehypePlugins as any}
-            components={markdownComponents}
-            urlTransform={thinkingSpaceMarkdownUrlTransformBlock}
-          >
-            {renderedViewMarkdown}
-          </MarkdownRenderedBodyBlock>
+          {shownPieces.map((piece, index) => (
+            <MarkdownRenderedBodyBlock
+              key={index}
+              remarkPlugins={markdownRemarkPlugins}
+              rehypePlugins={markdownRehypePlugins as any}
+              components={markdownComponents}
+              urlTransform={thinkingSpaceMarkdownUrlTransformBlock}
+            >
+              {piece}
+            </MarkdownRenderedBodyBlock>
+          ))}
         </div>
+        {/* Under the text, where the rest comes: over it, the text would jump up when it is done. */}
+        {pendingFullRender && (
+          <StateLineBlock kind="waiting" inline>Laying out the rest of the note</StateLineBlock>
+        )}
         {/* Highlights on what is being read. Only for a document that
             counts as reading (not a preview or a tile) and lives in
             the vault. Nothing is written into the note itself. */}

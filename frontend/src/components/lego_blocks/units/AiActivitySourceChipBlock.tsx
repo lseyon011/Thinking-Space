@@ -8,14 +8,14 @@ import type { GenerationSource } from '@/services/lego_blocks/units/intelligence
 // misleading one.
 function descriptor(
   generator: GenerationSource | '',
-): { label: string; className: string } | null {
+): { label: string; className: string; title: string } | null {
   switch (generator) {
     case 'claude':
-      return { label: 'claude', className: 'text-tone-orange' }
+      return { label: 'Claude', className: 'text-tone-orange', title: 'Written by Claude' }
     case 'local':
-      return { label: 'local', className: 'text-success' }
+      return { label: 'Local', className: 'text-success', title: 'Written by the model on this computer' }
     case 'rule-based':
-      return { label: 'rules based', className: 'text-muted-foreground' }
+      return { label: 'Not written by AI', className: 'text-muted-foreground', title: 'Taken from the session as it is' }
     default:
       return null
   }
@@ -26,7 +26,7 @@ interface Props {
   className?: string
 }
 
-/** Small uppercase source label (e.g. the generator behind a chain digest).
+/** Small source label (e.g. the generator behind a chain digest).
  *  Returns null when the source is unknown so callers can render it inline
  *  without guarding. */
 export default function AiActivitySourceChipBlock({ generator, className }: Props) {
@@ -34,8 +34,8 @@ export default function AiActivitySourceChipBlock({ generator, className }: Prop
   if (!d) return null
   return (
     <span
-      className={cn('text-nano uppercase tracking-[0.08em]', d.className, className)}
-      title={`Generated via ${d.label}`}
+      className={cn('text-micro', d.className, className)}
+      title={d.title}
     >
       {d.label}
     </span>

@@ -1,31 +1,41 @@
-import { useCallback, useEffect, useState } from 'react'
-import { ChevronDown, ChevronUp, Eye, EyeOff } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { ChevronDown, ChevronUp, GripVertical } from 'lucide-react'
 import { WorkspaceSegmentedBlock } from '@/components/lego_blocks/units/ui/WorkspacePartsBlock'
 import { Button } from '@/components/lego_blocks/units/ui/button'
-import {
-  SETTINGS_PANE_WIDTH_BLOCK,
-  SettingsGroupBlock,
-  SettingsRowBlock,
-  SettingsSectionHeaderBlock,
-} from '@/components/lego_blocks/units/SettingsGroupBlock'
+import { Switch } from '@/components/lego_blocks/units/ui/switch'
+import { setNavRailLabelsShownBlock } from '@/services/lego_blocks/units/navRailLabelsSettingBlock'
+import { useNavRailLabelsShownBlock } from '@/components/lego_blocks/hooks/shared/useNavRailLabelsShownBlock'
+import { SettingsGroupBlock, SettingsRowBlock } from '@/components/lego_blocks/units/SettingsGroupBlock'
+import { usePrimaryNavItemsBlock } from '@/components/lego_blocks/hooks/shared/usePersonalTabNamesBlock'
+import { VAULT_GRAPH_NAV_ITEM, type NavItem } from '@/components/lego_blocks/units/appShellPartsBlock'
+import { showTabNoticeBlock } from '@/services/lego_blocks/units/tabNoticeBlock'
 import { cn } from '@/lib/utils'
 import {
   applyNavRailPrefsBlock,
   getNavRailPrefsBlock,
   moveNavRailItemBlock,
-  NAV_RAIL_MANAGEABLE_ITEMS_BLOCK,
   NAV_RAIL_PREFS_EVENT,
+  reorderNavRailItemBlock,
   resetNavRailPrefsBlock,
   setNavRailHomePositionBlock,
   setNavRailItemHiddenBlock,
+  setNavRailPrefsBlock,
   type NavRailPrefsBlock,
 } from '@/services/lego_blocks/units/navRailPrefsBlock'
 
-// Per-profile sidebar customization: reorder or hide the main rail icons.
-// Hidden pages stay routable and in the ⌘K palette — this only shapes the rail.
+// Per-profile side rail: which pages are on it, and in what order. A page switched off
+// stays routable and in search — this only shapes the rail.
 
-export function NavRailSettingsBlock({ webullLabel }: { webullLabel?: string }) {
+// Every page on the rail, the person's own tabs among them. Home, Settings and the profile are the
+// app's fixed anchors.
+const itemOf = (item: NavItem) => ({ id: item.to, label: item.label })
+const LOWER_ITEMS = [VAULT_GRAPH_NAV_ITEM].map(itemOf)
+
+export function NavRailSettingsBlock() {
+  const manageable = { primary: usePrimaryNavItemsBlock().map(itemOf), lower: LOWER_ITEMS }
+  const labelsShown = useNavRailLabelsShownBlock()
   const [prefs, setPrefs] = useState<NavRailPrefsBlock>(() => getNavRailPrefsBlock())
+  const [dragged, setDragged] = useState<string | null>(null)
 
   useEffect(() => {
     const listener = () => setPrefs(getNavRailPrefsBlock())
@@ -33,91 +43,86 @@ export function NavRailSettingsBlock({ webullLabel }: { webullLabel?: string }) 
     return () => window.removeEventListener(NAV_RAIL_PREFS_EVENT, listener)
   }, [])
 
-  const labelFor = useCallback((id: string, fallback: string) => {
-    if (id === '/webull' && webullLabel?.trim()) return webullLabel.trim()
-    return fallback
-  }, [webullLabel])
-
-  const renderGroup = (group: 'primary' | 'tools', heading: string) => {
-    const groupItems = NAV_RAIL_MANAGEABLE_ITEMS_BLOCK.filter((item) => item.group === group)
-    // Display order = prefs-ordered, but including hidden items so they can be
-    // toggled back on from where they'd reappear.
-    const orderedVisible = applyNavRailPrefsBlock(
+  const renderGroup = (group: 'primary' | 'lower', heading?: string, footnote?: string) => {
+    const groupItems = manageable[group]
+    // Hidden ones are listed too, where they would come back.
+    const order = applyNavRailPrefsBlock(
       groupItems.map((item) => ({ to: item.id })),
       { order: prefs.order, hidden: [], homePosition: prefs.homePosition },
     ).map((entry) => entry.to)
     return (
-      <SettingsGroupBlock heading={heading}>
-        {orderedVisible.map((id, index) => {
+      <SettingsGroupBlock heading={heading} footnote={footnote}>
+        {order.map((id, index) => {
           const item = groupItems.find((entry) => entry.id === id)
           if (!item) return null
-          const hidden = prefs.hidden.includes(id)
+          const shown = !prefs.hidden.includes(id)
           return (
-            <SettingsRowBlock
+            <div
               key={id}
-              label={(
-                <span className={cn('block truncate', hidden && 'text-muted-foreground line-through')}>
-                  {labelFor(id, item.label)}
-                </span>
-              )}
-              control={(
-                <>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    disabled={index === 0}
-                    aria-label={`Move ${item.label} up`}
-                    onClick={() => moveNavRailItemBlock(orderedVisible, id, 'up')}
-                  >
-                    <ChevronUp className="h-3.5 w-3.5" />
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    disabled={index === orderedVisible.length - 1}
-                    aria-label={`Move ${item.label} down`}
-                    onClick={() => moveNavRailItemBlock(orderedVisible, id, 'down')}
-                  >
-                    <ChevronDown className="h-3.5 w-3.5" />
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    aria-label={hidden ? `Show ${item.label}` : `Hide ${item.label}`}
-                    onClick={() => setNavRailItemHiddenBlock(id, !hidden)}
-                  >
-                    {hidden ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                  </Button>
-                </>
-              )}
-            />
+              draggable
+              onDragStart={(event) => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', id); setDragged(id) }}
+              onDragEnd={() => setDragged(null)}
+              // The row under the pointer gives way as you drag, so the list always shows where it will land.
+              onDragOver={(event) => { if (dragged && order.includes(dragged)) { event.preventDefault(); reorderNavRailItemBlock(order, dragged, id) } }}
+              onDrop={(event) => event.preventDefault()}
+              className={cn(dragged === id && 'bg-muted/60')}
+            >
+              <SettingsRowBlock
+                className="py-2"
+                label={<span className={cn('block truncate', !shown && 'text-muted-foreground')}>{item.label}</span>}
+                control={(
+                  <>
+                    <Switch checked={shown} onCheckedChange={(next) => setNavRailItemHiddenBlock(id, !next)} aria-label={`Show ${item.label} on the rail`} />
+                    <button
+                      type="button"
+                      aria-label={`Move ${item.label}: up and down arrow keys`}
+                      title="Drag to move"
+                      onKeyDown={(event) => {
+                        const direction = event.key === 'ArrowUp' ? 'up' : event.key === 'ArrowDown' ? 'down' : null
+                        if (!direction) return
+                        event.preventDefault()
+                        moveNavRailItemBlock(order, id, direction)
+                      }}
+                      className="rounded-sm p-1 text-muted-foreground [@media(pointer:coarse)]:hidden"
+                    >
+                      <GripVertical className="h-4 w-4" aria-hidden />
+                    </button>
+                    {/* A finger has no hover and may not drag: it gets two buttons instead of the grip. */}
+                    <span className="hidden [@media(pointer:coarse)]:flex">
+                      <Button type="button" square disabled={index === 0} aria-label={`Move ${item.label} up`} onClick={() => moveNavRailItemBlock(order, id, 'up')}><ChevronUp /></Button>
+                      <Button type="button" square disabled={index === order.length - 1} aria-label={`Move ${item.label} down`} onClick={() => moveNavRailItemBlock(order, id, 'down')}><ChevronDown /></Button>
+                    </span>
+                  </>
+                )}
+              />
+            </div>
           )
         })}
       </SettingsGroupBlock>
     )
   }
 
+  const reset = () => {
+    const before = prefs
+    resetNavRailPrefsBlock()
+    showTabNoticeBlock({ text: 'Side rail put back as it came.', action: { label: 'Undo', run: () => setNavRailPrefsBlock(before) } })
+  }
+
   return (
     <>
-      <SettingsSectionHeaderBlock
-        title="Navigation"
-        description={(
-          <>
-            Reorder or hide sidebar icons for this profile. Hidden pages stay reachable from quick
-            search (⌘K) — this only shapes the rail. Shortcuts ⌘1…⌘{'n'} follow the visible order.
-          </>
-        )}
-      />
-
-      <SettingsGroupBlock heading="Home glyph">
+      <SettingsGroupBlock>
         <SettingsRowBlock
-          label="Home position"
+          as="label"
+          label="Show names under the icons"
+          control={<Switch checked={labelsShown} onCheckedChange={setNavRailLabelsShownBlock} aria-label="Show names under the icons" />}
+        />
+        <SettingsRowBlock
+          label="Home sits at the"
           control={(
             <WorkspaceSegmentedBlock
-              ariaLabel="Home position"
+              ariaLabel="Home sits at the"
+              size="md"
+              equalWidths
               options={[{ value: 'top', label: 'Top' }, { value: 'bottom', label: 'Bottom' }]}
               value={prefs.homePosition === 'bottom' ? 'bottom' : 'top'}
               onChange={setNavRailHomePositionBlock}
@@ -126,14 +131,12 @@ export function NavRailSettingsBlock({ webullLabel }: { webullLabel?: string }) 
         />
       </SettingsGroupBlock>
 
-      {renderGroup('primary', 'Main rail')}
-      {renderGroup('tools', 'Tools group')}
+      {renderGroup('primary', 'What is on it')}
+      {renderGroup('lower', undefined, 'A page you switch off still opens from search.')}
 
-      <div className={cn(SETTINGS_PANE_WIDTH_BLOCK, 'flex flex-wrap gap-2')}>
-        <Button type="button" variant="outline" size="sm" onClick={resetNavRailPrefsBlock}>
-          Reset to Default
-        </Button>
-      </div>
+      <SettingsGroupBlock>
+        <SettingsRowBlock label="Put it back as it came" inline control={<Button type="button" variant="outline" onClick={reset}>Reset</Button>} />
+      </SettingsGroupBlock>
     </>
   )
 }

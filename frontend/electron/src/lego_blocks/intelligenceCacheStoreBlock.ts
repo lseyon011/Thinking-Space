@@ -6,6 +6,7 @@
 import * as fsPromises from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
+import { atomicWriteFileBlock } from './atomicWriteBlock';
 
 const ROOT_DIR = path.join(os.homedir(), '.thinking-space', 'intelligence-cache');
 
@@ -19,7 +20,8 @@ export interface IntelligenceCacheRecord {
 }
 
 function safeSegment(segment: string): string {
-  return segment.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 200);
+  // A name of dots alone is a folder above: `clear('..')` would empty ~/.thinking-space
+  return segment.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/^\.+$/, '_').slice(0, 200);
 }
 
 function fileFor(taskId: string, cacheKey: string): string {
@@ -65,9 +67,7 @@ export async function readIntelligenceCacheBlock(
 export async function writeIntelligenceCacheBlock(record: IntelligenceCacheRecord): Promise<void> {
   await ensureTaskDir(record.taskId);
   const file = fileFor(record.taskId, record.cacheKey);
-  const tmp = `${file}.tmp`;
-  await fsPromises.writeFile(tmp, JSON.stringify(record, null, 2), { mode: 0o600 });
-  await fsPromises.rename(tmp, file);
+  await atomicWriteFileBlock(file, JSON.stringify(record, null, 2), 'utf-8', 0o600);
 }
 
 export async function clearIntelligenceCacheBlock(taskId?: string): Promise<void> {

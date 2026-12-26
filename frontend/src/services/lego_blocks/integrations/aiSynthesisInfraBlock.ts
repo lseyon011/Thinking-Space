@@ -1,12 +1,18 @@
 import path from 'node:path'
 
 import { walkVaultFoldersBlock } from '@/services/lego_blocks/integrations/walkVaultFoldersBlock'
+import { changeFileBlock } from '@/services/lego_blocks/integrations/changeFileBlock'
+import { readIfThereBlock } from '@/services/lego_blocks/integrations/readIfThereBlock'
 import type { VaultFS } from '@/services/lego_blocks/integrations/fsBlock'
 import {
   parseMarkdownFrontmatterBlock,
   patchFrontmatterValuesBlock,
   stringifyMarkdownFrontmatterBlock,
 } from '@/services/lego_blocks/units/markdownFrontmatterBlock'
+import { frontmatterBlockToYamlText, yamlTextToFrontmatterBlock } from '@/services/lego_blocks/units/frontmatterTextBlock'
+import { editorLineEndingsBlock, restoreLineEndingsBlock } from '@/services/lego_blocks/units/lineEndingsBlock'
+import { splitNoteContentExactBlock } from '@/services/lego_blocks/units/noteComposerBlock'
+import { changedPropertiesTextBlock } from '@/services/lego_blocks/units/noteRewriteBlock'
 import {
   mergeWikiLinksIntoFrontmatterBlock,
   normalizeFrontmatterArrayLikeFieldsBlock,
@@ -86,7 +92,7 @@ const TEMPLATE_HEADINGS: Record<string, string[]> = {
   focus_summary: ['Current Focus', 'Active Threads', 'Blockers', 'Next Steps'],
   blocker_summary: ['Blocker', 'Why It Matters', 'Possible Unblocks'],
   integrated_memo: ['Summary', 'Reference Context', 'Experiential Context', 'Operational Context', 'Open Questions'],
-  domain_state: ['What The World Says', 'What Anurag Seems To Think', 'What Is Active Right Now', 'Tensions', 'Open Questions', 'Promotion Candidates'],
+  domain_state: ['What The World Says', 'What You Seem To Think', 'What Is Active Right Now', 'Tensions', 'Open Questions', 'Promotion Candidates'],
   bridge_note: ['Bridge', 'Why These Notes Connect', 'Implications', 'Open Questions'],
   promotion_candidate: ['Candidate', 'Why It Should Be Promoted', 'Supporting Notes'],
   question: ['Question', 'Why It Matters', 'Related Notes', 'Possible Next Step'],
@@ -104,7 +110,9 @@ export interface ReadNoteBlockResult {
 
 export async function readNoteBlock(fs: VaultFS, notePath: string): Promise<ReadNoteBlockResult> {
   const normalizedPath = normalizeVaultPathBlock(notePath)
-  if (!(await fs.exists(normalizedPath))) {
+  // Who asks may be about to write the whole page: null only when it is certainly not there
+  const raw = await readIfThereBlock(fs, normalizedPath)
+  if (raw === null) {
     return {
       path: normalizedPath,
       exists: false,
@@ -114,7 +122,6 @@ export async function readNoteBlock(fs: VaultFS, notePath: string): Promise<Read
     }
   }
 
-  const raw = await fs.read(normalizedPath)
   const parsed = parseMarkdownFrontmatterBlock(raw)
   return {
     path: normalizedPath,
@@ -142,14 +149,15 @@ export async function writeNoteBlock(
 }> {
   const normalizedPath = normalizeVaultPathBlock(input.path)
   const exists = await fs.exists(normalizedPath)
-  if (exists && !input.overwrite) {
-    throw new Error(`File already exists: ${normalizedPath}. Pass overwrite=true to replace it.`)
-  }
-
   const body = (input.body ?? '').replace(/\r\n/g, '\n')
   const frontmatter = normalizeAiSynthesisFrontmatterBlock({ ...(input.frontmatter ?? {}) })
   const raw = stringifyMarkdownFrontmatterBlock({ frontmatter, body })
-  await fs.write(normalizedPath, raw)
+  if (input.overwrite) await fs.write(normalizedPath, raw)
+  // Somebody may have made it since it was looked for: theirs stays
+  else await changeFileBlock(normalizedPath, now => {
+    if (now !== null) throw new Error(`File already exists: ${normalizedPath}. Pass overwrite=true to replace it.`)
+    return raw
+  }, fs)
 
   return {
     path: normalizedPath,
@@ -172,22 +180,24 @@ export async function patchNoteFrontmatterBlock(
   patched: true
   frontmatter: Record<string, unknown>
 }> {
-  const existing = await readNoteBlock(fs, input.path)
-  if (!existing.exists) throw new Error(`Note not found: ${existing.path}`)
-
-  const nextFrontmatter = patchFrontmatterValuesBlock(existing.frontmatter, {
-    set: input.set,
-    appendUnique: input.append_unique,
-  })
-  const normalizedFrontmatter = normalizeAiSynthesisFrontmatterBlock(nextFrontmatter)
-  const raw = stringifyMarkdownFrontmatterBlock({
-    frontmatter: normalizedFrontmatter,
-    body: existing.body,
-  })
-  await fs.write(existing.path, raw)
+  const path = normalizeVaultPathBlock(input.path)
+  let normalizedFrontmatter: Record<string, unknown> = {}
+  await changeFileBlock(path, (text) => {
+    if (text === null) throw new Error(`Note not found: ${path}`)
+    const { frontmatter, body, hasFrontmatter } = parseMarkdownFrontmatterBlock(text)
+    normalizedFrontmatter = normalizeAiSynthesisFrontmatterBlock(patchFrontmatterValuesBlock(frontmatter, {
+      set: input.set,
+      appendUnique: input.append_unique,
+    }))
+    const { frontmatter: block, body: rest } = splitNoteContentExactBlock(editorLineEndingsBlock(text))
+    const kept = hasFrontmatter ? changedPropertiesTextBlock(frontmatterBlockToYamlText(block), frontmatter, normalizedFrontmatter) : null
+    return kept === null
+      ? stringifyMarkdownFrontmatterBlock({ frontmatter: normalizedFrontmatter, body })
+      : restoreLineEndingsBlock(text, `${yamlTextToFrontmatterBlock(kept)}${rest}`)
+  }, fs)
 
   return {
-    path: existing.path,
+    path,
     patched: true,
     frontmatter: normalizedFrontmatter,
   }

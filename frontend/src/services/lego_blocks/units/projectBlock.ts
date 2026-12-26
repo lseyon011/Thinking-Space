@@ -33,6 +33,7 @@
  * speaking a third vocabulary is how it ended up with three identities.
  */
 
+import { keepUnknownBlock } from './keepUnknownBlock'
 import {
   normalizeProjectKindBlock,
   type ProjectKindBlock,
@@ -78,25 +79,6 @@ export interface ProjectBlock {
   aliases: string[]
   /** Explicit display color (`#34d399`). Empty means "derive one". */
   color: string
-  /**
-   * The directory under `<root>/thinking-organizer/` holding this project's
-   * authored records. Empty means the default (`epics`).
-   *
-   * Not sniffable: Thinking Space carries both a `tasks/` (its live rows) and an
-   * `epics/` (stale DEV-era items), so a probe that takes whichever exists reads
-   * the wrong corpus.
-   */
-  taskDir: string
-  /**
-   * What to call the authored half of the organizer index — the heading over
-   * this project's own records, opposite "Undertakings". Empty means "Tasks".
-   *
-   * Per-project because "task" is the *type's* name, not every project's word
-   * for its records. Thinking Space's really are tasks. F9's are Ideas,
-   * Questions to research, Key things — calling that half "Tasks" mislabels
-   * every row under it, so F9 names it "Thinking": the half opposite doing.
-   */
-  taskLabel: string
   /**
    * What kind of work this project mostly is — drives the work-mix heatmap.
    * Empty means unclassified, which the fold treats as `other`.
@@ -148,8 +130,7 @@ export function isValidProjectBlock(value: unknown): boolean {
   const candidate = value as Partial<ProjectBlock>
   return (
     readProjectUuidBlock(value).length > 0 &&
-    typeof candidate.name === 'string' &&
-    typeof candidate.mission === 'string'
+    typeof candidate.name === 'string'
   )
 }
 
@@ -287,14 +268,12 @@ function upgradeProjectBlock(value: unknown): ProjectBlock {
     uuid: readProjectUuidBlock(value),
     key,
     name: candidate.name ?? '',
-    mission: candidate.mission ?? '',
+    mission: typeof candidate.mission === 'string' ? candidate.mission : '',
     description: typeof candidate.description === 'string' ? candidate.description : '',
     roots,
     group: typeof candidate.group === 'string' ? candidate.group.trim() : '',
     aliases: normalizeStringListBlock(candidate.aliases),
     color: typeof candidate.color === 'string' ? candidate.color.trim() : '',
-    taskDir: typeof candidate.taskDir === 'string' ? candidate.taskDir.trim() : '',
-    taskLabel: typeof candidate.taskLabel === 'string' ? candidate.taskLabel.trim() : '',
     kind: normalizeProjectKindBlock(candidate.kind),
   }
 }
@@ -310,6 +289,23 @@ export function normalizeProjectsFileBlock(value: unknown): ProjectsFileBlock | 
   if (!Array.isArray(candidate.projects)) return null
   const projects = candidate.projects.filter(isValidProjectBlock).map(upgradeProjectBlock)
   return { version: PROJECTS_SCHEMA_VERSION_BLOCK, projects }
+}
+
+/** A record as this version writes it: what an earlier one called by another name is moved, the rest stays. */
+function withoutFormerFieldsBlock(value: unknown): unknown {
+  if (!isValidProjectBlock(value)) return value
+  const { id, slug, vaultPath, organizerEnabled, ...rest } = value as Record<string, unknown>
+  return [id, slug, vaultPath, organizerEnabled].every(field => field === undefined) ? value : { ...rest, ...upgradeProjectBlock(value) }
+}
+
+/** The file to write for `projects`. `found` is the one there now (null: none): what this version does not understand in it stays. */
+export function projectsFileToWriteBlock(found: unknown, projects: ProjectBlock[]): unknown {
+  const next: ProjectsFileBlock = { version: PROJECTS_SCHEMA_VERSION_BLOCK, projects }
+  if (found === null) return next
+  const known = normalizeProjectsFileBlock(found)
+  if (!known) throw new Error('projects.json holds something this version does not understand, so nothing was changed.')
+  const raw = { ...(found as object), version: known.version, projects: (found as { projects: unknown[] }).projects.map(withoutFormerFieldsBlock) }
+  return keepUnknownBlock(raw, known, next)
 }
 
 /**

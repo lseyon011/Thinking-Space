@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Check, Search, X } from 'lucide-react'
+import { Check } from 'lucide-react'
+import * as APP_ICONS from '@/components/lego_blocks/units/ui/appIconsBlock'
 import { HOW_WE_FEEL, type EmotionItem, type EmotionColor } from '@/data/howWeFeel'
 import { cn } from '@/lib/utils'
+import { InputBlock } from '@/components/lego_blocks/units/ui/ControlsBlock'
+import { ChipBlock } from '@/components/lego_blocks/units/ui/ChipBlock'
 
 // Emotion picker, as a popover under its title-bar button.
 //
@@ -124,17 +127,17 @@ export default function MoodPickerBlock({
           {selected.map((label) => {
             const dot = moodDotClassForLabelBlock(label)
             return (
-              <button
+              <ChipBlock
                 key={label}
-                type="button"
+                size="sm"
+                className="ltm-tag-pop"
                 onClick={() => onChange(selected.filter(entry => entry !== label))}
+                onRemove={() => onChange(selected.filter(entry => entry !== label))}
+                removeLabel={`Remove ${label}`}
                 title={`Remove ${label}`}
-                className="ltm-tag-pop ltm-motion-fast inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-background px-2 py-0.5 text-xs transition-colors hover:border-foreground/30"
               >
-                <span className={cn('h-1.5 w-1.5 rounded-full', dot)} />
-                {label}
-                <X className="h-2.5 w-2.5 opacity-40" />
-              </button>
+                <span className="inline-flex items-center gap-1.5"><span className={cn('h-1.5 w-1.5 rounded-full', dot)} />{label}</span>
+              </ChipBlock>
             )
           })}
         </div>
@@ -145,8 +148,8 @@ export default function MoodPickerBlock({
         {/* The icon is positioned against the input, not the padded wrapper —
             the wrapper's uneven top/bottom padding would throw `top-1/2` off. */}
         <div className="relative">
-        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground/60" />
-        <input
+        <APP_ICONS.search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground/60" />
+        <InputBlock
           ref={inputRef}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
@@ -160,7 +163,7 @@ export default function MoodPickerBlock({
           }}
           placeholder="How do you feel?"
           aria-label="Search feelings"
-          className="h-8 w-full rounded-lg border border-input bg-background pl-8 pr-2.5 text-xs outline-none transition-colors focus:border-foreground/30"
+          className="h-8 w-full pl-8 pr-2.5 text-label leading-4"
         />
         </div>
       </div>
@@ -186,7 +189,7 @@ export default function MoodPickerBlock({
               onClick={() => setQuadrant(active ? null : entry.color)}
               aria-pressed={active}
               className={cn(
-                'ltm-motion-fast group flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors',
+                'ltm-motion-fast group flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors [@media(pointer:coarse)]:min-h-11',
                 // Same wash the rows below use when selected, so "filtered to
                 // red" and "this feeling is red" look like the same statement.
                 active ? entry.row : 'hover:bg-muted/50',
@@ -217,7 +220,7 @@ export default function MoodPickerBlock({
       {/* --- the list --- */}
       <div className="min-h-0 flex-1 overflow-auto px-1.5 pb-1.5">
         {visible.length === 0 ? (
-          <div className="px-2 py-8 text-center text-xs text-muted-foreground">
+          <div className="px-2 py-8 text-center text-label leading-4 text-muted-foreground">
             Nothing matches “{query.trim()}”.
           </div>
         ) : visible.map((item) => {
@@ -228,6 +231,7 @@ export default function MoodPickerBlock({
               key={item.label}
               type="button"
               onClick={() => toggle(item)}
+              aria-pressed={isSelected}
               className={cn(
                 // Table, not a flex row: the words vary from "Sad" to
                 // "Apprehensive", so a flex row started every definition at a
@@ -238,7 +242,7 @@ export default function MoodPickerBlock({
                 // stayed permanently enlarged, spilling past both edges of the
                 // popover (2026-07-31). The dot pops instead; a full-width row
                 // has no room to grow into.
-                'ltm-motion-fast group grid w-full grid-cols-[1rem_7.5rem_1fr_1rem] items-baseline gap-x-2 rounded-lg px-2 py-1.5 text-left outline-none transition-colors',
+                'ltm-motion-fast group grid w-full grid-cols-[1rem_7.5rem_1fr_1rem] items-baseline gap-x-2 rounded-lg px-2 py-1.5 text-left outline-none transition-colors [@media(pointer:coarse)]:py-3.5',
                 // Themed focus ring. The browser default is the system accent
                 // colour, and on a row wider than its clipping container only
                 // its top and bottom edges survive — two mystery lines.
@@ -257,16 +261,14 @@ export default function MoodPickerBlock({
                   justPicked === item.label && 'ltm-bubble-pop',
                 )}
               />
-              <span className="truncate text-xs font-medium text-foreground">{item.label}</span>
+              <span className="truncate text-label leading-4 font-medium text-foreground">{item.label}</span>
               {/* The definition is the reason this is a list rather than a grid
                   of identical circles — dimmed so it reads as support, never
                   competing with the word itself. */}
-              <span className="truncate text-caption text-muted-foreground/70">
+              <span className="truncate text-caption text-muted-foreground">
                 {item.definition}
               </span>
-              {isSelected
-                ? <Check className="h-3 w-3 translate-y-[2px] text-foreground" />
-                : <span />}
+              {isSelected ? <Check className="h-3 w-3 translate-y-[2px] text-foreground" /> : <span />}
             </button>
           )
         })}

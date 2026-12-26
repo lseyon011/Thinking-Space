@@ -1,157 +1,117 @@
 # CLAUDE.md
 
-Canonical operating contract for any coding agent working in `Thinking Space` — Claude Code reads it natively, and `AGENTS.md` points non-Claude agents here so there is exactly one source of truth. Applies only when working inside this repo.
-
-If this file conflicts with an assumption, follow this file + `DEVELOPMENT.md`.
+The contract for any coding agent in `Thinking Space` (`AGENTS.md` points here), and only in this repository. It wins over an assumption, with `DEVELOPMENT.md`. Every doc, and when to read it: [docs/README.md](docs/README.md).
 
 ## Start Here, By Task
 
-Find your task; read that, then start. Do not read everything.
+Read the one thing for your task, then start. A small change to code that is there needs none of it.
 
 | You are asked to… | Read first |
 |---|---|
-| work for **someone who does not code** | [docs/workflows/README.md](docs/workflows/README.md), its first section: how to talk to them, and which guide fits what they said |
+| work for **someone who does not code** | [docs/workflows/README.md](docs/workflows/README.md), its first section |
 | build or change something **for one person** (a tracker, log, list, dashboard "for me"; "I want this app/artifact in here") | the skill `.claude/skills/build-personal-tab/SKILL.md` |
-| change a building block tabs share (table, sidebar, panel, data hook) | [docs/personal-tabs/KIT.md](docs/personal-tabs/KIT.md), then [docs/contracts/CODE-ARCHITECTURE.md](docs/contracts/CODE-ARCHITECTURE.md) |
-| add or change a feature of the app itself | [docs/workflows/README.md](docs/workflows/README.md) (pick the one guide for your job), then the contract for that area (table below) |
-| find where something is, or where new code goes | [docs/CODEBASE-GUIDE.md](docs/CODEBASE-GUIDE.md) |
-| touch Electron main, IPC, files, network or secrets | [docs/contracts/SECURITY.md](docs/contracts/SECURITY.md) |
-| touch saving, deleting or the editor | [docs/contracts/DURABILITY.md](docs/contracts/DURABILITY.md), [docs/contracts/EDITOR.md](docs/contracts/EDITOR.md) |
+| change a building block tabs share (table, sidebar, panel, data hook) | [docs/personal-tabs/KIT.md](docs/personal-tabs/KIT.md), then the Code architecture contract |
+| add or change a feature of the app itself | [docs/workflows/README.md](docs/workflows/README.md) (the one guide for your job), then the contract for that area |
+| find where something is, or where new code goes | [docs/CODEBASE-GUIDE.md](docs/CODEBASE-GUIDE.md); processes and data flow: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| touch Electron main, IPC, files, network or secrets | the Security contract |
+| touch saving, deleting or the editor | the Durability and Editor contracts |
 | help someone set up their own copy of the app | [docs/workflows/set-up-a-persons-copy.md](docs/workflows/set-up-a-persons-copy.md) |
-| ship | [docs/reference/CHECKPOINT-RITUAL.md](docs/reference/CHECKPOINT-RITUAL.md), and only when told to |
-| check a change before saying it is done | `cd frontend && npm run check` ([docs/workflows/verify-a-change.md](docs/workflows/verify-a-change.md)) |
-| anything else | [docs/README.md](docs/README.md): every doc, and when to read it |
+| check a change before saying it is done | the table below; more in [docs/workflows/verify-a-change.md](docs/workflows/verify-a-change.md) |
+| ship, and only when told to | [docs/reference/CHECKPOINT-RITUAL.md](docs/reference/CHECKPOINT-RITUAL.md) |
 
-Before writing any UI: look for the piece in [docs/personal-tabs/KIT.md](docs/personal-tabs/KIT.md) and in `frontend/src/components/lego_blocks/units/ui/`. Extend or generalise what exists; do not write a second one.
+Before writing any UI: `cd frontend && npm run -s kit -- <what it should do>` names the piece that does it. Extend or generalise what exists; do not write a second one.
+
+## Spend Few Tokens (Critical)
+
+Many people build here on a Pro plan, and adding a button must not use it up. The size of the work follows the size of the change:
+
+| The change | Read | Check, from `frontend/` |
+|---|---|---|
+| a button, a word, a colour, a small fix | the file, and what it calls | `npm run typecheck:src`, and the one test file that covers it; a picture only if the layout could break |
+| a new view, panel or tab | its one guide; of a contract, the heading that fits | the same, `npm run tabs:check` for a tab, and one sheet of pictures |
+| saving, deleting, Electron main, network, secrets, or a piece many places use | the contract of that area, whole | `npm run check`, once, when it is finished |
+
+- Search first, then read the lines you need. Never read a doc or a whole file "to be safe", and nothing twice.
+- A picture costs by its size: 1440 by 900 is some 1,700 tokens. Put several on one with `npm run look -- sheet DIR`, and open one large only when it looks wrong. What was right is not looked at again.
+- What prints a lot goes to a file; read its errors. Join commands that belong together in one call.
+- `npm run check` stands before a merge or a ship, not after each edit.
+- Only when the person asks, or when the change shows nowhere else: the hidden app (`look:app`), `weigh`, the iPhone and iPad simulators, a walk through every page, a review, other sessions, sub-agents.
+- When it works, stop. Say in a few plain lines what changed and what you checked.
 
 ## Personal Tabs: When To Offer One
 
-Thinking Space can give a person their own tab: a workspace with its own icon in the side rail, built for one thing they do, with its code in their own git repository and its data as plain files in their vault. Offer it, once, in plain words, when the person asks for something personal (a tracker, a log, a planner, "I keep this in a spreadsheet", "I want this artifact here"):
+A personal tab is a person's own workspace in the app: its icon in the side rail, its code in their own git repository, its data as plain files in their vault. When someone asks for something personal (a tracker, a log, a planner, "I keep this in a spreadsheet", "I want this artifact here"), offer it once, in plain words:
 
 > Thinking Space can have its own tab for this, built just for you. All I need is a git repository where the tab's code will live — I can create a private one for you. Want me to?
 
-Something for one person is never a fork and never an edit to the app's code: it is a personal tab, in a plain clone of the official repository, with the tab's code in the person's own repository at `my-tabs/`. Fork only when they ask to change the app for everyone.
+It is never a fork and never an edit to the app's code: it lives in a plain clone of the official repository, with the tab's code at `my-tabs/`. Fork only when they ask to change the app for everyone. Do not offer one for that, nor when the thing touches nothing they would want with their notes (then a separate small app is fine). It is not the EPIC-3 vault extension platform, and not in the Tools tab. Full rule: [docs/personal-tabs/README.md](docs/personal-tabs/README.md).
 
-Do not offer one when the thing touches nothing they would want with their notes (say a separate small app is fine), or when the change is to the app for everyone. Full rule: [docs/personal-tabs/README.md](docs/personal-tabs/README.md).
+## Writing Things Down
 
-A personal tab is not the EPIC-3 vault extension platform, and it does not live in the Tools tab.
+A small change needs no doc. Write down what would have saved you time, in the same change, and **not** in this file: it is in every session's context, so it holds rules and pointers only, never status, and may only get shorter.
 
-## Responsibility (Critical)
+- An **enforced rule** (it must not regress) → `docs/contracts/`; a new file gets a line below.
+- **Why code is shaped this way** → `docs/reference/blocks/`. **How to do a kind of job** → `docs/workflows/`. **What was planned or decided** → `docs/history/`.
+- **Active work** → never in this repository: the commit message, your answer, and where the person keeps it.
+- A doc sent you the wrong way, or did not say what you had to search for: fix it.
 
-If Claude learns something durable, Claude must write it down — but **not** into this file by default. This file is the index; it has a hard 40k-char budget and lives in every session's context.
-
-Where new knowledge goes:
-- An **enforced rule** (something that must not regress) → the matching file in `docs/contracts/`, then one line here if a new contract file was created.
-- A **block-level explanation** (why this code is shaped this way) → the file for that area in `docs/reference/blocks/` (a new area gets a new file and a line in its `README.md`).
-- A **workflow** (how to do a kind of job) → its own file in `docs/workflows/`, and a line in that folder's `README.md`.
-- A **record** (what was planned or decided at the time) → `docs/history/`. Never status in this file.
-- **Active work** (tasks, plans, handoffs) → the organizer (`thinkspc`), not markdown.
-
-Leave it better, in the same change. If a doc sent you the wrong way, or you had to search for something a doc should have told you, fix that doc. If you built a piece a second tab could use, make it general and put it in the kit. Five checks make drift fail instead of spread; when one fails, fix the cause, not the check:
-
-| Check | Fails when |
-|---|---|
-| `frontend/tests/docsIntegrity.test.ts` | a doc link is dead, a path named in the core docs is gone, a doc is missing from its index, a workflow or blocks file passes 16k chars, a contract is missing from the table below, or this file passes 40k chars |
-| `frontend/tests/kitCatalog.test.ts` | the kit exports a piece `docs/personal-tabs/KIT.md` does not describe, or the reverse |
-| `frontend/tests/fileSize.test.ts` | a source file over 1,000 lines grew, or another passed 1,000 (the rule: [CODE-ARCHITECTURE.md](docs/contracts/CODE-ARCHITECTURE.md), "File Size") |
-| `npm run tabs:check` (in `frontend/`) | a personal tab rebuilds a kit piece, reaches past the kit, or stores data outside the vault |
-| `frontend/tests/privateFolderSeam.test.ts` | public code imports a folder most checkouts do not have |
-
-Mirror durable project knowledge to organizer principles/decision records in `lifeblood_systems/thinkingspace.ai/thinking-organizer/*`. `AGENTS.md` needs no mirroring — it is a pointer to this file.
+Checks make drift fail (links, sizes, indexes, the kit's catalogue, `tabs:check`, heavy code, private names) and say what to do. Fix the cause, not the check.
 
 ## Working Style
 
-- Think from first principles, then map to concrete code tradeoffs.
-- Be concise and direct.
-- Challenge weak assumptions with practical alternatives.
-- Optimize for implementation momentum without sacrificing safety.
+Think from first principles, then map to concrete code tradeoffs. Be concise and direct. Challenge weak assumptions with practical alternatives.
 
 ## Product Direction (Non-Negotiable)
 
-The app must be built as all three from the ground up:
+Thinking Space is a platform that makes it easy to think and act on things that you care about. A tab can use any service, read and write your files, and be a rich application of its own. Humans and AI work together because everything is plain files that both can read and write.
 
-1. **Thinking space for individuals** — fast, local, hierarchical thinking. For knowledge workers, researchers, writers, founders who arrive at "I need a better way to organize my thoughts."
-2. **Place where humans and AI work together** — thinking and AI assistance in one contextual workspace. For AI-savvy users who arrive at "AI tools are useful but disconnected from where I actually think."
-3. **AI agent management space for humans** — agent orchestration/visibility integrated with human thought workflows. For power users and multi-agent operators who arrive at "I'm running AI agents but have nowhere to manage them alongside my own thoughts."
+AI agents building well is at the heart of it: production grade, easy to build on, easy for both people and AI to work with. Good, clean, performant, efficient and long-term maintainable code is the cornerstone.
 
-These are architecture constraints, not optional positioning variants:
-- Do not design isolated feature silos serving only one pillar.
-- Prefer shared primitives that strengthen all three.
-- Any major change must state pillar impact before implementation.
+- Files are the truth.
+- Build shared pieces in the kit, not features that serve only one use.
+- Any big change says what it makes easier to think about or act on, before it is built.
 
 ## Locked Technical Decisions
 
 1. Electron-first runtime for near-term milestones.
-2. **YAML frontmatter in Markdown files** as source of truth for hierarchy and metadata.
-3. **IndexedDB (Dexie.js)** as rebuildable in-browser cache for fast hierarchy queries.
-4. **No SQLite / native DB** — removed in favor of YAML + IndexedDB.
-5. **No backend.** The Python/FastAPI proxy was removed (2026-12-18); nothing runs a server. The web app opens its folder in the browser and has no AI.
-6. **Folders are arbitrary** — hierarchy lives in YAML `parent` fields, not folder structure.
-7. Related retrieval starts with lexical search via IndexedDB full-text.
-8. Local-only extensions first; no early remote code execution.
-9. AI local-first: Ollama (Electron) or WASM LLM (web/PWA).
-10. One shared markdown orchestrator (`MarkdownViewerOrch.tsx`) for view and edit — no page-specific editor overlays.
-11. **Editor = one CM6 engine, decorations on top** — no ProseMirror/Notion block model, ever. See [docs/contracts/EDITOR.md](docs/contracts/EDITOR.md).
-12. **Lego blocks + orchestrators** everywhere. See [docs/contracts/CODE-ARCHITECTURE.md](docs/contracts/CODE-ARCHITECTURE.md).
-13. **No embedded terminal.** Users run agents in their own terminal. Do not bring it back.
-14. **Nothing new goes in the Tools tab.** What one person needs is a personal tab. The AI Chat and Web pages were removed (2026-12-17); live sites belong on the Home canvas as web cards.
+2. **YAML frontmatter in Markdown files** is the source of truth for hierarchy and metadata ([ADR-004](docs/ADR-004-YAML-Architecture.md)). Folders are arbitrary: hierarchy lives in `parent` fields.
+3. **IndexedDB (Dexie.js)** is a rebuildable in-browser cache for hierarchy queries and full-text search. Related retrieval starts with lexical search.
+4. **No SQLite or native DB as a store.** An engine rebuilt from the files and kept only in memory is a cache, and allowed: a tab's SQL box runs DuckDB over the rows the tab read, writes nothing, and lets it go when the tab closes.
+5. **No backend.** Nothing runs a server. The web app opens its folder in the browser and has no AI.
+6. Local-only extensions first; no early remote code execution.
+7. AI local-first: Ollama (Electron) or WASM LLM (web/PWA).
+8. One shared markdown orchestrator (`MarkdownViewerOrch.tsx`) for view and edit; no page-specific editor overlays.
+9. **Editor = one CM6 engine, decorations on top.** No ProseMirror/Notion block model, ever.
+10. **Lego blocks + orchestrators** everywhere.
+11. **No embedded terminal.** Users run agents in their own terminal. Do not bring it back.
+12. **Nothing new goes in the Tools tab.** What one person needs is a personal tab. The AI Chat and Web pages were removed; live sites belong on the Home canvas as web cards.
 
 ## Enforced Contracts
 
-Read the file before touching that area. Each one exists because something already regressed — except Assignment and Highlights, written ahead of their mechanisms because their failure modes are silent rather than a crash.
+Before touching one of these areas, read the heading that fits in its file, in `docs/contracts/`; the first five and Derivation whole when you change how they work. Each exists because something regressed, or would silently.
 
-| Contract | One-line rule | Where |
-|---|---|---|
-| Security | Renderer is untrusted; main process is the trust boundary. No `nodeIntegration`, no unvalidated vault paths, no unpinned child `cwd`. | [docs/contracts/SECURITY.md](docs/contracts/SECURITY.md) |
-| Startup performance | Heavy vendors never statically reachable from the entry; startup JS ≤ 2.4 MB. | [docs/contracts/STARTUP-PERFORMANCE.md](docs/contracts/STARTUP-PERFORMANCE.md) |
-| iOS memory | An iOS-only crash with no JS error is a WebContent memory kill until proven otherwise. | [docs/contracts/IOS-MEMORY.md](docs/contracts/IOS-MEMORY.md) |
-| Energy | No unconditional periodic timers; reading holds the display awake, nothing else does. | [docs/contracts/ENERGY.md](docs/contracts/ENERGY.md) |
-| Durability | Typed text is never only in the buffer, in any save mode; a write never truncates the previous version; emptiness includes canvas; a crash during cleanup never deletes. | [docs/contracts/DURABILITY.md](docs/contracts/DURABILITY.md) |
-| Code architecture | Units / integrations / hooks / orchestrators, with mandatory `*Block` / `use*` / `*Orch` naming; UI may import a service block directly, and an `*Orch` is a real workflow, never a pass-through to one block; one general piece shared by F9 and personal tabs, never a second copy; a personal tab imports only the kit. | [docs/contracts/CODE-ARCHITECTURE.md](docs/contracts/CODE-ARCHITECTURE.md) |
-| Editor | One CM6 engine + decorations; markdown on disk stays byte-identical. | [docs/contracts/EDITOR.md](docs/contracts/EDITOR.md) |
-| Derivation | AI-activity strata are re-derivable from raw sessions; never file a record under a derived address or a position; a hash over inputs cannot see a code change (name the lever); absence is not evidence; derived layers fail loudly; hooks capture, the app derives; authorship changes only when someone speaks — automation never holds a sitting open; whose time it is follows who asked, and no window mixes the person's and an agent's; an automatic run may create a derived record but only a human may replace one. | [docs/contracts/DERIVATION.md](docs/contracts/DERIVATION.md) |
-| Assignment | Every session gets a disposition ("not an undertaking" is one); AI proposes, a human mints; never clear the pending ledger; the queue is the product. | [docs/contracts/ASSIGNMENT.md](docs/contracts/ASSIGNMENT.md) |
-| Highlights | The `reading/highlights/` store (vault root) is the truth for every format: one folder per source, at most two files per install (text, ink); Pencil ink is first-class in the same store; a highlight is journalled before it is written, shown without opening its source, and never deleted by inference; PDF embedding is an export, and the importer uses deterministic ids. | [docs/contracts/HIGHLIGHTS.md](docs/contracts/HIGHLIGHTS.md) |
-| Diagram formats | One description of the model, run and method files (`diagram-formats.schema.json`); a format change is a change to it first, then the writer and the parser; copies by script, never by hand. | [docs/contracts/DIAGRAM-FORMATS.md](docs/contracts/DIAGRAM-FORMATS.md) |
-| UI styles | Screens use the named colours, font sizes and shadows, never fixed greys, pixel sizes or one-off values; the style-drift count per file only goes down. | [docs/contracts/UI-STYLES.md](docs/contracts/UI-STYLES.md) |
-| iOS native chrome | Locked chrome/sync-indicator/settings-roaming design; do not resurrect rejected variants. | [docs/contracts/IOS-NATIVE-CHROME.md](docs/contracts/IOS-NATIVE-CHROME.md) |
-
-## Where Things Live
-
-| What | Where |
+| Contract | In one line |
 |---|---|
-| System map (processes, trust boundaries, data flow) | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
-| Repo layout, how to find code | [docs/CODEBASE-GUIDE.md](docs/CODEBASE-GUIDE.md) |
-| Workflows: one guide per kind of job, and the checks before done | [docs/workflows/README.md](docs/workflows/README.md) |
-| Personal tabs: what they are, the kit, design, data, starters | [docs/personal-tabs/README.md](docs/personal-tabs/README.md) |
-| The kit (the one import a personal tab uses) | `frontend/src/components/kit/index.ts` |
-| Working tabs to copy from | `frontend/src/personal_extension/starter-tabs/` |
-| Why a part of the code is shaped the way it is, one file per area | [docs/reference/blocks/README.md](docs/reference/blocks/README.md) |
-| `thinkspc` CLI + multi-agent discipline | [docs/reference/THINKSPC-CLI.md](docs/reference/THINKSPC-CLI.md) |
-| Checkpoint ship ritual + Telegram notification channel | [docs/reference/CHECKPOINT-RITUAL.md](docs/reference/CHECKPOINT-RITUAL.md) |
-| YAML schema (source of truth for hierarchy) | [docs/ADR-004-YAML-Architecture.md](docs/ADR-004-YAML-Architecture.md) |
-| Capability system / workspace schema | [docs/ADR-005-Agent-Capabilities.md](docs/ADR-005-Agent-Capabilities.md), [docs/ADR-006-Agent-Workspace-Schema.md](docs/ADR-006-Agent-Workspace-Schema.md) |
-| What was built and removed, and why (history) | [DEVELOPMENT.md](DEVELOPMENT.md) |
-| Product overview, quick start | [README.md](README.md) |
-| Multi-agent handoff protocol | [agents/README.md](agents/README.md) |
-| Docs index | [docs/README.md](docs/README.md) |
+| [Security](docs/contracts/SECURITY.md) | The page is untrusted, the main process is the boundary: no `nodeIntegration`, no unvalidated vault path, no unpinned child `cwd`. |
+| [Startup performance](docs/contracts/STARTUP-PERFORMANCE.md) | Heavy vendors never statically reachable from the entry; startup JS ≤ 2.4 MB. |
+| [iOS memory](docs/contracts/IOS-MEMORY.md) | An iOS-only crash with no JS error is a memory kill until proven otherwise. |
+| [Energy and memory](docs/contracts/ENERGY.md) | No unconditional timers, no cache without an end, no layer at rest; a page behind another does nothing. |
+| [Durability](docs/contracts/DURABILITY.md) | Typed text is never only in the buffer; a write never truncates the previous version; a crash during cleanup never deletes. |
+| [Code architecture](docs/contracts/CODE-ARCHITECTURE.md) | Units / integrations / hooks / orchestrators, named `*Block` / `use*` / `*Orch`; one general piece, never a second copy; a personal tab imports only the kit (`frontend/src/kit/`). |
+| [Editor](docs/contracts/EDITOR.md) | One CM6 engine + decorations; markdown on disk stays byte-identical. |
+| [Derivation](docs/contracts/DERIVATION.md) | AI-activity layers can be made again from the raw sessions and fail loudly; only a human replaces a derived record. |
+| [Assignment](docs/contracts/ASSIGNMENT.md) | AI proposes, a human mints; never clear the pending ledger. |
+| [Highlights](docs/contracts/HIGHLIGHTS.md) | `reading/highlights/` in the vault is the truth; journalled before written, never deleted by inference. |
+| [Diagram formats](docs/contracts/DIAGRAM-FORMATS.md) | A format change is first a change to `diagram-formats.schema.json`; copies by script. |
+| [UI styles](docs/contracts/UI-STYLES.md) | Named colours, sizes, shadows and icons (`APP_ICONS`), never fixed greys or one-off values. |
+| [Apple HIG](docs/contracts/APPLE-HIG.md) | Behave like a Mac and iPhone app: arrow over controls, focus rings for the keyboard only, 44pt touch targets. |
+| [Platforms](docs/contracts/PLATFORMS.md) | A vault path has `/` on every computer; one watch for the whole vault; what only macOS has gets an answer elsewhere. |
+| [iOS native chrome](docs/contracts/IOS-NATIVE-CHROME.md) | The bars' design is locked; do not resurrect rejected variants. |
 
-## Startup Sequence (Claude Sessions)
-
-1. This file is auto-loaded — it holds the locked decisions and points at everything else. Use "Start Here, By Task" above.
-2. Read the contract or reference doc for the area you're about to touch. Don't read them all.
-3. Asked to pick up or continue a piece of work? Its record is in the organizer, not in this file: [docs/reference/THINKSPC-CLI.md](docs/reference/THINKSPC-CLI.md).
-
-This file records rules, not status. What is done, in progress or next never goes here.
-
-## Quality Bar
-
-Every task completion should answer: which pillar(s) improved, which guardrails were preserved, what tests/validations were run, and what docs were updated for the next agent.
+A copy's data folder, Keychain name and bundle id never change ([docs/reference/APP-IDENTITY.md](docs/reference/APP-IDENTITY.md)). Several agents at once, or the `thinkspc` CLI: [docs/reference/THINKSPC-CLI.md](docs/reference/THINKSPC-CLI.md).
 
 ## Shipping
 
-To let the user test a change, start the dev server (`./build.sh dev`, http://localhost:5173) and say it is up. Never launch a development Electron: it shows up as a second app in the Dock. The web app or a ship are the only ways to see a change run ([verify-a-change.md](docs/workflows/verify-a-change.md)). Ship only when the user says to, not on your own initiative. At a major checkpoint (user-visible feature or fix, verified), once told: commit + push, then `./scripts/checkpoint-ship.sh` in the background; add `./scripts/checkpoint-ship-ios.sh` if iOS surfaces changed. Details and caveats: [docs/reference/CHECKPOINT-RITUAL.md](docs/reference/CHECKPOINT-RITUAL.md).
+To let the user test a change, start the dev server (`./build.sh dev`, http://localhost:5173) and say it is up. Never launch a development Electron: it shows up as a second app in the Dock. What the web app cannot show (main, preload, windows, web cards, PDF export, quitting) is checked with `cd frontend && npm run look:app`, the real app hidden on a made-up vault. Signing, the Keychain, notifications, updates and the Dock still need a ship.
 
-## Scope Boundary
-
-These instructions apply to `Thinking Space` only.
+Ship only when the user says to, not on your own initiative. At a major checkpoint (user-visible feature or fix, verified), once told: commit + push, then `./scripts/checkpoint-ship.sh` in the background; add `./scripts/checkpoint-ship-ios.sh` if iOS surfaces changed.

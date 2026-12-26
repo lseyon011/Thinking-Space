@@ -1,10 +1,13 @@
+import { isShortValueBlock } from '@/services/lego_blocks/units/systemTextSizeBlock'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { scrollerOfBlock, watchPassedBlock } from '@/components/lego_blocks/hooks/units/usePageBarHeadingBlock'
+import { EDGE_ROW_CLASS_BLOCK, SELECTED_ITEM_CLASS_BLOCK } from '@/components/lego_blocks/units/ui/selectedStyleBlock'
 
 /**
  * iOS inset-grouped list primitives, for the phone pages whose "list" is a
- * reused desktop sidebar (Webull/F9, Thinking Organizer, Settings).
+ * reused desktop sidebar (a personal tab, Settings).
  *
  * The thing that makes those pages read as a web nav rather than an iOS list
  * is not the row height — it is that the rows float on the page background
@@ -16,17 +19,21 @@ import { cn } from '@/lib/utils'
  * on their existing `phoneListMode` flag rather than passing a surface prop.
  */
 
-export function PhoneListSectionHeaderBlock({ children, className }: {
+export function PhoneListSectionHeaderBlock({ children, className, onOpen }: {
   children: ReactNode
   className?: string
+  /** The heading opens a page of its own (a project's). */
+  onOpen?: () => void
 }) {
   return (
-    <p className={cn(
-      'px-4 pb-2 pt-6 text-body font-normal uppercase tracking-[0.06em] text-muted-foreground',
+    <h2 className={cn(
+      'px-4 pb-2 pt-6 text-body font-medium text-muted-foreground',
       className,
     )}>
-      {children}
-    </p>
+      {onOpen
+        ? <button type="button" onClick={onOpen} className="-my-3.5 flex w-full items-center gap-1 py-3.5 text-left text-foreground">{children}<ChevronRight aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" /></button>
+        : children}
+    </h2>
   )
 }
 
@@ -69,6 +76,7 @@ export function PhoneListRowBlock({
   return (
     <button
       type="button"
+      aria-current={selected || undefined}
       onClick={onClick}
       className={cn(
         // `active:` is the touch equivalent of the desktop `hover:` these rows
@@ -81,15 +89,20 @@ export function PhoneListRowBlock({
         'after:pointer-events-none after:absolute after:bottom-0 after:right-0 after:h-px after:bg-border/60',
         icon ? 'after:left-[3.25rem]' : 'after:left-4',
         'last:after:hidden',
-        selected && 'bg-foreground/[0.06]',
+        EDGE_ROW_CLASS_BLOCK,
+        selected && [SELECTED_ITEM_CLASS_BLOCK, 'after:hidden'],
         className,
       )}
     >
       {icon}
-      <span className="min-w-0 flex-1 truncate">{label}</span>
-      {trailing !== undefined && trailing !== null && (
-        <span className="shrink-0 text-title tabular-nums text-muted-foreground">{trailing}</span>
-      )}
+      {/* A name goes on over a second line: a phone has no hover to show the rest of it. */}
+      {/* With the system's larger text a value that does not fit beside its name goes under it. */}
+      <span className={cn('contents', !isShortValueBlock(trailing) && 'large-text:flex large-text:min-w-0 large-text:flex-1 large-text:flex-wrap large-text:gap-x-3')}>
+        <span className={cn('min-w-0 flex-1 large-text:flex-auto', typeof label === 'string' ? 'line-clamp-2 leading-snug' : 'truncate')}>{label}</span>
+        {trailing !== undefined && trailing !== null && (
+          <span className="shrink-0 text-title tabular-nums text-muted-foreground">{trailing}</span>
+        )}
+      </span>
       {showChevron && (
         <ChevronRight className="-mr-1 h-4 w-4 shrink-0 text-muted-foreground/45" />
       )}
@@ -120,10 +133,17 @@ export function PhoneListRowBlock({
  * `.ltm-app-main` by `--ltm-safe-top`, and padding here too stacked two status
  * bars' worth of dead space above the title.
  */
-export function PhoneLargeTitleBlock({ title, trailing }: {
+export function PhoneLargeTitleBlock({ title, leading, trailing, compactTitle, below }: {
   title: ReactNode
+  /** The way back, at the bar's leading edge, always visible. */
+  leading?: ReactNode
   /** Optional action rendered at the bar's trailing edge, always visible. */
   trailing?: ReactNode
+  /** What the bar shows once the large title has gone under it, when that is
+   *  not the title itself (the title is a menu; the bar adds the day). */
+  compactTitle?: ReactNode
+  /** A line under the large title (the day, a count), scrolling with it. */
+  below?: ReactNode
 }) {
   const barRef = useRef<HTMLDivElement | null>(null)
   const titleRef = useRef<HTMLHeadingElement | null>(null)
@@ -134,33 +154,12 @@ export function PhoneLargeTitleBlock({ title, trailing }: {
     const bigTitle = titleRef.current
     if (!bar || !bigTitle) return
 
-    let scroller: HTMLElement | null = bar.parentElement
-    while (scroller) {
-      const overflowY = getComputedStyle(scroller).overflowY
-      if (overflowY === 'auto' || overflowY === 'scroll') break
-      scroller = scroller.parentElement
-    }
-    if (!scroller) return
-
-    let frame = 0
-    // Collapse when the large title has actually slid under the bar, not at a
-    // fixed scrollTop — that is what makes the handoff read as one motion
-    // instead of a bar blinking on while the big title is still in full view.
-    const measure = () => {
-      frame = 0
-      setCollapsed(bigTitle.getBoundingClientRect().bottom <= bar.getBoundingClientRect().bottom)
-    }
-    const onScroll = () => {
-      if (frame) return
-      frame = requestAnimationFrame(measure)
-    }
-
-    measure()
-    scroller.addEventListener('scroll', onScroll, { passive: true })
-    return () => {
-      if (frame) cancelAnimationFrame(frame)
-      scroller?.removeEventListener('scroll', onScroll)
-    }
+    // When the large title has slid under the bar, not at a fixed scroll place: that is what makes the handoff
+    // read as one motion.
+    const scroller = scrollerOfBlock(bar)
+    const watcher = scroller && watchPassedBlock(scroller, (_title, passed) => setCollapsed(passed))
+    watcher?.observe(bigTitle)
+    return () => watcher?.disconnect()
   }, [])
 
   return (
@@ -185,22 +184,26 @@ export function PhoneLargeTitleBlock({ title, trailing }: {
           )}
         />
         <div className="relative z-10 flex h-11 items-center justify-center px-4">
+          {leading && <div className="absolute left-1 flex max-w-[45%] items-center">{leading}</div>}
           <span className={cn(
             'truncate text-section font-semibold text-foreground',
-            'transition-opacity duration-150 ease-out',
-            collapsed ? 'opacity-100' : 'opacity-0',
+            leading && 'max-w-[45%]',
+            'transition-[opacity,visibility] duration-150 ease-out',
+            // Not only unseen: VoiceOver would read the title twice, and a menu in it could be pressed.
+            collapsed ? 'opacity-100' : 'invisible opacity-0',
           )}>
-            {title}
+            {compactTitle ?? title}
           </span>
           {trailing && <div className="absolute right-2 flex items-center">{trailing}</div>}
         </div>
       </div>
       <h1
         ref={titleRef}
-        className="px-4 pb-1 text-4xl font-bold leading-[1.15] tracking-[-0.02em] text-foreground"
+        className="px-4 pb-2 text-4xl font-bold leading-[1.15] tracking-[-0.02em] text-foreground"
       >
         {title}
       </h1>
+      {below && <div className="px-4 pb-2">{below}</div>}
     </>
   )
 }

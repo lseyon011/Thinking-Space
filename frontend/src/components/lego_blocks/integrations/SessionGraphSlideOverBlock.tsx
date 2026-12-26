@@ -1,10 +1,11 @@
+import { formatTabTimeBlock } from '@/services/lego_blocks/units/tabFormatBlock'
+import { appLocaleBlock } from '@/services/lego_blocks/units/regionFormatBlock'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
-import { X, Loader2 } from 'lucide-react'
+import { OverlaySurfaceBlock } from '@/components/lego_blocks/units/ui/OverlaySurfaceBlock'
+import { X } from 'lucide-react'
 import type { ActivityChain } from '@/services/lego_blocks/units/aiActivityParserBlock'
-import VaultGraphCanvasBlock, {
-  type VaultGraphEmphasis,
-} from '@/components/lego_blocks/units/VaultGraphCanvasBlock'
+import VaultGraphCanvasBlock from '@/components/lego_blocks/units/VaultGraphCanvasBlock'
+import type { VaultGraphEmphasis } from '@/components/lego_blocks/units/vaultGraphViewBlock'
 import { loadVaultGraph, type VaultGraphData, type VaultGraphNode } from '@/services/orchestrators/vaultGraphOrch'
 import { selectGraphNodesForChainsBlock } from '@/services/lego_blocks/integrations/vaultGraphBlock'
 import { getProjectColor } from '@/components/lego_blocks/units/aiActivityColorsBlock'
@@ -14,6 +15,8 @@ import { useDarkModeClassBlock } from '@/components/lego_blocks/hooks/shared/use
 import { openFileInNewTabOrch } from '@/services/orchestrators/fileSystemOrch'
 import { useResizableSheetBlock } from '@/components/lego_blocks/hooks/useResizableSheetBlock'
 import SheetResizeHandleBlock from '@/components/lego_blocks/units/SheetResizeHandleBlock'
+import { IconButtonBlock } from '@/components/lego_blocks/units/ui/TabActionsBlock'
+import { ErrorStateBlock, LoadingStateBlock } from '@/components/lego_blocks/units/ui/StateBlock'
 
 interface SessionGraphSlideOverBlockProps {
   /** The session (chain) to light in the graph. `null` closes the panel. */
@@ -21,20 +24,11 @@ interface SessionGraphSlideOverBlockProps {
   onClose: () => void
 }
 
-function fmtClock(iso: string): string {
-  const d = new Date(iso)
-  const h = d.getHours()
-  const m = d.getMinutes()
-  const suffix = h < 12 ? 'am' : 'pm'
-  const hour12 = h % 12 === 0 ? 12 : h % 12
-  return `${hour12}:${String(m).padStart(2, '0')}${suffix}`
-}
-
 function fmtWhen(startIso: string, endIso: string): string {
   const start = new Date(startIso)
-  const date = start.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
-  const a = fmtClock(startIso)
-  const b = endIso ? fmtClock(endIso) : a
+  const date = start.toLocaleDateString(appLocaleBlock(), { month: 'short', day: 'numeric' })
+  const a = formatTabTimeBlock(startIso)
+  const b = endIso ? formatTabTimeBlock(endIso) : a
   return a === b ? `${date} · ${a}` : `${date} · ${a}–${b}`
 }
 
@@ -46,6 +40,7 @@ function fmtWhen(startIso: string, endIso: string): string {
  * the graph canvas never loads until the user actually peeks.
  */
 export default function SessionGraphSlideOverBlock({ chain, onClose }: SessionGraphSlideOverBlockProps) {
+  // Its place hidden behind another (the shell keeps it mounted): hidden too, kept as it is.
   const { hostRef, isDark } = useDarkModeClassBlock()
   const [data, setData] = useState<VaultGraphData | null>(null)
   const [loading, setLoading] = useState(false)
@@ -105,12 +100,14 @@ export default function SessionGraphSlideOverBlock({ chain, onClose }: SessionGr
 
   if (!chain) return null
 
-  const filesLabel = litCount > 0
-    ? `${litCount} file${litCount === 1 ? '' : 's'} touched`
-    : (selection?.approximate ? 'no vault files matched' : 'worked outside the vault')
+  // Nothing is said about its files before the graph is there. Found by the time alone, it says so.
+  const filesLabel = !selection ? null : litCount > 0
+    ? `${litCount} file${litCount === 1 ? '' : 's'} touched${selection.approximate ? ' around then' : ''}`
+    : (selection.approximate ? 'none of your files matched' : 'worked outside your folder')
 
-  return createPortal(
-    <div ref={hostRef} className="fixed inset-0 z-[100]">
+  return (
+    <OverlaySurfaceBlock layer={100} onClose={onClose}>
+    <div ref={hostRef} className="fixed inset-0">
       <style>{`
         @keyframes ltm-session-graph-slideover-in {
           from { transform: translateX(100%); }
@@ -118,49 +115,37 @@ export default function SessionGraphSlideOverBlock({ chain, onClose }: SessionGr
         }
       `}</style>
       <div className="absolute inset-0" onClick={onClose} />
-      <SheetResizeHandleBlock {...sheet.handle} />
       <div
-        className="absolute right-0 top-0 flex h-full flex-col overflow-hidden border-l border-border/40 bg-background shadow-2xl"
+        role="dialog" aria-modal="true" aria-label={`${projectLabelBlock(chain.project)} in graph`} tabIndex={-1}
+        className="absolute right-0 top-0 flex h-full flex-col overflow-hidden border-l border-border/40 bg-background shadow-2xl outline-none"
         data-ltm-sheet="" style={{
           width: `min(94vw, ${sheet.width}px)`,
           animation: 'ltm-session-graph-slideover-in 220ms cubic-bezier(0.22, 1, 0.36, 1)',
-          paddingTop: 'env(safe-area-inset-top)',
-          paddingBottom: 'env(safe-area-inset-bottom)',
+          paddingTop: 'var(--ltm-safe-top,0px)',
+          paddingBottom: 'var(--ltm-safe-bottom,0px)',
         }}
       >
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/40 px-5 py-3">
           <div className="min-w-0">
-            <div className="truncate text-sm font-semibold text-foreground">
+            <div className="truncate text-reading leading-5 font-semibold text-foreground">
               {projectLabelBlock(chain.project)} · in graph
             </div>
             <div className="truncate text-caption text-muted-foreground">
               {chain.topic || '(no topic)'}
             </div>
-            <div className="truncate text-caption text-muted-foreground/80">
-              {fmtWhen(chain.startedIso, chain.endedIso)} · {filesLabel}
+            <div className="truncate text-caption text-muted-foreground">
+              {fmtWhen(chain.startedIso, chain.endedIso)}{filesLabel && ` · ${filesLabel}`}
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-full p-1.5 text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
-            aria-label="Close"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <IconButtonBlock icon={X} label="Close" className="-mr-1.5" onClick={onClose} />
         </div>
 
         <div className="relative min-h-0 flex-1">
           {loading && (
-            <div className="absolute inset-0 flex items-center justify-center gap-2 text-sm text-muted-foreground">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              Building the graph…
-            </div>
+            <div className="absolute inset-0 flex"><LoadingStateBlock shape="pane" label="Building the graph" /></div>
           )}
           {error && !loading && (
-            <div className="absolute inset-0 flex items-center justify-center px-6 text-center text-sm text-muted-foreground">
-              {error}
-            </div>
+            <div className="absolute inset-0 flex"><ErrorStateBlock fill title="The graph could not be drawn" description={error} /></div>
           )}
           {data && !error && (
             <VaultGraphCanvasBlock
@@ -177,8 +162,9 @@ export default function SessionGraphSlideOverBlock({ chain, onClose }: SessionGr
           )}
         </div>
       </div>
-    </div>,
-    document.body,
+      <SheetResizeHandleBlock {...sheet.handle} />
+    </div>
+    </OverlaySurfaceBlock>
   )
 }
 

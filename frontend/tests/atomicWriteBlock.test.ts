@@ -20,6 +20,7 @@ import {
   atomicTempPathBlock,
   atomicTargetFromTempBlock,
   ATOMIC_TMP_PATTERN_BLOCK,
+  atomicWriteIfUnchangedBlock,
 } from '../electron/src/lego_blocks/atomicWriteBlock'
 
 let dir: string
@@ -147,6 +148,19 @@ describe('atomicWriteFileBlock', () => {
     expect((await fsPromises.stat(target)).mode & 0o777).toBe(0o640)
   })
 
+  it.runIf(process.platform === 'darwin')('keeps the day the file was created, and says it was changed now', async () => {
+    const target = path.join(dir, 'old.md')
+    const lastYear = new Date('2025-03-04T05:06:07Z')
+    await fsPromises.writeFile(target, 'old', 'utf-8')
+    await fsPromises.utimes(target, lastYear, lastYear)
+    const before = Date.now()
+    await atomicWriteFileBlock(target, 'new')
+    await atomicWriteIfUnchangedBlock(target, 'newer', 'new')
+    const now = await fsPromises.stat(target)
+    expect(Math.round(now.birthtimeMs / 1000)).toBe(lastYear.getTime() / 1000)
+    expect(now.mtimeMs).toBeGreaterThan(before - 1000)
+  })
+
   it('writes through a symlink rather than replacing it', async () => {
     // Vaults contain symlinked folders, and plain writeFile followed links.
     // Rename would replace the link with a regular file, silently detaching it.
@@ -223,6 +237,16 @@ describe('sweepAtomicTempsBlock', () => {
 
     expect(removed).toBe(1)
     expect((await fsPromises.readdir(dir)).sort()).toEqual(['.hidden.md', 'note.md'])
+  })
+
+  // The app and the command line write into the same vault: the first write of
+  // one must not take away what the other is in the middle of writing.
+  it('leaves the temp of a process that is still running', async () => {
+    const temp = `.note.md.thinkspc-tmp-${process.ppid}-2-abc123`
+    await fsPromises.writeFile(path.join(dir, 'note.md'), 'before')
+    await fsPromises.writeFile(path.join(dir, temp), 'being written')
+    expect(await sweepAtomicTempsBlock(dir)).toBe(0)
+    expect(await fsPromises.readdir(dir)).toContain(temp)
   })
 
   // The rule that makes the sweep safe on every backend. A backend whose rename

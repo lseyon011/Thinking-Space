@@ -148,6 +148,15 @@ describe('uiLayoutOrch', () => {
     expect(modes).toEqual(['tablet', 'desktop'])
   })
 
+  it('is the same window when two fingers magnify it: no narrow layout, no keyboard', () => {
+    const windowRef = createFakeWindow(1440, 900)
+    const runtimeFlags = { isElectron: true, isCapacitorNative: false, platformName: 'electron' as const }
+    const before = getUILayoutStateOrch({ windowRef, runtimeFlags })
+    Object.assign(windowRef.visualViewport!, { width: 480, height: 300, scale: 3 })
+    expect(getUILayoutStateOrch({ windowRef, runtimeFlags })).toEqual(before)
+    expect(before).toMatchObject({ mode: 'desktop', keyboardVisible: false })
+  })
+
   it('marks keyboard visible when visual viewport shrink exceeds threshold', () => {
     const windowRef = createFakeWindow(430, 932)
     windowRef.visualViewport!.height = 610
@@ -164,5 +173,14 @@ describe('uiLayoutOrch', () => {
     expect(state.mode).toBe('phone')
     expect(state.keyboardVisible).toBe(true)
     expect(state.keyboardInset).toBe(322)
+  })
+
+  it('still knows the keyboard is up when iOS has pushed the page, and innerHeight has shrunk with it', () => {
+    const windowRef = createFakeWindow(402, 874)
+    windowRef.innerHeight = 572
+    windowRef.visualViewport!.height = 538
+    Object.assign(windowRef, { document: { ...windowRef.document, documentElement: { clientHeight: 874 } } })
+    const state = getUILayoutStateOrch({ windowRef, runtimeFlags: { isElectron: false, isCapacitorNative: true, platformName: 'ios' }, safeAreaInsets: {} })
+    expect(state.keyboardInset).toBe(336)
   })
 })

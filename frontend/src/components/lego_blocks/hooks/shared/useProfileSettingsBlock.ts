@@ -1,75 +1,44 @@
-import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
-import { InlineEditorBlockHandle } from '@/components/lego_blocks/units/ui/InlineEditorBlock'
-import { type UserProfileBlock, type UserProfilePatchBlock } from '@/services/lego_blocks/units/userProfileBlock'
+import { useCallback, useEffect, useState } from 'react'
+import { useUserProfileBlock } from '@/components/lego_blocks/hooks/shared/useUserProfileBlock'
+import { showTabErrorNoticeBlock, showTabNoticeBlock } from '@/services/lego_blocks/units/tabNoticeBlock'
+import { useAccountFirstNameBlock } from '@/components/lego_blocks/hooks/shared/useShownUserProfileBlock'
+import { shownUserProfileBlock, type UserProfilePatchBlock } from '@/services/lego_blocks/units/userProfileBlock'
 
-/** Settings ▸ Profile: the name, symbol and memories being edited, and saving them. Moved out of SettingsOrch.tsx unchanged (2026-12-18). */
-export function useProfileSettingsBlock({
-  profile,
-  reloadProfile,
-  saveProfile,
-  setError,
-  setMessage,
-}: {
-  profile: UserProfileBlock
-  reloadProfile: () => Promise<UserProfileBlock>
-  saveProfile: (patch: UserProfilePatchBlock) => Promise<UserProfileBlock>
-  setError: Dispatch<SetStateAction<string | null>>
-  setMessage: Dispatch<SetStateAction<string | null>>
-}) {
-  const [profileNameInput, setProfileNameInput] = useState('')
-  const [profileSymbolInput, setProfileSymbolInput] = useState('')
-  const [profileMemoriesInput, setProfileMemoriesInput] = useState('')
-  const profileMemoriesEditorRef = useRef<InlineEditorBlockHandle | null>(null)
-  const [profileDirty, setProfileDirty] = useState(false)
-  const [busyProfileSave, setBusyProfileSave] = useState(false)
+/** Settings ▸ About you: the name and symbol as typed, and saving any of the profile with an Undo. Read again each time the page opens. */
+export function useProfileSettingsBlock() {
+  const { profile, saveProfile } = useUserProfileBlock()
+  /** What the person has said themselves; empty fields until then, with the account's name only as a hint. */
+  const said = shownUserProfileBlock(profile, null)
+  const own = { name: said.name ?? '', symbol: said.symbol }
+  const shown = shownUserProfileBlock(profile, useAccountFirstNameBlock())
+  const [name, setName] = useState(own.name)
+  const [symbol, setSymbol] = useState(own.symbol)
   useEffect(() => {
-    setProfileNameInput(profile.name)
-    setProfileSymbolInput(profile.symbol)
-    setProfileMemoriesInput(profile.memories.join('\n'))
-    setProfileDirty(false)
+    setName(own.name)
+    setSymbol(own.symbol)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile])
-  const onSaveProfile = async () => {
-    const normalizedName = profileNameInput.trim()
-    if (!normalizedName) {
-      setError('Profile name cannot be empty.')
-      return
-    }
-    const memories = profileMemoriesInput
-      .split('\n')
-      .map(line => line.trim())
-      .filter(Boolean)
-    setBusyProfileSave(true)
-    setError(null)
-    setMessage(null)
-    try {
-      await saveProfile({
-        name: normalizedName,
-        symbol: profileSymbolInput.trim(),
-        memories,
-      })
-      setMessage('Profile saved.')
-      setProfileDirty(false)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save profile')
-    } finally {
-      setBusyProfileSave(false)
-    }
-  }
 
-  const onReloadProfile = async () => {
-    setBusyProfileSave(true)
-    setError(null)
-    setMessage(null)
+  const save = useCallback(async (patch: UserProfilePatchBlock) => {
+    const before = { name: profile.name, symbol: profile.symbol, memories: profile.memories }
     try {
-      await reloadProfile()
-      setMessage('Profile reloaded from Thinking Space.')
-      setProfileDirty(false)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to reload profile')
-    } finally {
-      setBusyProfileSave(false)
+      await saveProfile(patch)
+      showTabNoticeBlock({ text: 'Saved.', action: { label: 'Undo', run: async () => { await saveProfile(before) } } })
+    } catch (error) {
+      showTabErrorNoticeBlock('Could not save', error)
     }
-  }
+  }, [profile, saveProfile])
 
-  return { profileNameInput, setProfileNameInput, profileSymbolInput, setProfileSymbolInput, profileMemoriesInput, setProfileMemoriesInput, profileMemoriesEditorRef, profileDirty, setProfileDirty, busyProfileSave, onSaveProfile, onReloadProfile }
+  const saveName = () => {
+    const next = name.trim()
+    // An empty name is not kept; the old one comes back.
+    if (!next) setName(own.name)
+    else if (next !== profile.name) void save({ name: next })
+  }
+  const saveSymbol = () => { if (symbol.trim() !== own.symbol) void save({ symbol: symbol.trim() }) }
+  const saveMemories = (memories: string[]) => {
+    const next = memories.map(line => line.trim()).filter(Boolean)
+    if (JSON.stringify(next) !== JSON.stringify(profile.memories)) void save({ memories: next })
+  }
+  return { profile, shown, name, setName, saveName, symbol, setSymbol, saveSymbol, saveMemories }
 }

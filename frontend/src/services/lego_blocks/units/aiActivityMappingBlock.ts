@@ -98,8 +98,13 @@ export function writeAiActivityMappingBlock(next: AiActivityMappingSettings): Ai
   const normalized = sanitizeSettings(next)
   cached = normalized
   setJsonStorageItem(STORAGE_KEYS.aiActivityProjectMapping, normalized)
-  for (const cb of listeners) cb()
+  tellAiActivityMappingBlock()
   return normalized
+}
+
+/** Says that sessions belong to other projects now: a rule changed, or the projects themselves. */
+export function tellAiActivityMappingBlock(): void {
+  for (const cb of listeners) cb()
 }
 
 /** Subscribe to mapping changes (same-renderer). Returns an unsubscribe fn. */
@@ -140,6 +145,8 @@ export function explainCanonicalProjectBlock(
   settings?: AiActivityMappingSettings,
 ): ProjectAttributionBlock {
   const snapshot = settings ?? readAiActivityMappingBlock()
+  // Once, not for each rule: this runs for every session on record.
+  let lower: string[] | null = null
   // Explicit user rules win — a deliberate override beats any automatic map.
   for (const rule of snapshot.rules) {
     if (!rule.enabled) continue
@@ -147,10 +154,8 @@ export function explainCanonicalProjectBlock(
       if (rawProject === rule.match) return { canonical: rule.output, source: 'rule', via: rule.match }
     } else {
       const needle = rule.match.toLowerCase()
-      const hit =
-        rawProject.toLowerCase().includes(needle) ||
-        (path != null && path.toLowerCase().includes(needle)) ||
-        (cwd != null && cwd.toLowerCase().includes(needle))
+      lower ??= [rawProject, path ?? '', cwd ?? ''].map(text => text.toLowerCase())
+      const hit = lower.some(text => text.includes(needle))
       if (hit) return { canonical: rule.output, source: 'rule', via: rule.match }
     }
   }

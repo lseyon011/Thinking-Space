@@ -6,7 +6,8 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { SheetCloseButtonBlock, SheetFrameBlock } from '@/components/lego_blocks/units/SheetFrameBlock'
 import type { ModelSpec, ModelValues } from '../../../services/lego_blocks/units/modelDiagramFormatBlock'
 import type { MethodSpec, MethodValues } from '../../../services/lego_blocks/units/methodDiagramFormatBlock'
-import type { ModelDiagramHandleBlock, ModelDiagramSelectionBlock, ModelDiagramTrainingPropsBlock } from '../../../services/lego_blocks/integrations/modelDiagramMountBlock'
+import type { ModelDiagramHandleBlock, ModelDiagramSelectionBlock } from '../../../services/lego_blocks/integrations/modelDiagramMountBlock'
+import type { ModelDiagramTrainingPropsBlock } from '../../../services/lego_blocks/units/modelDiagramTrainingRowBlock'
 
 export interface ModelDiagramBlockProps {
   /** A model, or a training method. */
@@ -94,7 +95,7 @@ export default function ModelDiagramBlock(props: ModelDiagramBlockProps) {
         <SheetFrameBlock sheetKey="model-diagram-detail" defaultWidth={760} minWidth={440} onClose={closeDetail} ariaLabel={props.detail.title}>
           <header className="shrink-0 border-b border-border/40 px-8 pb-5 pt-3 sm:px-14">
             <div className="-mx-1.5 flex min-h-8 items-center justify-end"><SheetCloseButtonBlock onClose={closeDetail} className="shrink-0 hover:bg-muted" /></div>
-            <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
+            <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-label leading-4 text-muted-foreground">
               <span aria-hidden className="h-2.5 w-2.5 rounded-[3px] bg-primary/70 ring-1 ring-foreground/15" />
               <span>{props.detail.kind}</span>
             </div>

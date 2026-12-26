@@ -46,10 +46,16 @@ function newRequestIdBlock(): string {
   return `cli-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 }
 
+const NO_HOLDS_MS = 60_000
+
 export class ClaudeCliProviderBlock implements IntelligenceProvider {
   readonly id = 'claude-cli' as const
 
   private probeCache: { available: boolean; version: string | null } | null = null
+  /** Until when a no holds: Claude Code may be installed, or be done with its update, while the app is open. */
+  private noUntil = 0
+  /** The question on its way: Home asks once for every sitting it shows, all in the same moment. */
+  private probing: Promise<{ available: boolean; version: string | null }> | null = null
 
   isConfigured(): boolean {
     // Presence of the electron bridge implies we can attempt the shell-out.
@@ -68,8 +74,10 @@ export class ClaudeCliProviderBlock implements IntelligenceProvider {
         reason: 'Claude Code CLI is only available inside the Thinking Space desktop app',
       }
     }
-    if (!this.probeCache || force) {
-      this.probeCache = await api.claudeCliProbe()
+    if (!this.probeCache || force || (!this.probeCache.available && Date.now() > this.noUntil)) {
+      this.probing ??= api.claudeCliProbe().finally(() => { this.probing = null })
+      this.probeCache = await this.probing
+      this.noUntil = Date.now() + NO_HOLDS_MS
     }
     if (!this.probeCache.available) {
       return {
@@ -97,10 +105,11 @@ export class ClaudeCliProviderBlock implements IntelligenceProvider {
       throw new Error('claude-cli: bridge not available (running outside Electron?)')
     }
     const requestId = newRequestIdBlock()
-    // Wall-clock budget — `claude -p` can be slow to warm up. 60s is plenty
-    // for the digest/title-shaped inputs this provider is designed for.
-    const timeoutMs = 60_000
+    // `claude -p` can be slow to warm up; a minute is plenty for a digest or a title. Who asks about
+    // more (a whole earnings call) says how long: stopped at a minute, it would be paid for in vain.
+    const timeoutMs = request.timeoutMs ?? 60_000
 
+    signal.throwIfAborted()
     signal.addEventListener('abort', () => {
       if (typeof api.claudeCliCancel === 'function') void api.claudeCliCancel(requestId)
     }, { once: true })
@@ -114,7 +123,13 @@ export class ClaudeCliProviderBlock implements IntelligenceProvider {
     })
     const latencyMs = result.latencyMs ?? (performance.now() - started)
     if (!result.ok || typeof result.content !== 'string') {
-      throw new Error(`claude-cli: ${result.error ?? 'unknown error'}`)
+      // Stopped by the person, or by a time limit: not a fault of Claude Code
+      signal.throwIfAborted()
+      if (result.error?.startsWith('timeout')) throw new DOMException(result.error, 'TimeoutError')
+      throw Object.assign(new Error(`claude-cli: ${result.error ?? 'unknown error'}`), {
+        ...(result.httpStatus ? { httpStatus: result.httpStatus } : {}),
+        ...(result.isAboutQuestion ? { isAboutQuestion: true } : {}),
+      })
     }
 
     return {

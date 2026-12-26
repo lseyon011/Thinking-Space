@@ -10,6 +10,7 @@
 // bundler, so every module runs exactly as it was published.
 
 import { init as readLexer, parse as readImports } from 'es-module-lexer'
+import { pageFileMimeBlock as mimeOf } from '@/services/lego_blocks/units/pageFileMimeBlock'
 
 export interface DrawingPackageFile { name: string; version: string; path: string }
 export interface DrawingPackSource {
@@ -28,6 +29,8 @@ export interface DrawingPackResult {
   packages: string[]
   /** What stayed outside or is worth knowing. */
   notes: string[]
+  /** Every address the page loads that stayed outside, as the page wrote it. */
+  outside: string[]
 }
 
 type Place = { kind: 'local'; path: string } | ({ kind: 'package' } & DrawingPackageFile)
@@ -35,12 +38,6 @@ type Place = { kind: 'local'; path: string } | ({ kind: 'package' } & DrawingPac
 const DATA_FILE = 'data.json'
 const MARK = '<~kit~'
 const text = (b: Uint8Array) => new TextDecoder().decode(b)
-const MIME: Record<string, string> = {
-  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', avif: 'image/avif', svg: 'image/svg+xml', ico: 'image/x-icon',
-  woff2: 'font/woff2', woff: 'font/woff', ttf: 'font/ttf', otf: 'font/otf', json: 'application/json', csv: 'text/csv', txt: 'text/plain', css: 'text/css', js: 'text/javascript', mjs: 'text/javascript',
-  glb: 'model/gltf-binary', gltf: 'model/gltf+json', wasm: 'application/wasm', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', mp4: 'video/mp4', webm: 'video/webm',
-}
-const mimeOf = (path: string) => MIME[path.split('.').pop()!.toLowerCase()] ?? 'application/octet-stream'
 const dataUrl = (path: string, bytes: Uint8Array) => {
   let s = ''
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
@@ -67,6 +64,11 @@ export function drawingPackageOfUrlBlock(url: string): { name: string; version: 
 const idOf = (p: Place) => (p.kind === 'local' ? `page/${p.path}` : `${p.name}@${p.version}/${p.path}`)
 /** Keep text from closing the <script> it is put in. Fine in JavaScript strings, which is where it happens. */
 const safeScript = (s: string) => s.replace(/<\/script/gi, (m) => `<\\/${m.slice(2)}`)
+/** The sha256 of a component's script, as hex: what `check` and `update --page` compare. */
+export async function drawingComponentShaBlock(bytes: Uint8Array): Promise<string> {
+  const d = await crypto.subtle.digest('SHA-256', bytes as BufferSource)
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
 const attr = (tag: string, name: string): string | null => { const m = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i').exec(tag); return m ? (m[1] ?? m[2] ?? m[3]) : null }
 const hasAttr = (tag: string, name: string) => new RegExp(`\\s${name}(?=[\\s=>]|$)`, 'i').test(tag)
 
@@ -87,7 +89,7 @@ const m=document.createElement('script');m.type='importmap';m.textContent=JSON.s
 
 export async function packDrawingBlock(o: DrawingPackSource): Promise<DrawingPackResult> {
   await readLexer
-  const notes: string[] = [], packages = new Set<string>(), modules = new Map<string, string>()
+  const notes: string[] = [], packages = new Set<string>(), modules = new Map<string, string>(), outside = new Set<string>()
   const sizes = new Map<string, number>(), count = (name: string, n: number) => { sizes.set(name, (sizes.get(name) ?? 0) + n) }
   const note = (s: string) => { if (!notes.includes(s)) notes.push(s) }
   const usesData = o.html.includes('__DATA__') ? await o.readLocal(DATA_FILE) : null
@@ -142,9 +144,9 @@ export async function packDrawingBlock(o: DrawingPackSource): Promise<DrawingPac
   const rewriteImports = async (code: string, from: Place): Promise<string> => {
     let out = '', last = 0
     for (const i of readImports(code)[0]) {
-      if (i.n === undefined) { if (i.d >= 0) note('A module is imported by a name worked out while the page runs; that one is not inside the file.'); continue }
+      if (i.n === undefined) { if (i.d >= 0) { outside.add('a module named while the page runs'); note('A module is imported by a name worked out while the page runs; that one is not inside the file.') } continue }
       const place = placeOf(i.n, from)
-      if (!place) { if (isUrl(i.n) && !/^(data|blob):/.test(i.n)) note(`${i.n} is not an npm address, so it stays outside and needs the network. A jsDelivr npm link can be packed.`); continue }
+      if (!place) { if (isUrl(i.n) && !/^(data|blob):/.test(i.n)) { outside.add(i.n); note(`${i.n} is not an npm address, so it stays outside and needs the network. A jsDelivr npm link can be packed.`) } continue }
       const id = await addModule(place, i.n)
       // a dynamic import's span holds the quotes, a static one's does not
       out += code.slice(last, i.s) + (i.d >= 0 ? JSON.stringify(id) : id); last = i.e
@@ -168,6 +170,7 @@ export async function packDrawingBlock(o: DrawingPackSource): Promise<DrawingPac
   // ---- walk the page's scripts in order, leaving comments alone
   const here: Place = { kind: 'local', path: '' }
   let late = '', hasModules = false
+  const components: string[] = []
   let html = await replaceAsync(o.html, /<!--[\s\S]*?-->|<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi, async (m) => {
     if (m[0].startsWith('<!--')) return m[0]
     const open = m[0].slice(0, m[0].indexOf('>')), type = (attr(open, 'type') ?? '').toLowerCase(), src = attr(open, 'src')
@@ -176,7 +179,7 @@ export async function packDrawingBlock(o: DrawingPackSource): Promise<DrawingPac
       hasModules = true
       if (!src) return `<script type="module">${safeScript(await fillFiles(await rewriteImports(m[2], here)))}</script>`
       const place = isUrl(src) ? placeOfUrl(src) : ({ kind: 'local', path: join('', src) } as Place)
-      if (!place) { note(`${src} stays outside and needs the network.`); return m[0] }
+      if (!place) { outside.add(src); note(`${src} stays outside and needs the network.`); return m[0] }
       return `<script type="module">import ${JSON.stringify(await addModule(place, src))}</script>`
     }
     if (type && !/javascript|ecmascript/.test(type)) return m[0]
@@ -189,9 +192,13 @@ export async function packDrawingBlock(o: DrawingPackSource): Promise<DrawingPac
     // as build.py did: a CDN link or a neighbour, either way the copy kept in shared/ if there is one
     body ??= await o.readLocal(`../shared/${file}`)
     if (!body && isUrl(src)) { const place = placeOfUrl(src); if (place) body = (await readPlace(place))!.bytes }
-    if (!body) { note(`${src} is not beside the page and is not an npm link, so it stays outside.`); return m[0] }
+    if (!body) { outside.add(src); note(`${src} is not beside the page and is not an npm link, so it stays outside.`); return m[0] }
     count(file, body.length)
-    const inline = `<script>\n${safeScript(text(body))}\n</script>`
+    // a component of the drawing kit keeps its name, its users and its fingerprint, so it can be found and swapped in the finished page
+    const component = attr(open, 'data-drawing-component')
+    const label = component ? ` data-drawing-component="${component}" data-drawing-for="${attr(open, 'data-drawing-for') ?? 'page'}" data-sha256="${await drawingComponentShaBlock(body)}"` : ''
+    if (component) components.push(component)
+    const inline = `<script${label}>\n${safeScript(text(body))}\n</script>`
     if (hasAttr(open, 'defer')) { late += inline + '\n'; return '' }
     return inline
   })
@@ -209,6 +216,7 @@ export async function packDrawingBlock(o: DrawingPackSource): Promise<DrawingPac
     const place = isUrl(url) ? placeOfUrl(url) : ({ kind: 'local', path: join('', url) } as Place)
     const got = place && (await readPlace(place))
     if (!got) {
+      outside.add(url)
       if (/fonts\.googleapis\.com/.test(url)) note('Google Fonts stay outside: offline the page uses the next font in its list. To carry a font inside, link its npm package, like https://cdn.jsdelivr.net/npm/@fontsource/ibm-plex-sans@5.2.8/latin-400.css')
       else note(`${url} ${isUrl(url) ? 'stays outside and needs the network' : 'is named by the page but is not beside it'}.`)
       return tag
@@ -229,10 +237,12 @@ export async function packDrawingBlock(o: DrawingPackSource): Promise<DrawingPac
     html = last < 0 ? dataTag + html : html.slice(0, last) + dataTag + html.slice(last)
   }
   if (!/<html[\s>]|<!doctype/i.test(o.html)) html = wrap(html)
+  if (components.length) html = html.replace(/^(\s*<!doctype[^>]*>)?/i, (d) => `${d}\n<!-- drawing kit components: ${components.join(', ')} -->`)
+  if (components.length) note(`Components inside: ${components.join(', ')}.`)
   if (usesData) count(DATA_FILE, usesData.length)
   const whole = new TextEncoder().encode(html).length, parts = [...sizes].map(([name, bytes]) => ({ name, bytes }))
   parts.push({ name: 'the page itself', bytes: Math.max(0, whole - parts.reduce((a, p) => a + p.bytes, 0)) })
-  return { html, parts, packages: [...packages], notes }
+  return { html, parts, packages: [...packages], notes, outside: [...outside] }
 }
 
 /**

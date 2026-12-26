@@ -1,16 +1,29 @@
 import { getVaultFS } from '@/services/lego_blocks/integrations/fsBlock'
+import { isCertainlyMissingBlock, listIfThereBlock, readIfThereBlock } from '@/services/lego_blocks/integrations/readIfThereBlock'
+import { contentHashBlock } from '@/services/lego_blocks/units/contentHashBlock'
+import { csvCellBlock } from '@/services/lego_blocks/units/csvLineBlock'
 import { decodeDelimitedTableBlock } from '@/services/lego_blocks/units/csvTableCodecBlock'
+import { decodeListCellBlock, encodeListCellBlock } from '@/services/lego_blocks/units/listCellBlock'
+import { formatTabDayBlock } from '@/services/lego_blocks/units/tabFormatBlock'
 import {
   coerceTabFieldBlock,
   createTabRecordIdBlock,
   decodeTabRecordBlock,
   encodeTabRecordBlock,
+  fieldNameProblemBlock,
   isTabNameBlock,
-  TAB_RESERVED_FIELD_NAMES_BLOCK,
+  isTabRecordIdBlock,
+  isUnreadBlock,
+  slugifyTabTitleBlock,
+  type TabFieldNamesBlock,
   type TabFieldsBlock,
   type TabRecordBlock,
   type TabValuesBlock,
 } from '@/services/lego_blocks/units/tabRecordCodecBlock'
+import { writeCheckedBlock } from '@/services/lego_blocks/integrations/writeCheckedBlock'
+import { keepWrittenFrontmatterBlock } from '@/services/lego_blocks/units/frontmatterKeepWrittenBlock'
+import { VaultFileChangedError } from '@/services/lego_blocks/units/vaultFileChangedBlock'
+import { announceTabWriteBlock, inTurnBlock, onTabWriteBlock, resetTabWriteTurnsBlock } from '@/services/lego_blocks/units/tabWritesBlock'
 
 // Where a personal tab keeps what the person gives it: plain files in the
 // vault. The shapes below are the ones F9 and si-research arrived at; which
@@ -48,36 +61,8 @@ export interface TabUnreadableFileBlock {
 
 // ── shared plumbing ──
 
-const writeChains = new Map<string, Promise<unknown>>()
-
-/** Run `work` after every earlier write to `path` has finished. */
-function inTurn<T>(path: string, work: () => Promise<T>): Promise<T> {
-  const next = (writeChains.get(path) ?? Promise.resolve()).then(work, work)
-  const settled = next.catch(() => undefined)
-  writeChains.set(path, settled)
-  void settled.then(() => {
-    if (writeChains.get(path) === settled) writeChains.delete(path)
-  })
-  return next
-}
-
-const changeListeners = new Set<(tab: string) => void>()
-
-/** Told the tab id after any write made through this file. */
-export function onTabDataChangedOrch(listener: (tab: string) => void): () => void {
-  changeListeners.add(listener)
-  return () => { changeListeners.delete(listener) }
-}
-
-function announce(tab: string): void {
-  for (const listener of [...changeListeners]) {
-    try {
-      listener(tab)
-    } catch (error) {
-      console.warn('[tabData] a change listener failed', error)
-    }
-  }
-}
+/** Told the tab id after any write made for a tab. */
+export const onTabDataChangedOrch = onTabWriteBlock
 
 function assertTabName(kind: string, value: string): void {
   if (!isTabNameBlock(value)) {
@@ -87,8 +72,8 @@ function assertTabName(kind: string, value: string): void {
 
 function assertFieldNames(fields: TabFieldsBlock): void {
   for (const name of Object.keys(fields)) {
-    if (TAB_RESERVED_FIELD_NAMES_BLOCK.includes(name)) throw new Error(`"${name}" is a name every item already has; pick another field name.`)
-    if (!/^[a-z][a-z0-9_]{0,39}$/.test(name)) throw new Error(`Field "${name}" must be lowercase letters, digits and underscores.`)
+    const problem = fieldNameProblemBlock(name)
+    if (problem) throw new Error(problem)
   }
 }
 
@@ -110,13 +95,36 @@ async function ensureFolder(path: string): Promise<void> {
   madeFolders.add(path)
 }
 
-async function writeVerified(path: string, text: string): Promise<void> {
-  const fs = getVaultFS()
-  await fs.write(path, text)
-  if ((await fs.read(path)) !== text) throw new Error(`"${path}" did not save correctly.`)
+const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+const unreadError = (what: string, error: unknown) => new Error(`The ${what} cannot be read, so nothing was changed (${reasonOf(error)}).`)
+
+/**
+ * Write a file again with a change made to it. `change` gets the text there now, null when there
+ * is no file. It is asked again when something else wrote the file meanwhile (another profile's
+ * window, an agent, Obsidian), so its answer must rest on that text alone.
+ */
+async function rewriteFile(what: string, path: string, change: (now: string | null) => string): Promise<void> {
+  await inTurnBlock(path, async () => {
+    await ensureFolder(path.split('/').slice(0, -1).join('/'))
+    await untilWritten(path, async () => {
+      const now = await readIfThereBlock(getVaultFS(), path).catch((error: unknown) => { throw unreadError(what, error) })
+      await writeCheckedBlock(path, change(now), now)
+    })
+  })
 }
 
-const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+/** Reads, changes and writes again while something else writes the file in between: a phone's words that came in that moment were gone (2026-12-25). */
+async function untilWritten<T>(path: string, readAndWrite: () => Promise<T>): Promise<T> {
+  for (let tries = 0; tries < 5; tries += 1) {
+    try {
+      return await readAndWrite()
+    } catch (error) {
+      // A new file that something else made first is refused in other words.
+      if ((error as { code?: string } | null)?.code !== 'VAULT_FILE_CHANGED' && !(error instanceof Error && /already exists/i.test(error.message))) throw error
+    }
+  }
+  throw new Error(`"${path}" is being changed by something else. Nothing was saved.`)
+}
 
 // ── records: one note per item ──
 
@@ -141,7 +149,7 @@ export interface TabRecordsLoadBlock<F extends TabFieldsBlock> {
 export function defineTabCollectionOrch<F extends TabFieldsBlock>(def: {
   tab: string
   name: string
-  fields: F
+  fields: F & TabFieldNamesBlock<F>
   /** Keep the notes in this vault folder instead of `personal-tabs/<tab>/<name>`. */
   folder?: string
 }): TabCollectionBlock<F> {
@@ -172,22 +180,27 @@ const recordFileCache = new Map<string, CachedRecordFile>()
 /** Every item in the collection, newest change first, and the files that could not be read. */
 export async function loadTabRecordsOrch<F extends TabFieldsBlock>(collection: TabCollectionBlock<F>): Promise<TabRecordsLoadBlock<F>> {
   const fs = getVaultFS()
-  if (!(await fs.exists(collection.folder).catch(() => false))) return { records: [], unreadable: [] }
+  // Throws when the folder is there and cannot be reached: an empty list would say that nothing was ever put in.
+  const listed = await listIfThereBlock(fs, collection.folder)
 
   const records: TabRecordBlock<F>[] = []
   const unreadable: TabUnreadableFileBlock[] = []
 
   if (collection.layout === 'folder') {
     // Each thing is a folder holding its own note. A folder without that note is not a thing (yet): skipped, not an error.
-    const { folders } = await fs.list(collection.folder)
-    await Promise.all(folders.filter(name => isTabNameBlock(name)).map(async (id) => {
+    await Promise.all(listed.folders.filter(isTabRecordIdBlock).map(async (id) => {
       const path = recordPath(collection, id)
-      if (!(await fs.exists(path).catch(() => false))) return
       try {
-        records.push(decodeTabRecordBlock(collection.fields, await fs.read(path), { path, id }).record)
+        const text = await readIfThereBlock(fs, path)
+        if (text !== null) records.push(decodeTabRecordBlock(collection.fields, text, { path, id }).record)
       } catch (error) {
         unreadable.push({ path, reason: reasonOf(error) })
       }
+    }))
+    // One named by hand has its note all the same: said, or it would seem never to have been written.
+    await Promise.all(listed.folders.filter(name => !isTabRecordIdBlock(name) && !name.startsWith('_') && !name.startsWith('.')).map(async (name) => {
+      const path = `${collection.folder}/${name}/${name}.md`
+      if (await fs.exists(path).catch(() => false)) unreadable.push({ path, reason: `Its folder and its note need a name of lowercase letters, digits and dashes, such as "${slugifyTabTitleBlock(name)}".` })
     }))
     records.sort((a, b) => a.title.localeCompare(b.title))
     unreadable.sort((a, b) => a.path.localeCompare(b.path))
@@ -197,7 +210,7 @@ export async function loadTabRecordsOrch<F extends TabFieldsBlock>(collection: T
   // With modification times, a file that has not changed is not read again.
   let stats: Array<{ name: string; mtimeMs: number; size: number }> | null = null
   if (fs.listFileStats) stats = await fs.listFileStats(collection.folder).catch(() => null)
-  const names = stats ? stats.map(stat => stat.name) : (await fs.list(collection.folder)).files
+  const names = stats ? stats.map(stat => stat.name) : listed.files
   const statByName = new Map((stats ?? []).map(stat => [stat.name, stat]))
 
   await Promise.all(names.filter(name => name.endsWith('.md')).map(async (name) => {
@@ -209,8 +222,16 @@ export async function loadTabRecordsOrch<F extends TabFieldsBlock>(collection: T
       else unreadable.push({ path, reason: cached.reason ?? 'unreadable' })
       return
     }
+    let text: string
     try {
-      const { record } = decodeTabRecordBlock(collection.fields, await fs.read(path), { path, id: name.slice(0, -3) })
+      text = await fs.read(path)
+    } catch (error) {
+      // Nothing about the file itself, so not remembered: the next look reads it again.
+      unreadable.push({ path, reason: reasonOf(error) })
+      return
+    }
+    try {
+      const { record } = decodeTabRecordBlock(collection.fields, text, { path, id: name.slice(0, -3) })
       records.push(record)
       if (stat) recordFileCache.set(path, { mtimeMs: stat.mtimeMs, size: stat.size, record: record as TabRecordBlock<TabFieldsBlock> })
     } catch (error) {
@@ -243,9 +264,9 @@ export async function addTabRecordOrch<F extends TabFieldsBlock>(
   const path = recordPath(collection, id)
   if (collection.layout === 'folder') await ensureFolder(`${collection.folder}/${id}`)
   const record = { ...fieldValues, id, title, body: values.body ?? '', path, created: now, updated: now, setAside: false, extra: {} } as TabRecordBlock<F>
-  await inTurn(path, () => writeVerified(path, encodeTabRecordBlock({ fields: collection.fields, marker: markerOf(collection), record })))
+  await inTurnBlock(path, () => writeCheckedBlock(path, encodeTabRecordBlock({ fields: collection.fields, marker: markerOf(collection), record }), null))
   recordFileCache.delete(path)
-  announce(collection.tab)
+  announceTabWriteBlock(collection.tab)
   return record
 }
 
@@ -260,12 +281,14 @@ export async function updateTabRecordOrch<F extends TabFieldsBlock>(
   patch: TabRecordPatchBlock<F> | ((current: TabRecordBlock<F>) => TabRecordPatchBlock<F>),
 ): Promise<TabRecordBlock<F>> {
   const path = recordPath(collection, id)
-  const next = await inTurn(path, async () => {
+  const next = await inTurnBlock(path, () => untilWritten(path, async () => {
     const fs = getVaultFS()
-    if (!(await fs.exists(path).catch(() => false))) throw new Error('This item no longer exists. It may have been removed on another device.')
+    if (await isCertainlyMissingBlock(fs, path)) throw new Error('This item no longer exists. It may have been removed on another device.')
+    let was: string
     let decoded
     try {
-      decoded = decodeTabRecordBlock(collection.fields, await fs.read(path), { path, id })
+      was = await fs.read(path)
+      decoded = decodeTabRecordBlock(collection.fields, was, { path, id })
     } catch (error) {
       throw new Error(`This item's file cannot be read, so nothing was changed (${reasonOf(error)}).`)
     }
@@ -286,16 +309,17 @@ export async function updateTabRecordOrch<F extends TabFieldsBlock>(
     merged.updated = new Date().toISOString()
     if (!merged.created) merged.created = merged.updated
     const record = merged as TabRecordBlock<F>
-    await writeVerified(path, encodeTabRecordBlock({
+    await writeCheckedBlock(path, keepWrittenFrontmatterBlock(was, encodeTabRecordBlock({
       fields: collection.fields,
       marker: markerOf(collection),
       record,
       previousFrontmatter: decoded.frontmatter,
-    }))
+      changed: Object.keys(change).filter(name => (change as Record<string, unknown>)[name] !== undefined),
+    })), was)
     return record
-  })
+  }))
   recordFileCache.delete(path)
-  announce(collection.tab)
+  announceTabWriteBlock(collection.tab)
   return next
 }
 
@@ -304,10 +328,20 @@ export interface TabRemovalBlock<T> {
   restore: () => Promise<T>
 }
 
-async function moveFile(from: string, to: string): Promise<void> {
+/** `keepsBoth`: with a copy that could not be checked the original is only left where it is. Else that is an error. */
+async function moveFile(from: string, to: string, keepsBoth = false): Promise<void> {
   const fs = getVaultFS()
-  const text = await fs.read(from)
-  await writeVerified(to, text)
+  // One left there by a move that was cut off is written over
+  const isChecked = await untilWritten(to, async () => {
+    const text = await fs.read(from)
+    const isRight = await writeCheckedBlock(to, text, await readIfThereBlock(fs, to))
+    if (isRight && await fs.read(from) !== text) throw new VaultFileChangedError(from)
+    return isRight
+  })
+  if (!isChecked) {
+    if (keepsBoth) return
+    throw new Error('Its copy could not be read back, so it was left where it is.')
+  }
   await fs.delete(from)
 }
 
@@ -322,17 +356,17 @@ export async function removeTabRecordOrch<F extends TabFieldsBlock>(
   const path = recordPath(collection, id)
   const removedFolder = `${collection.folder}/${REMOVED_FOLDER}`
   const removedPath = `${removedFolder}/${id}.md`
-  await inTurn(path, async () => {
+  await inTurnBlock(path, async () => {
     await ensureFolder(removedFolder)
     await moveFile(path, removedPath)
   })
   recordFileCache.delete(path)
-  announce(collection.tab)
+  announceTabWriteBlock(collection.tab)
   return {
     restore: async () => {
-      await inTurn(path, () => moveFile(removedPath, path))
+      await inTurnBlock(path, () => moveFile(removedPath, path, true))
       recordFileCache.delete(path)
-      announce(collection.tab)
+      announceTabWriteBlock(collection.tab)
       const fs = getVaultFS()
       return decodeTabRecordBlock(collection.fields, await fs.read(path), { path, id }).record
     },
@@ -362,7 +396,7 @@ export interface TabLogLoadBlock<F extends TabFieldsBlock> {
 export function defineTabLogOrch<F extends TabFieldsBlock>(def: {
   tab: string
   name: string
-  columns: F
+  columns: F & TabFieldNamesBlock<F>
   /**
    * The column that names a row, such as `day`. With it, adding a row for a
    * day that already has one replaces it, so there is never more than one row
@@ -396,23 +430,51 @@ function parseLog(text: string): RawLog {
   const cells = decodeDelimitedTableBlock(text, ',').sheets[0].rows.map(row => row.map(cell => String(cell.value ?? '')))
   const header = (cells[0] ?? []).map(name => name.trim())
   if (!header.includes('id')) throw new Error('The file has no "id" column.')
+  // Cells under no heading, or under a heading used twice, get one of their own: the next write keeps them.
+  const width = cells.reduce((most, row) => row.reduce((last, value, index) => (value !== '' ? Math.max(last, index + 1) : last), most), header.length)
+  for (let index = 0; index < width; index += 1) {
+    if (!header[index] || header.indexOf(header[index]) < index) {
+      let name = `column_${index + 1}`
+      while (header.includes(name)) name += '_'
+      header[index] = name
+    }
+  }
   const rows = cells.slice(1)
     .filter(row => row.some(value => value !== ''))
     .map(row => Object.fromEntries(header.map((name, index) => [name, row[index] ?? ''])))
+  nameRows(rows)
   return { header, rows }
 }
 
-const csvCell = (value: string): string => (/[",\n\r]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value)
+/**
+ * A row written by hand has no id, and one copied in a spreadsheet has another's: a change would go to the first row
+ * with it. Such a row is named by what it holds, so that it has the same id at every reading; the next write keeps it.
+ */
+function nameRows(rows: RawLog['rows']): void {
+  const taken = new Set<string>()
+  const unnamed = rows.filter((row) => {
+    if (!row.id || taken.has(row.id)) return true
+    taken.add(row.id)
+    return false
+  })
+  for (const row of unnamed) {
+    const base = `row-${contentHashBlock(JSON.stringify(row))}`
+    let id = base
+    for (let next = 2; taken.has(id); next += 1) id = `${base}-${next}`
+    taken.add(id)
+    row.id = id
+  }
+}
 
 function stringifyLog(log: RawLog): string {
   return `${[log.header, ...log.rows.map(row => log.header.map(name => row[name] ?? ''))]
-    .map(row => row.map(csvCell).join(','))
+    .map(row => row.map(csvCellBlock).join(','))
     .join('\n')}\n`
 }
 
 function cellOf(value: unknown): string {
   if (value === null || value === undefined) return ''
-  if (Array.isArray(value)) return value.join('; ')
+  if (Array.isArray(value)) return encodeListCellBlock(value.map(String))
   return String(value)
 }
 
@@ -420,24 +482,35 @@ function rowOf<F extends TabFieldsBlock>(log: TabLogBlock<F>, raw: Record<string
   const out: Record<string, unknown> = { id: raw.id }
   for (const [name, field] of Object.entries(log.columns)) {
     const text = raw[name] ?? ''
-    out[name] = coerceTabFieldBlock(field, field.kind === 'list' ? text.split(';').map(item => item.trim()).filter(Boolean) : text)
+    out[name] = coerceTabFieldBlock(field, field.kind === 'list' ? decodeListCellBlock(text) : text)
   }
   return out as TabLogRowBlock<F>
 }
 
-async function readLog<F extends TabFieldsBlock>(log: TabLogBlock<F>): Promise<RawLog> {
-  const fs = getVaultFS()
-  if (!(await fs.exists(log.path).catch(() => false))) return { header: ['id', ...Object.keys(log.columns)], rows: [] }
-  const raw = parseLog(await fs.read(log.path))
+function logFrom<F extends TabFieldsBlock>(log: TabLogBlock<F>, text: string | null): RawLog {
+  if (text === null) return { header: ['id', ...Object.keys(log.columns)], rows: [] }
+  const raw = parseLog(text)
   // A column added to the tab later joins the file on its next write.
   for (const name of Object.keys(log.columns)) if (!raw.header.includes(name)) raw.header.push(name)
   return raw
 }
 
-/** Every row, in the file's order (oldest first), or the file reported as unreadable. */
+/** Days and numbers no reader understands, as a spreadsheet leaves them ("12/1/26", "1,234.50"): a total is without them, so they are said. */
+function unreadCellsOf<F extends TabFieldsBlock>(log: TabLogBlock<F>, rows: RawLog['rows']): string | null {
+  const unread = Object.entries(log.columns)
+    .filter(([, field]) => field.kind === 'date' || field.kind === 'number')
+    .flatMap(([name, field]) => rows.filter(row => isUnreadBlock(field, row[name]?.trim())).map(row => ({ name, field, text: row[name] })))
+  if (unread.length === 0) return null
+  const [{ name, field, text }] = unread
+  return `${name} "${text}" should be like ${field.kind === 'date' ? '2026-12-01' : '1234.5'}${unread.length > 1 ? ` (${unread.length} such values)` : ''}`
+}
+
+/** Every row, in the file's order (oldest first). The file is reported as unreadable when it is, or when days or numbers in it are. */
 export async function loadTabLogOrch<F extends TabFieldsBlock>(log: TabLogBlock<F>): Promise<TabLogLoadBlock<F>> {
   try {
-    return { rows: (await readLog(log)).rows.map(raw => rowOf(log, raw)), unreadable: [] }
+    const { rows } = logFrom(log, await readIfThereBlock(getVaultFS(), log.path))
+    const unread = unreadCellsOf(log, rows)
+    return { rows: rows.map(raw => rowOf(log, raw)), unreadable: unread ? [{ path: log.path, reason: unread }] : [] }
   } catch (error) {
     return { rows: [], unreadable: [{ path: log.path, reason: reasonOf(error) }] }
   }
@@ -449,46 +522,57 @@ export async function loadTabLogRowsOrch<F extends TabFieldsBlock>(log: TabLogBl
 }
 
 async function changeLog<F extends TabFieldsBlock, T>(log: TabLogBlock<F>, change: (raw: RawLog) => T): Promise<T> {
-  const result = await inTurn(log.path, async () => {
-    await ensureFolder(log.path.split('/').slice(0, -1).join('/'))
+  let result: T | undefined
+  await rewriteFile('log\'s file', log.path, (now) => {
     let raw: RawLog
     try {
-      raw = await readLog(log)
+      raw = logFrom(log, now)
     } catch (error) {
-      throw new Error(`The log's file cannot be read, so nothing was changed (${reasonOf(error)}).`)
+      throw unreadError('log\'s file', error)
     }
-    const out = change(raw)
-    await writeVerified(log.path, stringifyLog(raw))
-    return out
+    result = change(raw)
+    return stringifyLog(raw)
   })
-  announce(log.tab)
-  return result
+  announceTabWriteBlock(log.tab)
+  return result as T
 }
 
 /** Add a row at the end. In a log with a `key`, a row with the same key is replaced in place instead. */
 export async function appendTabLogRowOrch<F extends TabFieldsBlock>(log: TabLogBlock<F>, values: Partial<TabValuesBlock<F>>): Promise<TabLogRowBlock<F>> {
-  return changeLog(log, (raw) => {
-    if (log.key) {
-      const keyCell = cellOf(coerceTabFieldBlock(log.columns[log.key], (values as Record<string, unknown>)[log.key]))
-      const existing = keyCell ? raw.rows.find(row => row[log.key as string] === keyCell) : undefined
-      if (existing) {
-        for (const [name, field] of Object.entries(log.columns)) {
-          const value = (values as Record<string, unknown>)[name]
-          if (value !== undefined) existing[name] = cellOf(value === null ? null : coerceTabFieldBlock(field, value))
-        }
-        return rowOf(log, existing)
+  return (await appendTabLogRowsOrch(log, [values]))[0]
+}
+
+/** The same for many rows at once, in one write (a week's forecast, a statement's lines). */
+export async function appendTabLogRowsOrch<F extends TabFieldsBlock>(log: TabLogBlock<F>, rows: Array<Partial<TabValuesBlock<F>>>): Promise<TabLogRowBlock<F>[]> {
+  if (rows.length === 0) return []
+  return changeLog(log, raw => rows.map(values => addToLog(log, raw, values as Record<string, unknown>)))
+}
+
+function addToLog<F extends TabFieldsBlock>(log: TabLogBlock<F>, raw: RawLog, values: Record<string, unknown>): TabLogRowBlock<F> {
+  if (log.key) {
+    const keyCell = cellOf(coerceTabFieldBlock(log.columns[log.key], values[log.key]))
+    const existing = keyCell ? raw.rows.find(row => row[log.key as string] === keyCell) : undefined
+    if (existing) {
+      for (const [name, field] of Object.entries(log.columns)) {
+        const value = values[name]
+        if (value !== undefined) existing[name] = cellOf(value === null ? null : coerceTabFieldBlock(field, value))
       }
+      return rowOf(log, existing)
     }
-    const taken = new Set(raw.rows.map(row => row.id))
-    let id = createTabRecordIdBlock('row')
-    while (taken.has(id)) id = createTabRecordIdBlock('row')
-    const row: Record<string, string> = { id }
-    for (const [name, field] of Object.entries(log.columns)) {
-      row[name] = cellOf(coerceTabFieldBlock(field, (values as Record<string, unknown>)[name]))
-    }
-    raw.rows.push(row)
-    return rowOf(log, row)
-  })
+  }
+  const taken = new Set(raw.rows.map(row => row.id))
+  let id = createTabRecordIdBlock('row')
+  while (taken.has(id)) id = createTabRecordIdBlock('row')
+  const row: Record<string, string> = { id }
+  for (const [name, field] of Object.entries(log.columns)) row[name] = cellOf(coerceTabFieldBlock(field, values[name]))
+  raw.rows.push(row)
+  return rowOf(log, row)
+}
+
+/** In a log with a `key` no second row gets a key that is taken: every reader takes one row a day for granted. */
+function assertKeyIsFree(column: string | undefined, raw: RawLog, row: Record<string, string>): void {
+  const key = column && row[column]
+  if (key && raw.rows.some(entry => entry.id !== row.id && entry[column] === key)) throw new Error(`There is an entry for ${formatTabDayBlock(key) || key} already.`)
 }
 
 /** Change one row, found by its id. */
@@ -500,6 +584,7 @@ export async function updateTabLogRowOrch<F extends TabFieldsBlock>(log: TabLogB
       const field = log.columns[name]
       if (field && value !== undefined) row[name] = cellOf(value === null ? null : coerceTabFieldBlock(field, value))
     }
+    if (log.key && patch[log.key] !== undefined) assertKeyIsFree(log.key, raw, row)
     return rowOf(log, row)
   })
 }
@@ -513,6 +598,7 @@ export async function removeTabLogRowOrch<F extends TabFieldsBlock>(log: TabLogB
   })
   return {
     restore: () => changeLog(log, (raw) => {
+      assertKeyIsFree(log.key, raw, taken.row)
       if (!raw.rows.some(entry => entry.id === id)) raw.rows.splice(Math.min(taken.index, raw.rows.length), 0, taken.row)
       return rowOf(log, taken.row)
     }),
@@ -529,45 +615,52 @@ export async function removeTabLogRowOrch<F extends TabFieldsBlock>(log: TabLogB
 // it: it is set aside.
 
 /** Describe a kind of thing once; pass the result to the records functions and to the three `tabThing…` functions below. */
-export function defineTabThingsOrch<F extends TabFieldsBlock>(def: { tab: string; name: string; fields: F; folder?: string }): TabCollectionBlock<F> {
+export function defineTabThingsOrch<F extends TabFieldsBlock>(def: { tab: string; name: string; fields: F & TabFieldNamesBlock<F>; folder?: string }): TabCollectionBlock<F> {
   return { ...defineTabCollectionOrch(def), layout: 'folder' }
+}
+
+/** The things in use, for code outside a screen (a sync's `things`). The ones set aside are left out. */
+export async function loadTabThingsOrch<F extends TabFieldsBlock>(things: TabCollectionBlock<F>): Promise<TabRecordBlock<F>[]> {
+  return (await loadTabRecordsOrch(things)).records.filter(record => !record.setAside)
 }
 
 /** A thing's own folder. */
 export function tabThingFolderOrch(things: TabCollectionBlock<TabFieldsBlock>, thingId: string): string {
   if (things.layout !== 'folder') throw new Error('Only things (defineTabThingsOrch) have a folder each.')
-  assertTabName('Thing id', thingId)
+  if (!isTabRecordIdBlock(thingId)) throw new Error(`"${thingId}" is not the id of a thing: pass the item's \`id\`.`)
   return `${things.folder}/${thingId}`
 }
 
 /** Set a thing aside, or bring it back. Its folder and everything in it stay exactly as they are. */
 export async function setTabThingAsideOrch<F extends TabFieldsBlock>(things: TabCollectionBlock<F>, thingId: string, aside: boolean): Promise<TabRecordBlock<F>> {
   const path = recordPath(things, thingId)
-  const next = await inTurn(path, async () => {
+  const next = await inTurnBlock(path, () => untilWritten(path, async () => {
     const fs = getVaultFS()
+    let was: string
     let decoded
     try {
-      decoded = decodeTabRecordBlock(things.fields, await fs.read(path), { path, id: thingId })
+      was = await fs.read(path)
+      decoded = decodeTabRecordBlock(things.fields, was, { path, id: thingId })
     } catch (error) {
       throw new Error(`This item's file cannot be read, so nothing was changed (${reasonOf(error)}).`)
     }
     const record = { ...decoded.record, setAside: aside, updated: new Date().toISOString() }
     const { set_aside: _dropped, ...kept } = decoded.frontmatter
-    await writeVerified(path, encodeTabRecordBlock({ fields: things.fields, marker: markerOf(things), record, previousFrontmatter: kept }))
+    await writeCheckedBlock(path, keepWrittenFrontmatterBlock(was, encodeTabRecordBlock({ fields: things.fields, marker: markerOf(things), record, previousFrontmatter: kept })), was)
     return record
-  })
-  announce(things.tab)
+  }))
+  announceTabWriteBlock(things.tab)
   return next
 }
 
 /** A set of notes that belongs to one thing: `<thing>/<name>/<id>.md`. */
-export function tabThingCollectionOrch<F extends TabFieldsBlock>(things: TabCollectionBlock<TabFieldsBlock>, thingId: string, def: { name: string; fields: F }): TabCollectionBlock<F> {
-  return defineTabCollectionOrch({ tab: things.tab, name: def.name, fields: def.fields, folder: `${tabThingFolderOrch(things, thingId)}/${def.name}` })
+export function tabThingCollectionOrch<F extends TabFieldsBlock>(things: TabCollectionBlock<TabFieldsBlock>, thingId: string, def: { name: string; fields: F & TabFieldNamesBlock<F> }): TabCollectionBlock<F> {
+  return defineTabCollectionOrch<F>({ tab: things.tab, name: def.name, fields: def.fields, folder: `${tabThingFolderOrch(things, thingId)}/${def.name}` })
 }
 
 /** A log that belongs to one thing: `<thing>/<name>.csv`. */
-export function tabThingLogOrch<F extends TabFieldsBlock>(things: TabCollectionBlock<TabFieldsBlock>, thingId: string, def: { name: string; columns: F; key?: keyof F & string }): TabLogBlock<F> {
-  return defineTabLogOrch({ tab: things.tab, name: def.name, columns: def.columns, key: def.key, path: `${tabThingFolderOrch(things, thingId)}/${def.name}.csv` })
+export function tabThingLogOrch<F extends TabFieldsBlock>(things: TabCollectionBlock<TabFieldsBlock>, thingId: string, def: { name: string; columns: F & TabFieldNamesBlock<F>; key?: keyof F & string }): TabLogBlock<F> {
+  return defineTabLogOrch<F>({ tab: things.tab, name: def.name, columns: def.columns, key: def.key, path: `${tabThingFolderOrch(things, thingId)}/${def.name}.csv` })
 }
 
 /** A journal that belongs to one thing: `<thing>/<name>.md`. */
@@ -643,8 +736,8 @@ function parseJournal(text: string): TabJournalEntryBlock[] {
 export async function loadTabJournalOrch(journal: TabJournalBlock): Promise<{ entries: TabJournalEntryBlock[]; unreadable: TabUnreadableFileBlock[] }> {
   const fs = getVaultFS()
   try {
-    if (!(await fs.exists(journal.path).catch(() => false))) return { entries: [], unreadable: [] }
-    return { entries: parseJournal(await fs.read(journal.path)), unreadable: [] }
+    const text = await readIfThereBlock(fs, journal.path)
+    return { entries: text === null ? [] : parseJournal(text), unreadable: [] }
   } catch (error) {
     return { entries: [], unreadable: [{ path: journal.path, reason: reasonOf(error) }] }
   }
@@ -657,59 +750,57 @@ export async function appendTabJournalEntryOrch(journal: TabJournalBlock, entry:
   const now = new Date()
   const day = entry.day ?? `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error('An entry\'s day is written YYYY-MM-DD.')
-  await inTurn(journal.path, async () => {
-    const fs = getVaultFS()
-    await ensureFolder(journal.path.split('/').slice(0, -1).join('/'))
-    const before = (await fs.exists(journal.path).catch(() => false)) ? await fs.read(journal.path) : ''
+  await rewriteFile('journal\'s file', journal.path, (now) => {
+    const before = now ?? ''
     const joiner = before === '' ? '' : before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n'
-    await writeVerified(journal.path, `${before}${joiner}### ${day}\n${text}\n`)
+    return `${before}${joiner}### ${day}\n${text}\n`
   })
-  announce(journal.tab)
+  announceTabWriteBlock(journal.tab)
 }
 
 // ── settings: the tab's own choices ──
 
 const settingsPath = (tab: string): string => `${TAB_DATA_ROOT_ORCH}/${tab}/settings.json`
 
-async function readSettings(tab: string): Promise<Record<string, unknown>> {
-  const fs = getVaultFS()
-  const path = settingsPath(tab)
-  if (!(await fs.exists(path).catch(() => false))) return {}
-  const parsed: unknown = JSON.parse(await fs.read(path))
+function settingsFrom(text: string | null): Record<string, unknown> {
+  if (text === null) return {}
+  const parsed: unknown = JSON.parse(text)
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('The settings file is not a list of names and values.')
   return parsed as Record<string, unknown>
 }
 
 /** The tab's saved choices over `defaults`. An unreadable file reads as the defaults and is reported. */
-export async function loadTabSettingsOrch<S extends Record<string, unknown>>(tab: string, defaults: S): Promise<{ settings: S; unreadable: TabUnreadableFileBlock[] }> {
+export async function loadTabSettingsOrch<S extends object>(tab: string, defaults: S): Promise<{ settings: S; unreadable: TabUnreadableFileBlock[] }> {
   assertTabName('Tab id', tab)
   try {
-    return { settings: { ...defaults, ...(await readSettings(tab)) } as S, unreadable: [] }
+    return { settings: { ...defaults, ...settingsFrom(await readIfThereBlock(getVaultFS(), settingsPath(tab))) } as S, unreadable: [] }
   } catch (error) {
     return { settings: defaults, unreadable: [{ path: settingsPath(tab), reason: reasonOf(error) }] }
   }
 }
 
-/** Save some of the tab's choices; the rest of the file is kept. */
-export async function saveTabSettingsOrch<S extends Record<string, unknown>>(tab: string, patch: Partial<S>): Promise<void> {
+/** The choices to save, or a function that works them out from all of them as they are now. */
+export type TabSettingsPatchBlock<S extends object> = Partial<S> | ((now: S) => Partial<S>)
+
+/** Save some of the tab's choices; the rest of the file is kept. A function gets what the file says, over `defaults`. */
+export async function saveTabSettingsOrch<S extends object>(tab: string, patch: TabSettingsPatchBlock<S>, defaults?: S): Promise<void> {
   assertTabName('Tab id', tab)
-  const path = settingsPath(tab)
-  await inTurn(path, async () => {
-    await ensureFolder(`${TAB_DATA_ROOT_ORCH}/${tab}`)
+  await rewriteFile('settings file', settingsPath(tab), (now) => {
     let current: Record<string, unknown>
     try {
-      current = await readSettings(tab)
+      current = settingsFrom(now)
     } catch (error) {
-      throw new Error(`The settings file cannot be read, so nothing was changed (${reasonOf(error)}).`)
+      throw unreadError('settings file', error)
     }
-    await writeVerified(path, `${JSON.stringify({ ...current, ...patch }, null, 2)}\n`)
+    const change = typeof patch === 'function' ? patch({ ...defaults, ...current } as S) : patch
+    return `${JSON.stringify({ ...current, ...change }, null, 2)}\n`
   })
-  announce(tab)
+  announceTabWriteBlock(tab)
 }
 
 /** Test seam: forget what this module remembers between calls. */
 export function resetTabDataCachesOrch(): void {
   recordFileCache.clear()
   madeFolders.clear()
-  writeChains.clear()
+  resetTabWriteTurnsBlock()
 }

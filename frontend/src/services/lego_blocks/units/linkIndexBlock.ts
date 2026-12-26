@@ -3,10 +3,16 @@
 // Pure logic, no DB or FS dependencies.
 
 import {
+  MARKDOWN_LINK_PATTERN_BLOCK,
+  markdownPathReadingsBlock,
+  parseMarkdownDestinationBlock,
+} from '@/services/lego_blocks/units/markdownDestinationBlock'
+import { dirnameLinkPathBlock, hasUriSchemeBlock, joinLinkPathBlock, normalizeLinkPathBlock, spelledAsFileBlock } from '@/services/lego_blocks/units/linkPathBlock'
+import {
   splitTextByWikilinksBlock,
   parseWikilinkTargetBlock,
   resolveWikilinkPathBlock,
-} from '@/services/lego_blocks/integrations/obsidianWikilinkBlock'
+} from '@/services/lego_blocks/units/obsidianWikilinkBlock'
 
 // ── Types ──
 
@@ -89,41 +95,11 @@ export function findYamlCommentStartIndexBlock(value: string): number {
 
 // ── Link extraction ──
 
-function hasUriScheme(value: string): boolean {
-  return /^[A-Za-z][A-Za-z0-9+.-]*:/.test(value)
-}
+/** The name of a file that is no note: `boat.png`, not `v1.2 plans`. */
+const OTHER_FILE = /\.(?!md$)[a-z][a-z0-9]{1,9}$/i
 
-function normalizeLinkPath(path: string): string {
-  const sanitized = path.replace(/\\/g, '/').trim()
-  if (!sanitized) return ''
-  const parts = sanitized.split('/').filter(Boolean)
-  const stack: string[] = []
-  for (const part of parts) {
-    if (part === '.') continue
-    if (part === '..') {
-      if (stack.length > 0) stack.pop()
-      continue
-    }
-    stack.push(part)
-  }
-  return stack.join('/')
-}
-
-function dirnameLinkPath(path: string): string {
-  const normalized = normalizeLinkPath(path)
-  const idx = normalized.lastIndexOf('/')
-  if (idx < 0) return ''
-  return normalized.slice(0, idx)
-}
-
-function joinLinkPath(parent: string, child: string): string {
-  const base = normalizeLinkPath(parent)
-  const relRaw = child.replace(/\\/g, '/').trim()
-  if (!base) return normalizeLinkPath(relRaw)
-  if (!relRaw) return base
-  return normalizeLinkPath(`${base}/${relRaw}`)
-}
-
+const otherFilePath = (written: string, notePath: string): string =>
+  /^\.\.?\//.test(written) ? joinLinkPathBlock(dirnameLinkPathBlock(notePath), written) : normalizeLinkPathBlock(written)
 
 function extractWikilinks(
   content: string,
@@ -132,7 +108,7 @@ function extractWikilinks(
 ): ExtractedLink[] {
   const links: ExtractedLink[] = []
   const tokens = splitTextByWikilinksBlock(content)
-  const normalizedFilePath = normalizeLinkPath(filePath)
+  const normalizedFilePath = normalizeLinkPathBlock(filePath)
 
   for (const token of tokens) {
     if (token.kind !== 'wikilink' || !token.target) continue
@@ -144,10 +120,12 @@ function extractWikilinks(
       target: token.target,
       candidatePaths,
     })
-    if (!resolved.path) continue
+    // A picture or a PDF is not among the notes: it is listed as it is written, its folders or its bare name.
+    const target = resolved.path ?? (OTHER_FILE.test(parsed.path) ? otherFilePath(parsed.path, normalizedFilePath) : null)
+    if (!target) continue
 
     links.push({
-      targetFilePath: resolved.path,
+      targetFilePath: target,
       linkType: 'wikilink',
       rawText: token.text,
     })
@@ -156,42 +134,28 @@ function extractWikilinks(
   return links
 }
 
-const MARKDOWN_LINK_PATTERN = /(!?)\[([^\]]*?)\]\(([^)\n]+)\)/g
-
 function extractMarkdownLinks(
   content: string,
   filePath: string,
+  candidatePaths: string[],
 ): ExtractedLink[] {
   const links: ExtractedLink[] = []
-  const normalizedFilePath = normalizeLinkPath(filePath)
-  const currentDir = dirnameLinkPath(normalizedFilePath)
+  const normalizedFilePath = normalizeLinkPathBlock(filePath)
+  const currentDir = dirnameLinkPathBlock(normalizedFilePath)
 
   let match: RegExpExecArray | null
-  while ((match = MARKDOWN_LINK_PATTERN.exec(content)) !== null) {
-    const rawDestination = (match[3] ?? '').trim()
-    if (!rawDestination) continue
+  while ((match = MARKDOWN_LINK_PATTERN_BLOCK.exec(content)) !== null) {
+    const destination = parseMarkdownDestinationBlock(match[3] ?? '')
+    if (!destination || hasUriSchemeBlock(destination.path)) continue
 
-    const wrapped = rawDestination.startsWith('<') && rawDestination.endsWith('>')
-    const unwrapped = wrapped ? rawDestination.slice(1, -1).trim() : rawDestination
-    const destMatch = /^(\S+)([\s\S]*)$/.exec(unwrapped)
-    if (!destMatch) continue
-
-    const linkPathWithSuffix = destMatch[1] ?? ''
-    if (!linkPathWithSuffix || linkPathWithSuffix.startsWith('#') || hasUriScheme(linkPathWithSuffix)) {
-      continue
-    }
-
-    const hashIdx = linkPathWithSuffix.indexOf('#')
-    const pathPart = (hashIdx >= 0 ? linkPathWithSuffix.slice(0, hashIdx) : linkPathWithSuffix).trim()
-    if (!pathPart) continue
-
-    const absolutePath = pathPart.startsWith('/')
-      ? normalizeLinkPath(pathPart.slice(1))
-      : normalizeLinkPath(joinLinkPath(currentDir, pathPart))
+    const [absolutePath, asWritten] = markdownPathReadingsBlock(destination.path).map(path => (path.startsWith('/')
+      ? normalizeLinkPathBlock(path.slice(1))
+      : normalizeLinkPathBlock(joinLinkPathBlock(currentDir, path))))
     if (!absolutePath) continue
 
     links.push({
-      targetFilePath: absolutePath,
+      // A name with a % of its own is there letter by letter
+      targetFilePath: asWritten && candidatePaths.includes(asWritten) ? asWritten : spelledAsFileBlock(absolutePath, candidatePaths),
       linkType: 'markdown',
       rawText: match[0],
     })
@@ -208,7 +172,7 @@ const normalizedCandidateSetCache = new WeakMap<string[], Set<string>>()
 function getNormalizedCandidateSet(candidatePaths: string[]): Set<string> {
   const cached = normalizedCandidateSetCache.get(candidatePaths)
   if (cached) return cached
-  const set = new Set(candidatePaths.map(normalizeLinkPath))
+  const set = new Set(candidatePaths.map(normalizeLinkPathBlock))
   normalizedCandidateSetCache.set(candidatePaths, set)
   return set
 }
@@ -222,8 +186,8 @@ function extractYamlPathScalars(
   if (!frontmatter) return []
 
   const links: ExtractedLink[] = []
-  const normalizedFilePath = normalizeLinkPath(filePath)
-  const currentDir = dirnameLinkPath(normalizedFilePath)
+  const normalizedFilePath = normalizeLinkPathBlock(filePath)
+  const currentDir = dirnameLinkPathBlock(normalizedFilePath)
   const normalizedCandidateSet = getNormalizedCandidateSet(candidatePaths)
   const lines = frontmatter.split(/\r?\n/)
   if (lines.length < 3 || lines[0] !== '---') return []
@@ -254,7 +218,7 @@ function extractYamlPathScalars(
         : ''
     const unquoted = quote ? scalarSegment.slice(1, -1) : scalarSegment
     if (!isLikelyYamlPathScalarBlock(unquoted)) continue
-    if (unquoted.startsWith('#') || hasUriScheme(unquoted)) continue
+    if (unquoted.startsWith('#') || hasUriSchemeBlock(unquoted)) continue
 
     // Resolve to absolute path
     const resolved = resolveWikilinkPathBlock({
@@ -275,11 +239,11 @@ function extractYamlPathScalars(
     // Fallback: manual resolution for path-like values
     let absolutePath: string | null = null
     if (unquoted.startsWith('/')) {
-      absolutePath = normalizeLinkPath(unquoted.slice(1))
+      absolutePath = normalizeLinkPathBlock(unquoted.slice(1))
     } else if (unquoted.startsWith('./') || unquoted.startsWith('../')) {
-      absolutePath = joinLinkPath(currentDir, unquoted)
+      absolutePath = joinLinkPathBlock(currentDir, unquoted)
     } else if (unquoted.includes('/')) {
-      absolutePath = normalizeLinkPath(unquoted)
+      absolutePath = normalizeLinkPathBlock(unquoted)
     }
 
     if (absolutePath && normalizedCandidateSet.has(absolutePath)) {
@@ -304,7 +268,7 @@ export function extractLinksFromContentBlock(
   candidatePaths: string[],
 ): ExtractedLink[] {
   const wikilinks = extractWikilinks(content, filePath, candidatePaths)
-  const markdownLinks = extractMarkdownLinks(content, filePath)
+  const markdownLinks = extractMarkdownLinks(content, filePath, candidatePaths)
   const yamlLinks = extractYamlPathScalars(content, filePath, candidatePaths)
   // Avoid 3x spread — concat is faster for combining arrays
   return wikilinks.concat(markdownLinks, yamlLinks)

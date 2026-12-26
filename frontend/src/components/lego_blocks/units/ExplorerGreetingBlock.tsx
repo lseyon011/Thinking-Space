@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import ExplorerClawdBlock, {
   EXPLORER_INLINE_CLAWD_SCALE_BLOCK,
   EXPLORER_INLINE_CLAWD_WIDTH_BLOCK,
@@ -59,13 +59,39 @@ function shouldGreetBlock(): boolean {
   }
 }
 
+/* The words change size at once and are drawn from the old size to the new one. An animated font-size
+   is a new size of the system font in every frame, and the browser keeps 0.8 MB for each: the first
+   scroll of the list held 25 MB for good (docs/reference/blocks/weak-computers.md). */
+function useSizeGlideBlock(large: boolean) {
+  const words = useRef<HTMLSpanElement>(null)
+  const sizeBefore = useRef(0)
+  useLayoutEffect(() => {
+    const size = words.current ? parseFloat(window.getComputedStyle(words.current).fontSize) || 0 : 0
+    const ratio = sizeBefore.current / size
+    sizeBefore.current = size
+    // Never wider than its row: a long name would lie over the buttons beside it in the first frames.
+    const box = words.current?.getBoundingClientRect()
+    const room = (words.current?.parentElement?.getBoundingClientRect().right ?? 0) - (box?.left ?? 0)
+    const from = ratio > 1 && box && box.width > 0 ? Math.min(ratio, Math.max(1, room / box.width)) : ratio
+    if (!Number.isFinite(from) || from <= 0 || from === 1 || prefersReducedMotionBlock()) return
+    words.current?.animate?.(
+      [{ transform: `scale(${from})` }, { transform: 'scale(1)' }],
+      { duration: 300, easing: 'cubic-bezier(0.32,0.72,0,1)' },
+    )
+  }, [large])
+  return words
+}
+
 export default function ExplorerGreetingBlock({
   name,
+  title,
   large = false,
   helloNonce = 0,
   className,
 }: {
   name?: string | null
+  /** The list's own name in place of the greeting: the iPad, where it is a page's heading. */
+  title?: string
   /** iOS large-title size (at rest at the top of the explorer). */
   large?: boolean
   /** Each change brings him back for the easter-egg hello. */
@@ -82,6 +108,7 @@ export default function ExplorerGreetingBlock({
     setVisit({ key: helloNonce, anim: TRICKS_BLOCK[(helloNonce - 1) % TRICKS_BLOCK.length], line: nextEncouragementBlock() })
   }, [helloNonce])
   const parts = explorerGreetingPartsBlock(name)
+  const words = useSizeGlideBlock(large)
 
   useEffect(() => {
     if (visit?.key !== 0) return
@@ -117,12 +144,13 @@ export default function ExplorerGreetingBlock({
       {/* One tone, the app's own weight at both sizes: a two-tone line made
           the name shout, and a light weight read as a different typeface. */}
       <span
+        ref={words}
         className={cn(
-          'min-w-0 truncate text-foreground/85 transition-[font-size,letter-spacing] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]',
+          'min-w-0 origin-left truncate text-foreground/85',
           large ? 'text-heading font-medium tracking-[-0.015em]' : 'text-title font-medium tracking-[-0.005em]',
         )}
       >
-        {parts.name ? `${parts.greeting}, ${parts.name}` : parts.greeting}
+        {title ?? (parts.name ? `${parts.greeting}, ${parts.name}` : parts.greeting)}
       </span>
       {visit && (
         /* At the far end of the row, in the open space before the icons.

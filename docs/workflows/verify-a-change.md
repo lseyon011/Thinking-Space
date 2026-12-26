@@ -1,8 +1,19 @@
 # Verify a change
 
-**Use when:** after any change to the app's code, before saying it is done or committing.
+**Use when:** a change is finished and you want to know how much checking it needs.
 
-## Verify & ship (every change)
+## As much as the change needs
+
+| The change | Check |
+|---|---|
+| small, in code that is there | `npm run typecheck:src` and the test file that covers it (`npx vitest run tests/<name>.test.ts`). The layout could break? One picture of that page (`npm run look -- <page>`) |
+| a view, a panel, a tab | the same; for a tab `npm run tabs:check`; one sheet of pictures (`npm run look -- sheet DIR`) |
+| saving, deleting, the main process, security, a piece many places use | the whole check, once, when it is finished |
+| what is about to be merged or shipped | the whole check |
+
+Everything else on this page is for when you need it. More checks than these cost the person's plan and find nothing.
+
+## The whole check
 
 One command runs every part at the same time and reports each one, so one failure does not hide another:
 
@@ -10,7 +21,7 @@ One command runs every part at the same time and reports each one, so one failur
 cd frontend && npm run check
 ```
 
-It must pass before you say a change is done. It passes on unchanged code, so a failure is yours
+It passes on unchanged code, so a failure is yours
 until you have shown otherwise. The parts, when you want one alone (from `frontend/`):
 
 | Part | Covers | First run | After that |
@@ -19,16 +30,37 @@ until you have shown otherwise. The parts, when you want one alone (from `fronte
 | `npm run typecheck:electron` | the main process | 1 s | 1 s |
 | `npm run lint` | all of `frontend/`, errors only | 11 s | 1 s |
 | `npm run tabs:check` | the personal-tab rules | under 1 s | under 1 s |
+| `npm run look:app -- weigh places --places /tab/<id>` | what one place or tab holds in memory, against its limit; not part of `check`: for a change to a cache, a canvas or thousands of rows, and with `look:app` before a ship | 3 min | under a minute |
 | `npm test` | vitest: `tests/` and the private folder's tests | 13 s | 11 s |
 
-`npm run check` (`frontend/scripts/check.mjs`) also splits the tests into up to four parts and runs the
-private style-drift count when the private folder is there. It prints one line per part, its time
-and test count, and the end of any part that failed. About 22 s on an 18-core Mac (2026-12-18),
-the same as the old one-after-another order (`npm run check:serial`, 23 s): the tests set the
-time either way. What it buys is every failure in one run.
+`npm run check` (`frontend/scripts/check.mjs`) runs them side by side, and the private style-drift count when the
+private folder is there. It prints one line per part, its time and test count, and what broke in any part that
+failed, short, with the file that has all of it. What it buys is every failure in one run.
+
+**Test files share a program.** One takes the next file when nothing of the last one is left in it, and is ended when
+something is (`frontend/scripts/test-pool/`); the app's modules, the mocks and the page are new for each file. A test
+that fails only in the check: `OWN_PROCESS=1 npx vitest run` gives each file its own program and shows whether sharing
+is why. `TEST_POOL_SAYS=1` prints what each file left and what it cost.
+
+It keeps every core busy, and often several agents work on one computer. So only one runs at a time (the next one waits and says for whom), it gives way to what the person is doing, and commits that passed on this computer in the last twelve hours are not checked again: it says so and ends well. That holds only when everything is committed, in the personal tabs' repositories too. So commit first, then check: whoever merges those commits as they are need not check them a second time. `npm run check -- --again` runs it all the same.
+
+**A test must pass on a busy Mac.** Other checks often run beside yours, and then everything takes ten times as long.
+- Wait for the thing itself with `untilBlock` (`frontend/tests/helpers/untilBlock.ts`), never a set number of milliseconds. A short wait is right only to show that nothing happens.
+- An editor test starts from `parsedStateBlock` (`frontend/tests/helpers/parsedStateBlock.ts`): the editor's first parse stops after 20 ms, and a busy Mac then shows a half-parsed note.
+- Before a test removes its folder, wait for every write it started.
+- Import heavy modules at the top of the file: inside a test, loading them counts as the test's time.
+- Use no more data than the rule under test needs.
 
 `npx vitest run tests/<name>.test.ts` runs one test file. The "after that" times come from
 `frontend/.cache/` (git-ignored, one per working copy); it is safe to delete.
+
+**A test must not be fragile.** A test that passes alone and fails in the check is broken, not
+unlucky: find what it waits on. The usual cause is loading a big module inside a test or a setup
+hook, which counts against that step's time limit when the machine is busy. An orchestrator a test
+loads with `await import(...)` is also imported at the top of the file (with
+`import 'fake-indexeddb/auto'` first when it uses Dexie, and `vi.hoisted` for values a `vi.mock`
+factory uses); `tests/testsLoadModulesUpFront.test.ts` fails otherwise. Never raise a time limit
+to get past one.
 
 **When lint fails**, fix the problem you added. Older ones are counted per file and rule in
 `frontend/eslint-suppressions.json`; one more than the count makes lint print every one in that
@@ -41,44 +73,17 @@ If you changed **any import graph**: `BUILD_TARGET=electron npx vite build` and 
 Commits follow `agents/TEMPLATES/COMMIT_MESSAGE_TEMPLATE.md`: scoped subject, body = the final
 task output verbatim.
 
-## Seeing it run: the web app or a ship, never a dev Electron
+## Seeing it run: the web app, the hidden desktop app, or a ship
 
-**Never launch a development Electron** (`electron .`, the `Electron.app` under `node_modules`, a contained `run-app` with its own user data). It shows up in the person's Dock as a second Thinking Space, and they cannot tell which one is real (Anurag, 2026-12-18). There are two ways to see a change run:
+**Never launch a development Electron** (`electron .`, the `Electron.app` under `node_modules`, a contained `run-app` with its own user data). It shows up in the person's Dock as a second Thinking Space, and they cannot tell which one is real (Anurag, 2026-12-18). Use the first of these that can show the change:
 
-- **The web app**: the dev server (`./build.sh dev`, `/thinking-space/`), or the same in a headless browser for screenshots and measurements, with no window on their screen.
-- **A ship**: `./scripts/checkpoint-ship.sh`, and only when they say to ship. It replaces the one installed app.
+| See it in | When | How |
+|---|---|---|
+| **The web app** | anything drawn on a page: layout, notes, the editor, a tab, settings | `./build.sh dev` (`/thinking-space/`), or `npm run look` for pictures |
+| **The hidden desktop app** | anything the web app does not have: main, preload, an IPC channel, windows, web cards and HTML pages, PDF export, files on disk, quitting | `npm run look:app` |
+| **A ship** | signing, the Keychain, notifications, updates, the Dock and its icon, deep links, opening another app, the scheduler, real AI programs, anything on the internet | `./scripts/checkpoint-ship.sh`, only when they say to ship. It replaces the one installed app |
 
-## Screenshots without a window: `npm run look`
-
-`npm run look` opens the web app in a headless Chrome on a made-up vault (never a real one) and saves
-screenshots, so you can see a screen, or show that a change did not move a pixel:
-
-```bash
-cd frontend
-npm run look -- home thinking-space --out /tmp/before      # before the change
-npm run look -- home thinking-space --out /tmp/after       # after it
-npm run look -- compare /tmp/before /tmp/after              # exits 1 and writes *.diff.png if any differ
-```
-
-`npm run look -- explorer` times the file list on folders of 500, 2,000 and 5,000 notes: how long
-one takes to open, the page elements and memory it leaves, and frame times while scrolling it. Run
-it before and after any change to the explorer.
-
-`npm run look -- soak [--minutes N] [--census]` repeats a round of ordinary use (tabs, notes read
-and edited, a folder of 2,000 opened and scrolled, settings) in one page that is never reloaded, and
-measures memory after every round. It fails when the heap, the page's elements or its listeners keep
-climbing over the second half. `--census` also lists what kind of object grew. Run it (3 minutes is
-the default; 30 for a real answer) after a change to anything that stays mounted.
-
-A page can also be reached by clicks: `settings@About`, `thinking-space@Files@A page.pdf`, and an icon
-button by its name (`thinking-space@Every shape.md@Edit file`). Open folders are remembered from page
-to page, so click a folder once.
-
-Options: `--vault small|big` (`big` adds folders of 500, 2,000 and 5,000 notes), `--dark`,
-`--url` (use a dev server already running instead of starting one on port 5195), `--wait SECONDS`.
-The made-up vault is `frontend/scripts/look/fixtureVault.mjs`: the same files every run. The clock, random
-numbers and animations are fixed, so two runs of unchanged code give identical pictures. It also
-prints any error the page logged. It needs Google Chrome installed (it uses `playwright-core`,
-which brings no browser of its own).
-
-A dev server reads the Tailwind config only when it starts. One left running across a style change serves the old styles, so named sizes fall back to 16 px and the page looks wrong everywhere (a server 8 days old did this, 2026-12-18). So the dev server now restarts itself when `tailwind.config.js` or `postcss.config.js` changes (the `thinking-space-restart-on-style-config` plugin in `vite.config.ts`); a server started before that plugin existed still has to be restarted by hand.
+How to use the first two, and to walk through a page by steps: [see-it-on-screen.md](see-it-on-screen.md).
+What shows only in the person's own app, with their yes: [steer-the-installed-app.md](steer-the-installed-app.md).
+Whether it made the app heavier, and why: [find-what-holds-memory.md](find-what-holds-memory.md).
+What only an iPhone shows (the dock, the keyboard): [look-in-the-iphone-simulator.md](look-in-the-iphone-simulator.md).

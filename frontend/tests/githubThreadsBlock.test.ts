@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import { createGithubThreadsBlock, type GithubThreadsCopyBlock } from '../electron/src/lego_blocks/githubThreadsBlock'
 
@@ -10,7 +11,7 @@ const listed = (login = 'ada', repository: unknown = { isPrivate: true, issues: 
 
 /** The copy kept on this computer, in memory. */
 function copyStore(kept: GithubThreadsCopyBlock | null = null) {
-  const store = { kept, read: async () => store.kept, write: async (copy: GithubThreadsCopyBlock) => { store.kept = copy }, drop: async () => { store.kept = null } }
+  const store = { kept, hash: (text: string) => createHash('sha256').update(text).digest('hex'), read: async () => store.kept, write: async (copy: GithubThreadsCopyBlock) => { store.kept = copy }, drop: async () => { store.kept = null } }
   return store
 }
 
@@ -54,6 +55,55 @@ describe('GitHub threads', () => {
     expect((await threads.comment(1, 'x'.repeat(60_001))).ok).toBe(false)
     // Only the question of whose repository it is may have been asked; nothing was written.
     expect(asked(fetch).filter(line => !line.endsWith('/graphql'))).toEqual([])
+  })
+
+  it('reads one Markdown document attached to a topic, only in that repository and only while it is private', async () => {
+    const plain = { type: 'generic', body: '<script>x</script> words' }
+    const { fetch, threads } = setUp([{}, { body: { artifact: plain, versions: [] } }, {}, { body: { ...plain, type: 'plan' } }])
+    expect(await threads.brief(7, 2)).toEqual({ ok: true, value: plain.body })
+    expect(await threads.brief(7, 3)).toEqual({ ok: true, value: plain.body })
+    expect(asked(fetch).filter(line => !line.endsWith('/graphql'))).toEqual([2, 3].map(number => `GET https://api.github.com/repos/ada/threads/issues/7/artifacts/${number}?per_page=1`))
+    for (const [, init] of fetch.mock.calls) expect(init.redirect).toBe('error')
+
+    const open = setUp([{}, { body: plain }, { body: listed('ada', { isPrivate: false, issues: { pageInfo: DONE, nodes: [] } }) }])
+    await open.threads.brief(7, 2)
+    expect(await open.threads.brief(7, 2)).toMatchObject({ ok: false, problem: 'public' })
+    expect(open.fetch).toHaveBeenCalledTimes(3)
+  })
+
+  it('reads nothing else that can be attached, nothing too long, and nothing by anything but numbers', async () => {
+    for (const body of [{ type: 'embedded_html', body: '<p>x</p>' }, { type: 'link', body: 'https://evil.example' }, { type: 'generic', body: 'x'.repeat(200_001) }, { type: 'generic', body: { a: 1 } }, { body: 'x' }, null]) {
+      expect(await setUp([{}, { body }]).threads.brief(7, 2), JSON.stringify(body)?.slice(0, 60)).toMatchObject({ ok: false, problem: 'failed' })
+    }
+    for (const status of [403, 404, 410]) expect(await setUp([{}, { status, body: {} }]).threads.brief(7, 2)).toMatchObject({ ok: false, problem: 'failed', message: expect.stringContaining('brief') })
+    const { fetch, threads } = setUp()
+    for (const bad of ['2', '../../../other', 0, -1, 1.5, NaN, null, undefined]) {
+      expect((await threads.brief(bad, 2)).ok).toBe(false)
+      expect((await threads.brief(7, bad)).ok).toBe(false)
+    }
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('uses the repository chosen in Settings, drops what it read elsewhere when that changes, and still refuses a public one', async () => {
+    let repo = { owner: 'team', name: 'talks' }
+    let isPrivate = true
+    const node = { number: 1, title: 't', body: 'b', state: 'OPEN', createdAt: '2026-12-17T00:00:00Z', updatedAt: '2026-12-17T00:00:00Z', parent: null, labels: { nodes: [] }, comments: { totalCount: 0, nodes: [] } }
+    const fetch = vi.fn(async (url: string, _init: RequestInit) => new Response(JSON.stringify(url.endsWith('/graphql')
+      ? { data: { viewer: { login: 'ada' }, repository: { isPrivate, issues: { pageInfo: DONE, nodes: [node] }, places: { totalCount: 1, nodes: [node] } } } }
+      : {})))
+    const copy = copyStore()
+    const threads = createGithubThreadsBlock({ fetch, token: async () => 'github_pat_secret', copy, repo: () => repo })
+    expect((await threads.look(0, false)).ok).toBe(true)
+    expect(String(fetch.mock.calls[0][1].body)).toContain('repository(owner: \\"team\\", name: \\"talks\\"')
+    await threads.comment(1, 'hello')
+    expect(asked(fetch).slice(-1)[0]).toBe('POST https://api.github.com/repos/team/talks/issues/1/comments')
+    repo = { owner: 'team', name: 'other' }
+    expect(await threads.known()).toEqual({ ok: true, value: null })
+    expect(copy.kept).toBeNull()
+    await threads.comment(1, 'hello')
+    expect(asked(fetch).slice(-1)[0]).toBe('POST https://api.github.com/repos/team/other/issues/1/comments')
+    isPrivate = false
+    expect(await threads.look(0, true)).toMatchObject({ ok: false, problem: 'public' })
   })
 
   it('refuses an account name that could change the address', async () => {

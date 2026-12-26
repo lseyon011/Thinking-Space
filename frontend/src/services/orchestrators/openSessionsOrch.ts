@@ -3,7 +3,8 @@ import { getCachedSnapshot, loadAiActivity } from '@/services/lego_blocks/integr
 import { getProjectSessionDigestBlock } from '@/services/lego_blocks/integrations/aiActivitySessionDigestStoreBlock'
 import type { ParsedSession } from '@/services/lego_blocks/units/aiActivityParserBlock'
 import { sessionIdOf } from '@/services/lego_blocks/units/nativeAiSessionParserBlock'
-import type { ClaudeSessionShownBlock, ClaudeSessionTabsAnswerBlock, OpenClaudeSessionBlock } from '@/services/lego_blocks/units/openClaudeSessionTypesBlock'
+import type { ClaudeSessionStartInputBlock } from '@/services/lego_blocks/units/claudeSessionStartTypesBlock'
+import type { ClaudeSessionLeftoversBlock, ClaudeSessionShownBlock, ClaudeSessionStartedBlock, ClaudeSessionStoredBlock, ClaudeSessionTabsAnswerBlock, LeftTabChoiceBlock, LeftTerminalTabBlock, OpenClaudeSessionBlock } from '@/services/lego_blocks/units/openClaudeSessionTypesBlock'
 import { explainCanonicalProjectBlock } from '@/services/lego_blocks/units/aiActivityMappingBlock'
 import { projectLabelBlock, repositoryOfWorktreeBlock } from '@/services/lego_blocks/units/projectRegistryBlock'
 
@@ -16,6 +17,11 @@ export interface OpenSessionBlock extends OpenClaudeSessionBlock {
   projectLabel: string
   /** What it worked on last, or what it was first asked; null when nothing is known yet. */
   about: string | null
+}
+
+/** An iTerm tab a session has left: it ended, and only an idle shell is there. */
+export interface LeftSessionTabBlock extends LeftTerminalTabBlock {
+  projectLabel: string
 }
 
 /** A session that is not open, found by searching. */
@@ -33,19 +39,21 @@ const FOUND_AT_MOST = 20
 
 const endOf = (session: ParsedSession): string => session.endedIso || session.startedIso
 
-let indexed: { of: readonly ParsedSession[]; byId: Map<string, ParsedSession> } | null = null
+/** By the load it was made from: a replaced load, some 15 MB, is not held by it. */
+const indexed = new WeakMap<readonly ParsedSession[], Map<string, ParsedSession>>()
 
 /** Each session's newest sitting, by session id. Worked out once for each load of the AI activity. */
 function newestSittings(sessions: readonly ParsedSession[]): Map<string, ParsedSession> {
-  if (indexed?.of === sessions) return indexed.byId
+  const known = indexed.get(sessions)
+  if (known) return known
   const byId = new Map<string, ParsedSession>()
   for (const session of sessions) {
     const id = TRANSCRIPT.exec(session.path)?.[1]
     if (!id) continue
-    const known = byId.get(id)
-    if (!known || endOf(known) < endOf(session)) byId.set(id, session)
+    const newest = byId.get(id)
+    if (!newest || endOf(newest) < endOf(session)) byId.set(id, session)
   }
-  indexed = { of: sessions, byId }
+  indexed.set(sessions, byId)
   return byId
 }
 
@@ -106,5 +114,26 @@ export async function searchClosedSessionsOrch(query: string, open: ReadonlySet<
     .map(({ topic: _topic, ...found }) => found)
 }
 
+/** Start a session for a project. The person is asked first, by the app itself. */
+export const startSessionOrch = (input: ClaudeSessionStartInputBlock): Promise<ClaudeSessionStartedBlock> => ask(api => api.claudeSessionsStart?.(input))
+
+/** Of each idle session, by its id: what closing it now would leave behind, and the memory it holds. */
+export const loadSessionLeftoversOrch = (): Promise<Record<string, ClaudeSessionLeftoversBlock>> => ask(api => api.claudeSessionsLeftovers?.())
+
+/** The iTerm tabs whose session has ended, each with its folder's project. */
+export const loadLeftSessionTabsOrch = async (): Promise<LeftSessionTabBlock[]> =>
+  (await ask(api => api.claudeSessionsLeftTabs?.())).map(tab => ({ ...tab, projectLabel: projectOf(tab.folder, undefined) }))
+
+export const showLeftSessionTabOrch = (id: string): Promise<ClaudeSessionShownBlock> => ask(api => api.claudeSessionsShowLeftTab?.(id))
+
+/** The conversations of its folder, the latest first: which one was in the tab is for the person to say. */
+export const loadLeftTabChoicesOrch = (id: string): Promise<LeftTabChoiceBlock[]> => ask(api => api.claudeSessionsLeftTabChoices?.(id))
+
+/** Close such a tab, once the person says yes to the app's own question. */
+export const closeLeftSessionTabOrch = (id: string): Promise<'closed' | 'cancelled'> => ask(api => api.claudeSessionsCloseLeftTab?.(id))
+
 /** Bring a session on screen in iTerm: its tab when it is open, a new tab that resumes it when it is not. */
 export const showSessionOrch = (id: string): Promise<ClaudeSessionShownBlock> => ask(api => api.claudeSessionsShow?.(id))
+
+/** End an idle session and close its tab, once the person says yes to the app's own question; `showSessionOrch` opens it again. `how` is what the question calls it. */
+export const storeSessionOrch = (id: string, how: 'store' | 'close' = 'store'): Promise<ClaudeSessionStoredBlock> => ask(api => api.claudeSessionsStore?.(id, how))

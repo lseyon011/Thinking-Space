@@ -1,3 +1,5 @@
+// Loaded with the file, where no time limit applies; the imports inside the tests then return at once.
+import '@/services/orchestrators/mindmapBuilderOrch'
 import { describe, expect, it, vi } from 'vitest'
 import type { VaultFS, ListedFiles, VaultEntry, VaultStat } from '@/services/lego_blocks/integrations/fsBlock'
 
@@ -11,7 +13,7 @@ class FakeVaultFS implements VaultFS {
 
   async read(path: string): Promise<string> {
     const content = this.files.get(path)
-    if (content == null) throw new Error(`Missing file: ${path}`)
+    if (content == null) throw new Error(`ENOENT: no such file or directory: ${path}`)
     return content
   }
 

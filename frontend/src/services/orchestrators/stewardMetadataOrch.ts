@@ -1,5 +1,6 @@
+import { rewriteNoteBlock } from '@/services/lego_blocks/units/noteRewriteBlock'
 import { createNote, parseNote, stringifyNote } from '@/services/lego_blocks/units/yamlNoteBlock'
-import { getVaultFS } from './runtimeOrch'
+import { getVaultFS } from '../lego_blocks/integrations/fsBlock'
 import { syncSingleFile } from './vaultSyncOrch'
 import { sendChatWithTelemetryOrch, type AiProvider } from './chatOrch'
 import { type AiTelemetryEvent } from './aiTelemetryOrch'
@@ -17,6 +18,8 @@ export interface StewardMetadataSuggestion {
   provider?: AiProvider
   model?: string
   usedAi: boolean
+  /** Why it is a guess and not the AI's, when the AI was asked. */
+  aiProblem?: string
   telemetry?: AiTelemetryEvent
   similarity?: StewardSimilaritySnapshot
 }
@@ -238,9 +241,6 @@ export async function generateStewardMetadataSuggestionForFileOrch(filePath: str
     '',
     'Idea candidates (key | title | parent):',
     ...ideaCandidates.map(item => `- ${item.key} | ${item.title} | parent=${item.parent ?? ''}`),
-    '',
-    'Similar thought candidates (key | title | score):',
-    ...thoughtCandidates.map(item => `- ${item.key} | ${item.title} | score=${item.score.toFixed(3)}`),
   ].join('\n')
 
   try {
@@ -270,6 +270,7 @@ export async function generateStewardMetadataSuggestionForFileOrch(filePath: str
     if (!parsed) {
       return {
         ...fallback,
+        aiProblem: 'The AI answered in a form that could not be read.',
         provider: response.provider,
         model: response.model,
         telemetry: telemetryEvent,
@@ -280,6 +281,7 @@ export async function generateStewardMetadataSuggestionForFileOrch(filePath: str
     if (!ai) {
       return {
         ...fallback,
+        aiProblem: 'The AI answered in a form that could not be read.',
         provider: response.provider,
         model: response.model,
         telemetry: telemetryEvent,
@@ -306,8 +308,8 @@ export async function generateStewardMetadataSuggestionForFileOrch(filePath: str
       telemetry: telemetryEvent,
       similarity,
     }
-  } catch {
-    return fallback
+  } catch (error) {
+    return { ...fallback, aiProblem: error instanceof Error ? error.message : String(error) }
   }
 }
 
@@ -363,6 +365,6 @@ export async function applyStewardMetadataToFileOrch(params: {
     suggested_move: suggestionParent ? { parent: suggestionParent } : undefined,
   }
 
-  await fs.write(params.filePath, stringifyNote(note))
+  await fs.write(params.filePath, parsed ? rewriteNoteBlock(content, note) : stringifyNote(note), { expected: content })
   await syncSingleFile(params.filePath, fs)
 }

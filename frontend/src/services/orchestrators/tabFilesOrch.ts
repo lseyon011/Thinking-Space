@@ -1,4 +1,6 @@
 import { getVaultFS } from '@/services/lego_blocks/integrations/fsBlock'
+import { readImageBlobOrch } from '@/services/orchestrators/imageDocumentsOrch'
+import { isCertainlyMissingBlock, listIfThereBlock } from '@/services/lego_blocks/integrations/readIfThereBlock'
 import { insideTabDataFoldersBlock, tabDataFoldersBlock } from '@/services/lego_blocks/units/tabDataFoldersBlock'
 
 // Any file in a tab's data folders, whatever its kind: list it, fingerprint
@@ -7,8 +9,9 @@ import { insideTabDataFoldersBlock, tabDataFoldersBlock } from '@/services/lego_
 //
 // Every path is vault-relative and must sit inside one of the tab's folders
 // (its own `personal-tabs/<id>`, plus the `dataFolders` its manifest
-// declares; tabDataFoldersBlock.ts). There is no delete: a tab never needs
-// one, and a move never loses the original (docs/contracts/DURABILITY.md).
+// declares; tabDataFoldersBlock.ts). There is no delete here, and a move never
+// loses the original (docs/contracts/DURABILITY.md). The one way out is
+// trashTabFilesOrch: the person's click, the app's own dialog, the Trash.
 
 export interface TabFileBlock {
   /** Vault-relative. */
@@ -30,17 +33,17 @@ function inside(tab: string, path: string, kind: string): string {
 
 const parentOf = (path: string): string => path.split('/').slice(0, -1).join('/')
 
-/** Every file directly in a folder, of any kind, by name. Hidden files are left out. An absent folder has none. */
+/** Every file directly in a folder, of any kind, by name. Hidden files are left out. An absent folder has none; one that cannot be reached throws. */
 export async function listTabFilesOrch(tab: string, folder: string): Promise<TabFileBlock[]> {
   const clean = inside(tab, folder, 'Folder')
   const fs = getVaultFS()
-  if (!(await fs.exists(clean).catch(() => false))) return []
+  const { files: names } = await listIfThereBlock(fs, clean)
+  if (names.length === 0) return []
   let files: TabFileBlock[]
   if (fs.listFileStats) {
     const stats = await fs.listFileStats(clean)
     files = stats.map(stat => ({ path: `${clean}/${stat.name}`, name: stat.name, size: stat.size, modified: new Date(stat.mtimeMs).toISOString() }))
   } else {
-    const { files: names } = await fs.list(clean)
     files = await Promise.all(names.filter(name => !name.startsWith('.')).map(async (name) => {
       const stat = await fs.stat(`${clean}/${name}`)
       return { path: `${clean}/${name}`, name, size: stat.size, modified: new Date(stat.mtime * 1000).toISOString() }
@@ -49,9 +52,20 @@ export async function listTabFilesOrch(tab: string, folder: string): Promise<Tab
   return files.sort((a, b) => a.name.localeCompare(b.name))
 }
 
+/** The names of the folders directly in a folder, in order. Hidden ones are left out. An absent folder has none; one that cannot be reached throws. */
+export async function listTabFoldersOrch(tab: string, folder: string): Promise<string[]> {
+  const { folders } = await listIfThereBlock(getVaultFS(), inside(tab, folder, 'Folder'))
+  return folders.filter(name => !name.startsWith('.')).sort((a, b) => a.localeCompare(b))
+}
+
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', bytes as Uint8Array<ArrayBuffer>)
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
+/** A picture in one of the tab's folders, for TabPictureBlock to show. */
+export async function readTabPictureOrch(tab: string, path: string): Promise<Blob> {
+  return (await readImageBlobOrch(inside(tab, path, 'Picture'))).blob
 }
 
 /** The file's SHA-256, as lowercase hex: the same text `sha256sum` and Python's hashlib give. */
@@ -135,7 +149,8 @@ export async function saveTabFilesOrch(tab: string, folder: string, files: Array
       let path = `${target}/${name}`
       let n = 1
       let outcome: TabSavedFileBlock['outcome'] = 'saved'
-      while (await fs.exists(path)) {
+      // "Not there" only when that is certain: a file that cannot be read now keeps its name
+      while (!(await isCertainlyMissingBlock(fs, path))) {
         if (await sha256Hex(await fs.readBytes(path)).catch(() => null) === hash) {
           outcome = 'already-there'
           break

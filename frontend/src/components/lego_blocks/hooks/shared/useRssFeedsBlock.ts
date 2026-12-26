@@ -1,27 +1,18 @@
-import { useEffect, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
 import { startActivity } from '@/services/lego_blocks/units/backgroundActivityBlock'
 import {
   fetchAndParseRssFeedOrch,
   markRssItemViewedOrch,
   markRssItemsReadOrch,
   setRssItemsReadStateOrch,
-  readRssFeedPreferencesOrch,
+  prefsToChangeOrch,
   removeRssItemsOrch,
   unmarkRssItemReadOrch,
   updateRssItemMetaOrch,
 } from '@/services/orchestrators/rssFeedOrch'
-import {
-  dropRssFeedItemsBlock,
-  patchRssFeedItemsBlock,
-  rssDuplicateItemsBlock,
-  rssReaderFeedsBlock,
-  rssReadStateNeedsWriteBlock,
-  unionRssFeedItemsBlock,
-  type RssFeedConfigBlock,
-  type RssFeedItemBlock,
-  type RssFeedPreferencesBlock,
-  type RssFeedResultBlock,
-} from '@/services/lego_blocks/units/rssFeedBlock'
+import { rssDuplicateItemsBlock } from '@/services/lego_blocks/units/rssDuplicateBlock'
+import { rssReaderFeedsBlock, type RssFeedConfigBlock, type RssFeedItemBlock, type RssFeedPreferencesBlock, type RssFeedResultBlock } from '@/services/lego_blocks/units/rssFeedBlock'
+import { dropRssFeedItemsBlock, patchRssFeedItemsBlock, rssReadStateNeedsWriteBlock, unionRssFeedItemsBlock } from '@/services/lego_blocks/units/rssItemStateBlock'
 import {
   hasTagBlock,
   normalizeTagBlock,
@@ -55,6 +46,8 @@ interface RssFeedsStateBlock {
   sessionReadIds: Set<string>
   /** Whether any feed has ever been configured; distinguishes "empty" from "not loaded". */
   hasFeedsConfigured: boolean
+  /** The list of feeds is there and could not be read: never the same as having none. */
+  configError: string | null
 }
 
 /** A cached store older than this refetches in the background on remount. Not a
@@ -82,6 +75,7 @@ const EMPTY_STATE: RssFeedsStateBlock = {
   loadingFeedIds: new Set(),
   sessionReadIds: new Set(),
   hasFeedsConfigured: false,
+  configError: null,
 }
 
 let state: RssFeedsStateBlock = EMPTY_STATE
@@ -195,13 +189,17 @@ export async function loadRssFeedsBlock(isRefresh = false, clearReadSession = is
     detail: isRefresh ? 'Refresh' : 'Open',
   })
   try {
-    const prefs = await readRssFeedPreferencesOrch()
-    if (requestId !== loadRequestId) return
+    const prefs = await prefsToChangeOrch().catch((error: unknown) => {
+      if (requestId === loadRequestId) setStateBlock({ configError: error instanceof Error ? error.message : String(error) })
+      return null
+    })
+    if (!prefs || requestId !== loadRequestId) return
 
     const feedConfigs = prefs.feeds
     setStateBlock({
       preferences: prefs,
       hasFeedsConfigured: feedConfigs.length > 0,
+      configError: null,
       loading: false,
       loadingFeedIds: new Set(feedConfigs.map(config => config.id)),
       ...(clearReadSession ? { sessionReadIds: new Set<string>() } : {}),
@@ -425,6 +423,24 @@ export function forgetRssItemBlock(itemId: string): void {
 // ---------------------------------------------------------------------------
 // Hook
 // ---------------------------------------------------------------------------
+
+/**
+ * An opened article, with what was written about it since: the AI may read a story, or a tool fill in its
+ * text, while it is open. A reader holds the copy it was given; without this the summary showed in the
+ * list only, and saving a tag wrote the old copy back over it (2026-12-22).
+ */
+export function useLiveRssItemBlock(opened: RssFeedItemBlock): RssFeedItemBlock {
+  const live = useSyncExternalStore(subscribeBlock, useCallback(
+    () => state.feeds.find(feed => feed.feedId === opened.feedId)?.items.find(item => item.id === opened.id),
+    [opened.feedId, opened.id],
+  ))
+  return useMemo(() => {
+    const newSummary = live?.aiSummary && live.aiSummary.at > (opened.aiSummary?.at ?? '')
+    const newText = live?.textInCache && !opened.textInCache
+    if (!newSummary && !newText) return opened
+    return { ...opened, ...(newSummary ? { aiSummary: live.aiSummary } : {}), ...(newText ? { textInCache: true, description: live.description } : {}) }
+  }, [live, opened])
+}
 
 export interface UseRssFeedsBlockResult extends RssFeedsStateBlock {
   /** Explicit user refresh — this is the moment read articles leave the inbox. */

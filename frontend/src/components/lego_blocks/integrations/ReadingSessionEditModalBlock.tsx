@@ -1,9 +1,13 @@
+import { humanDurationBlock } from '@/services/lego_blocks/units/localDateBlock'
 import { useMemo, useState } from 'react'
 import { Button } from '@/components/lego_blocks/units/ui/button'
+import { isReadingSessionEditableBlock } from '@/components/lego_blocks/units/aiActivityChainTextBlock'
 import { DialogBlock } from '@/components/lego_blocks/units/ui/DialogBlock'
-import type { ActivityChain, ActivitySource } from '@/services/lego_blocks/units/aiActivityParserBlock'
+import type { ActivityChain, ParsedSession } from '@/services/lego_blocks/units/aiActivityParserBlock'
 import { editThinkingspaceReadingRecord } from '@/services/lego_blocks/integrations/thinkingspaceReadingBlock'
 import { getVaultFS } from '@/services/lego_blocks/integrations/fsBlock'
+import { BannerBlock, StateLineBlock } from '@/components/lego_blocks/units/ui/StateBlock'
+import { InputBlock } from '@/components/lego_blocks/units/ui/ControlsBlock'
 
 // Same-source same-doc rows that overlap the edited window with this much
 // grace on each side will be absorbed on save. Mirrors the backend constants
@@ -36,60 +40,22 @@ function localInputToMs(s: string): number | null {
   return Number.isFinite(ms) ? ms : null
 }
 
-function fmtDurationMs(ms: number): string {
-  if (ms <= 0) return '0m'
-  const totalMin = Math.round(ms / 60_000)
-  const h = Math.floor(totalMin / 60)
-  const m = totalMin % 60
-  if (h === 0) return `${m}m`
-  if (m === 0) return `${h}h`
-  return `${h}h ${m}m`
+/** The record this form is about: the last document read in the row. A row holds all work on a
+ *  project, so also other documents and talks with an AI, which this form says nothing of. */
+function lastReadIn(chain: ActivityChain): ParsedSession | null {
+  return chain.sessions
+    .filter(s => isReadingSessionEditableBlock(s.source))
+    .reduce<ParsedSession | null>((last, s) => (!last || Date.parse(s.startedIso) >= Date.parse(last.startedIso) ? s : last), null)
 }
 
-/** Pick the most-recent underlying session in a chain. For reading chains
- *  this is the one our edit IPC targets — extending it absorbs the earlier
- *  fragments rather than the other way around. */
-function pickTargetSession(chain: ActivityChain) {
-  return [...chain.sessions].sort(
-    (a, b) => Date.parse(b.startedIso) - Date.parse(a.startedIso),
-  )[0] ?? chain.sessions[0]
-}
-
-/** Count chains in the day that would be absorbed if the user saved with
- *  [startMs, endMs]. Approximate — uses chain.project as a stand-in for
- *  documentId/filePath since same-doc records share a cleaned project name.
- *  The backend re-checks against the true id, so this preview can only
- *  over-count slightly (e.g. two different books with identical titles). */
-function countAbsorbedChains(
-  target: ActivityChain,
-  startMs: number,
-  endMs: number,
-  dayChains: ActivityChain[],
-): number {
-  const winStart = startMs - ABSORB_GRACE_MS
-  const winEnd = endMs + ABSORB_GRACE_MS
-  let n = 0
-  for (const c of dayChains) {
-    if (c.key === target.key) continue
-    if (c.source !== target.source) continue
-    if (c.project !== target.project) continue
-    const s = Date.parse(c.startedIso)
-    const e = Date.parse(c.endedIso)
-    if (s <= winEnd && e >= winStart) n += 1
-  }
-  return n
-}
-
-const SUPPORTED_SOURCES: ReadonlySet<ActivitySource> = new Set<ActivitySource>([
-  'reading-md',
-  'reading-draw',
-  'reading-pdf',
-  'reading-epub',
-  'working-app',
-])
-
-export function isReadingSessionEditableBlock(source: ActivitySource): boolean {
-  return SUPPORTED_SOURCES.has(source)
+/** How many other records of the same document, in the same row too, go into this one when it is saved with these times. */
+function countAbsorbed(target: ParsedSession, startMs: number, endMs: number, dayChains: ActivityChain[]): number {
+  return dayChains.flatMap(c => c.sessions).filter(s =>
+    s.sessionId !== target.sessionId
+    && s.source === target.source
+    && s.readingFilePath === target.readingFilePath
+    && Date.parse(s.startedIso) <= endMs + ABSORB_GRACE_MS
+    && Date.parse(s.endedIso ?? s.startedIso) >= startMs - ABSORB_GRACE_MS).length
 }
 
 export default function ReadingSessionEditModalBlock({
@@ -98,10 +64,10 @@ export default function ReadingSessionEditModalBlock({
   onClose,
   onSaved,
 }: Props) {
-  const target = useMemo(() => pickTargetSession(chain), [chain])
-  const initialStart = Date.parse(target.startedIso)
-  const initialEnd = Date.parse(target.endedIso ?? target.startedIso)
-  const initialPages = chain.msgCount
+  const target = useMemo(() => lastReadIn(chain), [chain])
+  const initialStart = Date.parse(target?.startedIso ?? chain.startedIso)
+  const initialEnd = Date.parse(target?.endedIso ?? target?.startedIso ?? chain.endedIso)
+  const initialPages = target?.userMsgCount ?? 1
 
   const [startStr, setStartStr] = useState(() => msToLocalInput(initialStart))
   const [endStr, setEndStr] = useState(() => msToLocalInput(initialEnd))
@@ -116,9 +82,9 @@ export default function ReadingSessionEditModalBlock({
   const isValid = startMs != null && endMs != null && endMs - startMs >= 60_000
 
   const absorbCount = useMemo(() => {
-    if (!isValid || startMs == null || endMs == null) return 0
-    return countAbsorbedChains(chain, startMs, endMs, dayChains)
-  }, [chain, dayChains, isValid, startMs, endMs])
+    if (!target || !isValid || startMs == null || endMs == null) return 0
+    return countAbsorbed(target, startMs, endMs, dayChains)
+  }, [target, dayChains, isValid, startMs, endMs])
 
   // Esc and a click outside are DialogBlock's (and do nothing while saving).
 
@@ -126,7 +92,7 @@ export default function ReadingSessionEditModalBlock({
     if (!isValid || startMs == null || endMs == null) return
     setSaving(true)
     setError(null)
-    const key = target.sessionId
+    const key = target?.sessionId
     if (!key) {
       setError('Missing record id for this session — cannot edit.')
       setSaving(false)
@@ -153,73 +119,69 @@ export default function ReadingSessionEditModalBlock({
   return (
     <DialogBlock
       title="Edit reading session"
-      description={chain.project}
+      description={target?.topic ?? chain.project}
       width={448}
       busy={saving}
       onClose={onClose}
       onSubmit={() => { if (isValid && !saving) void handleSave() }}
       footer={(
         <>
-          <Button type="button" size="sm" variant="ghost" onClick={onClose} disabled={saving}>Cancel</Button>
-          <Button type="submit" size="sm" disabled={!isValid || saving}>{saving ? 'Saving…' : 'Save'}</Button>
+          <Button type="button" variant="outline" onClick={onClose} disabled={saving}>Cancel</Button>
+          <Button type="submit" disabled={!saving && !isValid} busy={saving}>Save</Button>
         </>
       )}
     >
-    <div className="space-y-3 text-xs">
+    <div className="space-y-3 text-label leading-4">
       <div className="grid grid-cols-2 gap-3">
         <label className="flex flex-col gap-1">
-          <span className="text-micro uppercase tracking-[0.1em] text-muted-foreground">Start</span>
-          <input
+          <span className="text-caption text-muted-foreground">Start</span>
+          <InputBlock
             type="datetime-local"
             value={startStr}
             onChange={e => setStartStr(e.target.value)}
-            className="rounded-md border border-border/50 bg-background/60 px-2 py-1.5 text-xs text-foreground focus:border-border focus:outline-none"
+            className="px-2 py-1.5 text-label leading-4"
           />
         </label>
         <label className="flex flex-col gap-1">
-          <span className="text-micro uppercase tracking-[0.1em] text-muted-foreground">End</span>
-          <input
+          <span className="text-caption text-muted-foreground">End</span>
+          <InputBlock
             type="datetime-local"
             value={endStr}
             onChange={e => setEndStr(e.target.value)}
-            className="rounded-md border border-border/50 bg-background/60 px-2 py-1.5 text-xs text-foreground focus:border-border focus:outline-none"
+            className="px-2 py-1.5 text-label leading-4"
           />
         </label>
       </div>
 
       <label className="flex flex-col gap-1">
-        <span className="text-micro uppercase tracking-[0.1em] text-muted-foreground">Pages</span>
-        <input
+        <span className="text-caption text-muted-foreground">Pages</span>
+        <InputBlock
           type="number"
           min={1}
           step={1}
           value={pages}
           onChange={e => setPages(e.target.value)}
-          className="w-24 rounded-md border border-border/50 bg-background/60 px-2 py-1.5 text-xs text-foreground tabular-nums focus:border-border focus:outline-none"
+          className="w-24 px-2 py-1.5 text-label leading-4 tabular-nums"
         />
       </label>
 
-      <div className="flex items-baseline justify-between rounded-md border border-border/30 bg-background/40 px-2.5 py-1.5 text-caption">
+      <div className="flex items-baseline justify-between rounded-control bg-muted/60 px-2.5 py-1.5 text-caption">
         <span className="text-muted-foreground">Duration</span>
-        <span className="tabular-nums text-foreground/85">{fmtDurationMs(durationMs)}</span>
+        <span className="tabular-nums text-foreground/85">{humanDurationBlock(durationMs)}</span>
       </div>
 
       {absorbCount > 0 && isValid && (
-        <div className="rounded-md border border-warning-vivid/30 bg-warning-vivid/10 px-2.5 py-1.5 text-caption text-warning-strong">
-          Absorbs {absorbCount} other {absorbCount === 1 ? 'record' : 'records'} of <em>{chain.project}</em> on save.
-        </div>
+        <BannerBlock tone="warn">
+          Absorbs {absorbCount} other {absorbCount === 1 ? 'record' : 'records'} of <em>{target?.topic}</em> on save.
+        </BannerBlock>
       )}
 
       {!isValid && (
-        <div className="text-caption text-warning">
-          End must be at least one minute after start.
-        </div>
+        <StateLineBlock kind="failed" inline>End must be at least one minute after start.</StateLineBlock>
       )}
 
       {error && (
-        <div className="rounded-md border border-destructive-vivid/30 bg-destructive-vivid/10 px-2.5 py-1.5 text-caption text-destructive-strong">
-          {error}
-        </div>
+        <BannerBlock tone="bad" title={error} />
       )}
     </div>
     </DialogBlock>

@@ -1,38 +1,23 @@
-import {
-  memo,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type MutableRefObject,
-} from 'react'
-import { SWIPE_NAVIGATE_EVENT_BLOCK } from '@/components/lego_blocks/hooks/useWorkspaceTabHistoryBlock'
-import { Check, ChevronLeft, Link2, ExternalLink, Globe, Loader2, RotateCw, X } from 'lucide-react'
-import { copyTextToClipboardBlock } from '@/services/lego_blocks/units/clipboardBlock'
-import { startWebviewShortcutRelayBlock } from '@/services/lego_blocks/units/webviewShortcutRelayBlock'
-import { startWebviewMagnifierBlock } from '@/services/lego_blocks/units/webviewPinchZoomBlock'
-import { startWebviewSiteCleanupBlock } from '@/services/lego_blocks/units/webviewSiteCleanupBlock'
-import { useElectronWebviewLoadErrorBlock } from '@/components/lego_blocks/hooks/shared/useElectronWebviewLoadErrorBlock'
+import { memo, useCallback, useEffect, useMemo, useState, type MutableRefObject } from 'react'
+import { Globe } from 'lucide-react'
+import { useElectronPageBlock, useElectronPageEventsBlock, type ElectronWebviewElementBlock } from '@/components/lego_blocks/hooks/shared/useElectronPageBlock'
+import { NO_CONNECTION_WORDS_BLOCK, useElectronWebviewLoadErrorBlock } from '@/components/lego_blocks/hooks/shared/useElectronWebviewLoadErrorBlock'
+import { useInlinePageBlock } from '@/components/lego_blocks/hooks/shared/useInlinePageBlock'
+import { useRouteActivityBlock } from '@/components/lego_blocks/hooks/shared/useRouteActivityBlock'
+import { useUrlToOpenBlock } from '@/components/lego_blocks/hooks/shared/useUrlToOpenBlock'
 import { useWebviewColorSchemeBlock } from '@/components/lego_blocks/hooks/shared/useWebviewColorSchemeBlock'
 import { useWebviewSiteCheckBlock } from '@/components/lego_blocks/hooks/shared/useWebviewSiteCheckBlock'
-import { useRouteActivityBlock } from '@/components/lego_blocks/hooks/shared/useRouteActivityBlock'
 import { useWindowActivityBlock } from '@/components/lego_blocks/hooks/shared/useWindowActivityBlock'
-import { readUrlShortcutOrch } from '@/services/orchestrators/urlShortcutOrch'
-import { isValidHttpUrlBlock } from '@/services/lego_blocks/units/urlShortcutBlock'
-import { isCapacitorNative } from '@/services/lego_blocks/integrations/fsBlock'
-import {
-  openInlineWebViewBlock,
-  closeInlineWebViewBlock,
-  suspendInlineWebViewBlock,
-  resumeInlineWebViewBlock,
-  updateInlineWebViewFrameBlock,
-  setInlineWebViewThemeBlock,
-  type InlineWebViewTheme,
-} from '@/services/lego_blocks/units/inlineWebViewBlock'
+import { DocumentFailedBlock, DocumentOpeningBlock } from '@/components/lego_blocks/units/DocumentStateBlock'
 import { useUIThemeBlock } from '@/components/lego_blocks/units/UIThemeBlock'
-import { FOCUS_RING_CLASS_BLOCK } from '@/components/lego_blocks/units/ui/selectedStyleBlock'
+import UrlHeaderBlock from '@/components/lego_blocks/units/UrlHeaderBlock'
+import * as APP_ICONS from '@/components/lego_blocks/units/ui/appIconsBlock'
+import { Button } from '@/components/lego_blocks/units/ui/button'
+import { EmptyStateBlock, ErrorStateBlock } from '@/components/lego_blocks/units/ui/StateBlock'
+import { isCapacitorNative } from '@/services/lego_blocks/integrations/fsBlock'
+import type { InlineWebViewTheme } from '@/services/lego_blocks/units/inlineWebViewBlock'
+import { openOutsideBlock } from '@/services/lego_blocks/units/openOutsideBlock'
+import { isValidHttpUrlBlock } from '@/services/lego_blocks/units/urlShortcutBlock'
 import { cn } from '@/lib/utils'
 import { getCurrentWorkspaceProfileBlock } from '@/services/lego_blocks/units/profileContextBlock'
 
@@ -40,18 +25,15 @@ import { getCurrentWorkspaceProfileBlock } from '@/services/lego_blocks/units/pr
 // (existing logins survive), other profiles get their own cookie jar so e.g.
 // work and personal Gmail can stay signed in side by side.
 const LINK_WEBVIEW_PARTITION = getCurrentWorkspaceProfileBlock().webviewPartition
-const ELECTRON_WEBVIEW_UNLOAD_DELAY_MS = 3 * 60 * 60 * 1000
-type ElectronWebviewRefBlock = React.MutableRefObject<ElectronWebviewElementBlock | null>
+type ElectronWebviewRefBlock = MutableRefObject<ElectronWebviewElementBlock | null>
 
-interface ElectronWebviewElementBlock extends HTMLElement {
-  canGoBack?: () => boolean
-  canGoForward?: () => boolean
-  goBack?: () => void
-  goForward?: () => void
-  reload?: () => void
-  executeJavaScript?: (script: string, userGesture?: boolean) => Promise<unknown>
-  getAttribute: (qualifiedName: string) => string | null
-  setAttribute: (qualifiedName: string, value: string) => void
+/** The page on screen, for a bar that stands somewhere else. */
+export interface UrlOpenPageBlock {
+  /** Where it is now, after any click in it */
+  url: string
+  /** Given while there is a page to go back to */
+  onBack?: () => void
+  onReload: () => void
 }
 
 interface UrlDocumentBlockProps {
@@ -65,8 +47,10 @@ interface UrlDocumentBlockProps {
   partition?: string
   /** Hide the URL bar (e.g. when top chrome provides a header toggle). */
   hideHeader?: boolean
-  /** Larger buttons (F9's reading side) */
+  /** The page's edges as the Feed's reading side draws them: to the edge by day, a margin in the dark. */
   roomy?: boolean
+  /** Tells the bar over the page what it needs for the page's buttons, which are then not drawn here. Null when the page goes. */
+  onPage?: (page: UrlOpenPageBlock | null) => void
   /** Suspend the native WKWebView (iOS) — use when a native-layer overlay (e.g. drawer) is open. */
   suspended?: boolean
   /** The look the page is asked for, where this place has a mode of its own (the home canvas). Left out: the app's. */
@@ -117,6 +101,13 @@ const ElectronPersistentWebviewBlock = memo(function ElectronPersistentWebviewBl
   )
 })
 
+/** A browser never tells why a page in a frame did not come; that there is no connection it does say.
+ *  Asked again for each address and each try. */
+function useFrameLoadError(inFrame: boolean, url: string | null, attempt: number): string | null {
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  return useMemo(() => (inFrame && !navigator.onLine ? NO_CONNECTION_WORDS_BLOCK : null), [inFrame, url, attempt])
+}
+
 function UrlDocumentBlock({
   path,
   url: directUrl,
@@ -126,77 +117,38 @@ function UrlDocumentBlock({
   partition,
   hideHeader,
   roomy = false,
+  onPage,
   suspended,
   scrollerRef,
   onCheckUnfinished,
   onPageLoaded,
   pageColorScheme,
 }: UrlDocumentBlockProps) {
-  const [resolvedUrl, setResolvedUrl] = useState<string | null>(directUrl ?? null)
-  const [loading, setLoading] = useState(!directUrl)
-  const [error, setError] = useState<string | null>(null)
+  const { url: resolvedUrl, loading, error } = useUrlToOpenBlock(path, directUrl)
   const [reloadKey, setReloadKey] = useState(0)
-  const [canGoBack, setCanGoBack] = useState(false)
-  const [electronWebviewInstanceKey, setElectronWebviewInstanceKey] = useState(0)
-  const webviewRef = useRef<ElectronWebviewElementBlock | null>(null)
-  const contentAreaRef = useRef<HTMLDivElement | null>(null)
   const isElectronRuntime = Boolean(window.electronAPI?.isElectron)
   // Force the guest site's prefers-color-scheme to match the app. Electron
   // webviews already inherit this via nativeTheme.themeSource (uiThemeOrch);
   // iOS needs it pushed to the native WKWebView's overrideUserInterfaceStyle.
   const { resolvedColorMode } = useUIThemeBlock()
   const inlineWebViewTheme: InlineWebViewTheme = pageColorScheme ?? (resolvedColorMode === 'dark' ? 'dark' : 'light')
-  // Latest theme, read at open time without re-triggering the mount effect.
-  const inlineWebViewThemeRef = useRef(inlineWebViewTheme)
-  inlineWebViewThemeRef.current = inlineWebViewTheme
   const routeActive = useRouteActivityBlock()
   const windowActive = useWindowActivityBlock()
   // InlineWebView is iOS-only; exclude Electron even though Capacitor reports isNativePlatform() there
   const isCapacitorRuntime = isCapacitorNative() && !isElectronRuntime
   const shouldPauseElectronGuest = isElectronRuntime && (!routeActive || !windowActive || Boolean(suspended))
-  const [electronGuestMounted, setElectronGuestMounted] = useState(() => !shouldPauseElectronGuest)
-
-  // Resolve URL from .url file
-  useEffect(() => {
-    if (directUrl) {
-      setResolvedUrl(directUrl)
-      setLoading(false)
-      setError(null)
-      return
-    }
-    if (!path) {
-      setError('No file path or URL provided')
-      setLoading(false)
-      return
-    }
-    let cancelled = false
-    setLoading(true)
-    setError(null)
-    readUrlShortcutOrch(path)
-      .then(result => {
-        if (!cancelled) {
-          setResolvedUrl(result.url)
-          setLoading(false)
-        }
-      })
-      .catch(err => {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Failed to read .url file')
-          setLoading(false)
-        }
-      })
-    return () => { cancelled = true }
-  }, [path, directUrl])
+  const page = useElectronPageBlock({ isElectron: isElectronRuntime, isPaused: shouldPauseElectronGuest })
+  const { webviewRef, isMounted: electronGuestMounted, instance: electronWebviewInstanceKey, canGoBack, goBack: handleGoBack } = page
 
   const isTrusted = useMemo(
     () => resolvedUrl !== null && isValidHttpUrlBlock(resolvedUrl),
     [resolvedUrl],
   )
-  const pageLoadError = useElectronWebviewLoadErrorBlock({
+  const electronLoadError = useElectronWebviewLoadErrorBlock({
     enabled: isElectronRuntime && isTrusted && electronGuestMounted,
     webviewRef,
     resolvedUrl,
-    logSource: 'webview',
+    logSource: 'webview', instance: electronWebviewInstanceKey,
   })
   useWebviewColorSchemeBlock({ webviewRef, scheme: isElectronRuntime && electronGuestMounted ? pageColorScheme : undefined, instance: String(electronWebviewInstanceKey), url: resolvedUrl })
   useWebviewSiteCheckBlock({
@@ -218,323 +170,75 @@ function UrlDocumentBlock({
   }, [isElectronRuntime])
 
   const displayUrl = resolvedUrl ?? ''
+  const shownUrl = page.pageUrl ?? displayUrl
   const displayTitle = useMemo(() => {
     try { return new URL(displayUrl).hostname }
     catch { return 'Website' }
   }, [displayUrl])
-  useEffect(() => {
-    if (!isElectronRuntime) return
-    if (!shouldPauseElectronGuest) {
-      setElectronGuestMounted(true)
-      return
-    }
+  useElectronPageEventsBlock(page, { url: resolvedUrl, isTrusted, scrollerRef })
+  const { areaRef: contentAreaRef, loadError: inlineLoadError } = useInlinePageBlock({ enabled: isCapacitorRuntime && isTrusted, url: resolvedUrl, suspended: Boolean(suspended) || !routeActive, theme: inlineWebViewTheme, reloadKey })
+  const frameLoadError = useFrameLoadError(!isElectronRuntime && !isCapacitorRuntime, resolvedUrl, reloadKey)
+  const pageLoadError = electronLoadError ?? inlineLoadError ?? frameLoadError
 
-    const timeoutId = window.setTimeout(() => {
-      setElectronGuestMounted(false)
-      setCanGoBack(false)
-    }, ELECTRON_WEBVIEW_UNLOAD_DELAY_MS)
-
-    return () => {
-      window.clearTimeout(timeoutId)
-    }
-  }, [isElectronRuntime, shouldPauseElectronGuest])
-
-  const getElectronWebviewBlock = useCallback((): ElectronWebviewElementBlock | null => {
-    if (!isElectronRuntime) return null
-    return webviewRef.current
-  }, [isElectronRuntime])
-
-  // Hand the parent a way to scroll the guest page from the host document.
-  // Keyboard-driven readers need this: the user never clicks into the webview,
-  // so the guest never receives the arrow keys itself.
-  useEffect(() => {
-    if (!scrollerRef) return
-    if (!isElectronRuntime || !electronGuestMounted) {
-      scrollerRef.current = null
-      return
-    }
-    scrollerRef.current = (deltaPx: number) => {
-      const webview = getElectronWebviewBlock()
-      if (!webview?.executeJavaScript) return
-      // Throws (rather than rejects) while a new article's page is still
-      // attaching; a keypress then is simply dropped.
-      try {
-        void webview
-          .executeJavaScript(`window.scrollBy({ top: ${Number(deltaPx)}, behavior: 'instant' })`)
-          .catch(() => { /* guest navigated or was destroyed mid-keypress */ })
-      } catch { /* not dom-ready yet */ }
-    }
-    return () => { scrollerRef.current = null }
-  }, [scrollerRef, isElectronRuntime, electronGuestMounted, getElectronWebviewBlock])
-
-  const remountElectronWebviewBlock = useCallback(() => {
-    setCanGoBack(false)
-    setElectronGuestMounted(true)
-    setElectronWebviewInstanceKey(value => value + 1)
-  }, [])
-
-  // Electron guest views can reload when React re-applies the same `src`
-  // during parent re-renders. Set `src` imperatively only when the target URL
-  // actually changes so workspace-tab switches preserve the live page state.
-  useEffect(() => {
-    if (!isElectronRuntime || !resolvedUrl) return
-    const webview = getElectronWebviewBlock()
-    if (!webview) return
-    if (webview.getAttribute('src') === resolvedUrl) return
-    webview.setAttribute('src', resolvedUrl)
-  }, [getElectronWebviewBlock, isElectronRuntime, resolvedUrl])
-
-  // iOS: track whether the native WKWebView was created by this component
-  // instance so we can use suspend/resume to preserve full session state
-  // (cookies, scroll, forms, auth) instead of destroying and recreating.
-  const iosWebViewMountedRef = useRef(false)
-
-  // iOS: suspend the native WKWebView offscreen (before paint) when the
-  // component is hidden, preserving all session state.
-  useLayoutEffect(() => {
-    if (!isCapacitorRuntime || !isTrusted || !resolvedUrl || !suspended) return
-    if (iosWebViewMountedRef.current) {
-      void suspendInlineWebViewBlock()
-    }
-  }, [isCapacitorRuntime, isTrusted, resolvedUrl, suspended])
-
-  // iOS: overlay a native WKWebView over the content area div, kept in sync
-  // via ResizeObserver so it survives panel resizes and layout changes.
-  // Uses resume (no reload) if the webview was previously suspended.
-  useEffect(() => {
-    if (!isCapacitorRuntime || !isTrusted || !resolvedUrl || suspended) return
-    const el = contentAreaRef.current
-    if (!el) return
-
-    const getRect = () => el.getBoundingClientRect()
-
-    if (iosWebViewMountedRef.current) {
-      // Webview was suspended — restore it at the correct frame (no reload).
-      void resumeInlineWebViewBlock(getRect()).then((resumed) => {
-        // If resume failed (webview was destroyed externally), fall back to open.
-        if (!resumed) void openInlineWebViewBlock(resolvedUrl, getRect(), inlineWebViewThemeRef.current)
-      })
-    } else {
-      // First open — create and load.
-      void openInlineWebViewBlock(resolvedUrl, getRect(), inlineWebViewThemeRef.current)
-      iosWebViewMountedRef.current = true
-    }
-
-    const observer = new ResizeObserver(() => {
-      void updateInlineWebViewFrameBlock(getRect())
-    })
-    observer.observe(el)
-
-    return () => {
-      observer.disconnect()
-      // Component unmounting — truly destroy the webview.
-      void closeInlineWebViewBlock()
-      iosWebViewMountedRef.current = false
-    }
-  }, [isCapacitorRuntime, isTrusted, resolvedUrl, suspended])
-
-  // Push app theme changes to the live iOS webview so an open article re-themes
-  // when the user flips dark/light without needing a reload.
-  useEffect(() => {
-    if (!isCapacitorRuntime || !iosWebViewMountedRef.current || suspended) return
-    void setInlineWebViewThemeBlock(inlineWebViewTheme)
-  }, [isCapacitorRuntime, inlineWebViewTheme, suspended])
-
-  // Webview back-state tracking (Electron only)
-  useEffect(() => {
-    setCanGoBack(false)
-  }, [resolvedUrl])
-
-  useEffect(() => {
-    if (!isElectronRuntime || !isTrusted || !electronGuestMounted) return
-    const webview = getElectronWebviewBlock()
-    if (!webview) return
-
-    const updateCanGoBack = () => {
-      setCanGoBack(Boolean(webview.canGoBack?.()))
-    }
-
-    const stopMagnifier = startWebviewMagnifierBlock(webview)
-    const stopShortcutRelay = startWebviewShortcutRelayBlock(webview, ['sidebar', 'header'])
-    const stopSiteCleanup = startWebviewSiteCleanupBlock(webview as unknown as Parameters<typeof startWebviewSiteCleanupBlock>[0])
-
-    webview.addEventListener('did-navigate', updateCanGoBack)
-    webview.addEventListener('did-navigate-in-page', updateCanGoBack)
-    webview.addEventListener('did-finish-load', updateCanGoBack as EventListener)
-    return () => {
-      stopMagnifier()
-      stopShortcutRelay()
-      stopSiteCleanup()
-      webview.removeEventListener('did-navigate', updateCanGoBack)
-      webview.removeEventListener('did-navigate-in-page', updateCanGoBack)
-      webview.removeEventListener('did-finish-load', updateCanGoBack as EventListener)
-    }
-  }, [electronGuestMounted, getElectronWebviewBlock, isElectronRuntime, isTrusted])
-
-  // macOS 2-finger swipe: useWorkspaceTabHistoryBlock receives it and offers it
-  // here first. The web page on screen takes it if it can go that way; otherwise
-  // the swipe moves through the tab's own history.
-  useEffect(() => {
-    if (!isElectronRuntime) return
-    const onSwipe = (event: Event) => {
-      const direction = (event as CustomEvent<{ direction: 'back' | 'forward' }>).detail?.direction
-      const wv = getElectronWebviewBlock()
-      if (!wv?.isConnected) return
-      const onScreen = typeof wv.checkVisibility === 'function'
-        ? wv.checkVisibility({ visibilityProperty: true } as CheckVisibilityOptions)
-        : wv.offsetParent !== null
-      if (!onScreen) return
-      if (direction === 'back' && wv.canGoBack?.()) {
-        event.preventDefault()
-        wv.goBack?.()
-      } else if (direction === 'forward' && wv.canGoForward?.()) {
-        event.preventDefault()
-        wv.goForward?.()
-      }
-    }
-    window.addEventListener(SWIPE_NAVIGATE_EVENT_BLOCK, onSwipe)
-    return () => window.removeEventListener(SWIPE_NAVIGATE_EVENT_BLOCK, onSwipe)
-  }, [getElectronWebviewBlock, isElectronRuntime])
-
-  const handleGoBack = useCallback(() => {
-    getElectronWebviewBlock()?.goBack?.()
-  }, [getElectronWebviewBlock])
-
+  const reloadElectronPage = page.reload
   const handleReload = useCallback(() => {
-    if (isElectronRuntime) {
-      const webview = getElectronWebviewBlock()
-      if (!electronGuestMounted || !webview?.reload) {
-        remountElectronWebviewBlock()
-        return
-      }
-      try {
-        webview.reload()
-      } catch (error) {
-        if (error instanceof Error && error.message.includes('dom-ready')) {
-          remountElectronWebviewBlock()
-          return
-        }
-        throw error
-      }
-    } else {
-      setReloadKey(k => k + 1)
-    }
-  }, [electronGuestMounted, getElectronWebviewBlock, isElectronRuntime, remountElectronWebviewBlock])
+    if (isElectronRuntime) reloadElectronPage()
+    else setReloadKey(k => k + 1)
+  }, [isElectronRuntime, reloadElectronPage])
 
-  // The page's current address, with a brief check as the only confirmation
-  const [linkCopied, setLinkCopied] = useState(false)
-  const copyLink = useCallback(async () => {
-    if (!resolvedUrl) return
-    await copyTextToClipboardBlock(resolvedUrl)
-    setLinkCopied(true)
-    window.setTimeout(() => setLinkCopied(false), 1500)
-  }, [resolvedUrl])
+  const pageIsShown = !loading && !error && isTrusted
+  useEffect(() => {
+    if (!onPage || !pageIsShown) return
+    onPage({ url: shownUrl, onBack: isElectronRuntime && canGoBack ? handleGoBack : undefined, onReload: handleReload })
+    return () => onPage(null)
+  }, [onPage, pageIsShown, shownUrl, isElectronRuntime, canGoBack, handleGoBack, handleReload])
 
   const openExternal = useCallback(() => {
-    if (!resolvedUrl) return
-    if (window.electronAPI?.openExternal) {
-      window.electronAPI.openExternal(resolvedUrl)
-    } else {
-      window.open(resolvedUrl, '_blank', 'noopener,noreferrer')
-    }
-  }, [resolvedUrl])
+    if (shownUrl) openOutsideBlock(shownUrl)
+  }, [shownUrl])
 
   if (loading) {
-    return (
-      <div className={cn('flex h-full items-center justify-center', className)}>
-        <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-      </div>
-    )
+    return <DocumentOpeningBlock label="Opening the page" className={cn('h-full', className)} />
   }
 
   if (error || !isTrusted) {
     return (
-      <div className={cn('flex h-full flex-col items-center justify-center gap-3 p-8', className)}>
-        <Globe className="h-8 w-8 text-muted-foreground/50" />
-        <div className="text-sm text-destructive">{error ?? 'Invalid or unsupported URL.'}</div>
+      <div className={cn('flex h-full flex-col items-center p-8', className)}>
+        <DocumentFailedBlock what="This page" message={error ?? 'This address cannot be opened here. It has to begin with https.'} />
         {showCloseButton && onClose && (
-          <button type="button" onClick={onClose} className="text-xs text-muted-foreground hover:text-foreground">
-            Close
-          </button>
+          <Button type="button" variant="outline" onClick={onClose}>Close</Button>
         )}
       </div>
     )
   }
 
-  const barButton = cn('shrink-0 text-muted-foreground', roomy
-    ? cn('inline-flex h-[30px] w-[30px] items-center justify-center rounded-lg transition-colors hover:bg-muted hover:text-foreground', FOCUS_RING_CLASS_BLOCK)
-    : 'rounded-md p-1 hover:bg-muted/80 hover:text-foreground')
-  const barIcon = roomy ? 'h-4 w-4' : 'h-3.5 w-3.5'
-
   return (
     <div className={cn('flex h-full min-h-0 flex-col', className)}>
       {/* URL bar */}
-      {!hideHeader && (
-        <div className={cn('ts-doc-header flex shrink-0 items-center', roomy ? 'h-11 gap-0.5 pl-4 pr-3' : 'gap-2 border-b border-border/50 px-4 py-2')}>
-          {isElectronRuntime && (
-            <button
-              type="button"
-              onClick={handleGoBack}
-              disabled={!canGoBack}
-              className={cn(barButton, 'disabled:pointer-events-none disabled:opacity-30')}
-              title="Go back"
-            >
-              <ChevronLeft className={barIcon} />
-            </button>
-          )}
-          <Globe className="h-3.5 w-3.5 shrink-0 text-tone-blue-vivid" />
-          <span className={cn('min-w-0 flex-1 truncate text-muted-foreground', roomy ? 'mx-2 text-body' : 'text-xs')}>{displayUrl}</span>
-          <button
-            type="button"
-            onClick={handleReload}
-            className={barButton}
-            title="Reload"
-          >
-            <RotateCw className={barIcon} />
-          </button>
-          <button
-            type="button"
-            onClick={() => { void copyLink() }}
-            className={barButton}
-            title={linkCopied ? 'Copied' : 'Copy link'}
-            aria-label="Copy link"
-          >
-            {linkCopied ? <Check className={cn(barIcon, 'text-success')} /> : <Link2 className={barIcon} />}
-          </button>
-          <button
-            type="button"
-            onClick={openExternal}
-            className={barButton}
-            title="Open in external browser"
-          >
-            <ExternalLink className={barIcon} />
-          </button>
-          {showCloseButton && onClose && (
-            <button
-              type="button"
-              onClick={onClose}
-              className={barButton}
-              title="Close"
-            >
-              <X className={barIcon} />
-            </button>
-          )}
-        </div>
+      {!hideHeader && !onPage && (
+        <UrlHeaderBlock
+          url={shownUrl}
+          path={path}
+          canGoBack={canGoBack}
+          onBack={isElectronRuntime ? handleGoBack : undefined}
+          onReload={handleReload}
+          onOpenOutside={openExternal}
+          onClose={showCloseButton ? onClose : undefined}
+        />
       )}
 
       {/* Content area */}
-      <div ref={contentAreaRef} className={cn('relative min-h-0 flex-1 overflow-hidden', roomy && 'border-t border-border dark:mx-3 dark:mb-3 dark:rounded-xl dark:border-t-0')}>
+      <div ref={contentAreaRef} className={cn('relative min-h-0 flex-1 overflow-hidden', roomy && 'dark:mx-3 dark:mb-3 dark:mt-2 dark:rounded-xl')}>
         {/* The site would not load: say so here, with the ways out */}
         {pageLoadError && (
-          <div className="absolute inset-0 z-10 flex items-center justify-center bg-background p-6">
-            <div className="w-full max-w-sm text-center">
-              <div className="text-sm font-medium text-foreground">This page did not load</div>
-              <p className="mt-1.5 text-xs text-muted-foreground">{pageLoadError}</p>
-              <div className="mt-4 flex justify-center gap-2">
-                <button type="button" onClick={handleReload} className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted">Try again</button>
-                <button type="button" onClick={openExternal} className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted">Open in browser</button>
-              </div>
-            </div>
+          <div className="absolute inset-0 z-10 flex bg-background">
+            <ErrorStateBlock
+              fill
+              title="This page could not be loaded"
+              description={pageLoadError}
+              onRetry={handleReload}
+              action={{ label: isCapacitorRuntime ? 'Open in Safari' : 'Open in browser', onClick: openExternal }}
+            />
           </div>
         )}
         {isElectronRuntime ? (
@@ -549,19 +253,13 @@ function UrlDocumentBlock({
             />
           ) : (
             <div className="absolute inset-0 flex items-center justify-center bg-background p-6">
-              <div className="w-full max-w-md rounded-2xl border border-border/50 bg-muted/20 p-6 text-center">
-                <div className="text-sm font-medium text-foreground">Webview inactive</div>
-                <p className="mt-2 text-sm text-muted-foreground">
-                  This page was suspended after inactivity. Reload to restore it.
-                </p>
-                <button
-                  type="button"
-                  onClick={handleReload}
-                  className="mt-4 inline-flex rounded-md border border-border px-3 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted"
-                >
-                  Reload webview
-                </button>
-              </div>
+              <EmptyStateBlock
+                fill
+                icon={Globe}
+                title="This page went to sleep"
+                description="It had not been looked at for a while. Load it again to go on."
+                action={{ label: 'Load it again', onClick: handleReload, icon: APP_ICONS.refresh }}
+              />
             </div>
           )
         ) : isCapacitorRuntime ? (

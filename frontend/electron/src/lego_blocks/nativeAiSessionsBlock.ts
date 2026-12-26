@@ -16,7 +16,10 @@ import * as fsPromises from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 
-import { readTranscriptPieceBlock } from './transcriptPieceBlock';
+import { atomicWriteFileSyncBlock } from './atomicWriteBlock';
+import { readJsonToChangeSyncBlock } from './jsonFileBlock';
+import { readTranscriptPieceBlock, type TranscriptPieceBlock } from './transcriptPieceBlock';
+import { transcriptTalkLineBlock } from './transcriptLineBlock';
 
 export type NativeAiSource = 'claude' | 'codex';
 
@@ -57,6 +60,9 @@ function normalizeRootOverride(value: unknown): string | null {
 }
 
 let cachedRoots: NativeAiRootsBlock | null = null;
+
+/** The file may have been changed from outside (`thinkspc settings`): read it again when next asked. */
+export function forgetNativeAiRootsBlock(): void { cachedRoots = null; }
 
 export function readNativeAiRootsBlock(): NativeAiRootsBlock {
   if (cachedRoots) return cachedRoots;
@@ -105,10 +111,11 @@ export function newNativeAiRootsBlock(
 export function writeNativeAiRootsBlock(
   next: Partial<Record<NativeAiSource, string | null>>,
 ): NativeAiRootsBlock {
-  const current = readNativeAiRootsBlock();
+  // As the file is now, not as it was last read; throws when that cannot be told
+  const kept = (readJsonToChangeSyncBlock(getRootsConfigPathBlock()) ?? {}) as Record<string, unknown>;
   const stored: Partial<Record<NativeAiSource, string>> = {};
   for (const source of ['claude', 'codex'] as const) {
-    const raw = source in next ? next[source] : current[source];
+    const raw = source in next ? next[source] : normalizeRootOverride(kept[source]);
     if (raw == null || !String(raw).trim()) continue; // reset → omit from config
     const normalized = normalizeRootOverride(raw);
     if (!normalized) {
@@ -116,11 +123,7 @@ export function writeNativeAiRootsBlock(
     }
     if (normalized !== DEFAULT_ROOTS[source]) stored[source] = normalized;
   }
-  const filePath = getRootsConfigPathBlock();
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const tempPath = `${filePath}.${process.pid}.tmp`;
-  fs.writeFileSync(tempPath, JSON.stringify(stored, null, 2), { encoding: 'utf-8', mode: 0o600 });
-  fs.renameSync(tempPath, filePath);
+  atomicWriteFileSyncBlock(getRootsConfigPathBlock(), JSON.stringify(stored, null, 2), 0o600);
   cachedRoots = null;
   return readNativeAiRootsBlock();
 }
@@ -227,23 +230,24 @@ export async function readNativeAiSessionBlock(
   return fsPromises.readFile(abs, 'utf-8');
 }
 
-/** One piece of a transcript, cut at a line's end (`readTranscriptPieceBlock`): what a full read gives, a
+/** One piece of a transcript (`readTranscriptPieceBlock`): the lines of it that the session parse reads, a
  *  piece at a time, so neither side holds a large transcript whole. Same root lock as a full read. */
 export async function readNativeAiSessionPieceBlock(
   source: NativeAiSource,
   relPath: string,
   offset: number,
-): Promise<{ text: string; next: number | null }> {
+): Promise<TranscriptPieceBlock> {
   const abs = safeResolveBlock(source, relPath);
   if (!abs) throw new Error(`Rejected unsafe native session path: ${source}:${relPath}`);
-  return readTranscriptPieceBlock(abs, offset);
+  return readTranscriptPieceBlock(abs, offset, source);
 }
 
 /** How far back a read-since may go, whatever the window: a session writing enormous amounts can't fill memory. */
 const MAX_SINCE_BYTES = 16 * 1024 * 1024;
-/** The same for one sitting, which is asked for one at a time. A day's work with many pictures passes 16 MB, and what is past this is cut. */
+/** The same for one sitting, which is asked for one at a time, counted in what is handed over; what is past this is cut. */
 const MAX_SITTING_BYTES = 64 * 1024 * 1024;
 const CHUNK_BYTES = 1024 * 1024;
+const NEWLINE = 0x0a;
 const LINE_TIME = /"timestamp":"([^"]+)"/;
 
 /**
@@ -323,7 +327,8 @@ async function lineTimeAtBlock(handle: fsPromises.FileHandle, offset: number, li
  * search on the lines' timestamps finds where the sitting starts, then lines are read forward until one is
  * past its end (at most 64 MB). For an AI summary of one sitting (2026-12-04: digests queued at startup each
  * read a whole 100 MB transcript and ran main out of memory). A line with no timestamp is kept with its
- * neighbours. Same root lock as a full read.
+ * neighbours. The bytes of pictures and the long texts of records that are no part of the talk stay out (transcriptTalkLineBlock):
+ * they were nine tenths of a sitting, 67 MB carried to the page for 0.1 MB of words (2026-12-24). Same root lock as a full read.
  */
 export async function readNativeAiSessionBetweenBlock(
   source: NativeAiSource,
@@ -333,11 +338,11 @@ export async function readNativeAiSessionBetweenBlock(
 ): Promise<string> {
   const abs = safeResolveBlock(source, relPath);
   if (!abs) throw new Error(`Rejected unsafe native session path: ${source}:${relPath}`);
-  return readTranscriptBetweenBlock(abs, startMs, endMs);
+  return readTranscriptBetweenBlock(abs, startMs, endMs, source);
 }
 
 /** readNativeAiSessionBetweenBlock's reading, on a path already checked. */
-export async function readTranscriptBetweenBlock(abs: string, startMs: number, endMs: number): Promise<string> {
+export async function readTranscriptBetweenBlock(abs: string, startMs: number, endMs: number, source: NativeAiSource = 'claude'): Promise<string> {
   const from = Number(startMs) || 0;
   const to = Number.isFinite(Number(endMs)) ? Number(endMs) : Number.MAX_SAFE_INTEGER;
   const handle = await fsPromises.open(abs, 'r');
@@ -353,26 +358,37 @@ export async function readTranscriptBetweenBlock(abs: string, startMs: number, e
       else hi = mid;
     }
     const out: string[] = [];
-    let carry = '';
-    let offset = lo;
-    let first = lo !== 0;
-    let done = false;
-    while (offset < size && offset - lo < MAX_SITTING_BYTES && !done) {
-      const chunk = Buffer.alloc(Math.min(CHUNK_BYTES, size - offset));
-      await handle.read(chunk, 0, chunk.length, offset);
-      offset += chunk.length;
-      const lines = (carry + chunk.toString('utf-8')).split('\n');
-      carry = lines.pop() ?? '';
-      if (first) { lines.shift(); first = false; }
-      for (const line of lines) {
-        const stamp = LINE_TIME.exec(line.slice(0, 4000))?.[1];
-        const ms = stamp ? Date.parse(stamp) : NaN;
-        if (Number.isFinite(ms) && ms > to) { done = true; break; }
-        if (Number.isFinite(ms) && ms < from) continue;
-        out.push(line);
+    let given = 0;
+    /** False when the line is past the sitting. */
+    const take = (line: Buffer): boolean => {
+      const ms = Date.parse(LINE_TIME.exec(line.toString('utf-8', 0, 4000))?.[1] ?? '');
+      if (ms > to) return false;
+      if (ms < from) return true;
+      const text = transcriptTalkLineBlock(source, line);
+      out.push(text);
+      given += text.length;
+      return true;
+    };
+    // The start of a line that ends in a later chunk. Cut on the bytes: a chunk can end within a letter.
+    let begun: Buffer[] = [];
+    let isFirst = lo !== 0;
+    let isDone = false;
+    for (let offset = lo; offset < size && given < MAX_SITTING_BYTES && !isDone;) {
+      const chunk = Buffer.allocUnsafe(Math.min(CHUNK_BYTES, size - offset));
+      const { bytesRead } = await handle.read(chunk, 0, chunk.length, offset);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+      let at = 0;
+      for (let end = chunk.indexOf(NEWLINE); end >= 0 && end < bytesRead && !isDone; end = chunk.indexOf(NEWLINE, at)) {
+        const line = Buffer.concat([...begun, chunk.subarray(at, end)]);
+        begun = [];
+        at = end + 1;
+        if (isFirst) isFirst = false;
+        else isDone = !take(line);
       }
+      if (at < bytesRead) begun.push(chunk.subarray(at, bytesRead));
     }
-    if (!done && carry) out.push(carry);
+    if (!isDone && begun.length > 0) take(Buffer.concat(begun));
     return out.join('\n');
   } finally {
     await handle.close();

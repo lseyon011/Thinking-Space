@@ -1,8 +1,10 @@
 import { RotateCcw } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import ColorPaletteGridBlock from '@/components/lego_blocks/units/ColorPaletteGridBlock'
 import { cn } from '@/lib/utils'
 import { normalizeHexColorBlock } from '@/services/lego_blocks/units/tagBlock'
+import { PopoverBlock } from '@/components/lego_blocks/units/ui/PopoverBlock'
+import { IconButtonBlock } from '@/components/lego_blocks/units/ui/TabActionsBlock'
 
 export interface ColorPickerBlockProps {
   value?: string | null
@@ -26,32 +28,12 @@ export default function ColorPickerBlock({
   const normalized = normalizeHexColorBlock(value)
   const resolvedColor = normalized ?? DEFAULT_COLOR
   const [open, setOpen] = useState(false)
-  const rootRef = useRef<HTMLDivElement | null>(null)
-
-  useEffect(() => {
-    if (!open) return undefined
-
-    const onPointerDown = (event: PointerEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) {
-        setOpen(false)
-      }
-    }
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false)
-    }
-
-    window.addEventListener('pointerdown', onPointerDown)
-    window.addEventListener('keydown', onKeyDown)
-    return () => {
-      window.removeEventListener('pointerdown', onPointerDown)
-      window.removeEventListener('keydown', onKeyDown)
-    }
-  }, [open])
+  const buttonRef = useRef<HTMLButtonElement | null>(null)
 
   return (
-    <div ref={rootRef} className={cn('relative inline-flex items-center', className)}>
+    <div className={cn('relative inline-flex items-center', className)}>
       <button
+        ref={buttonRef}
         type="button"
         title={title}
         className={cn(
@@ -71,22 +53,11 @@ export default function ColorPickerBlock({
         />
       </button>
       {open && !disabled && (
-        <div className="absolute left-0 top-full z-50 mt-1 w-48 rounded-lg border border-border/70 bg-background/95 p-2 shadow-sm backdrop-blur">
+        <PopoverBlock anchor={buttonRef} onClose={() => setOpen(false)} label={title} width="12rem" className="rounded-lg p-2">
           <div className="mb-1.5 flex items-center justify-between gap-2">
             <span className="truncate text-caption font-medium text-foreground">{title}</span>
             {onReset && normalized && (
-              <button
-                type="button"
-                title="Reset color"
-                className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-border/70 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                onClick={() => {
-                  onReset()
-                  setOpen(false)
-                }}
-                aria-label="Reset color"
-              >
-                <RotateCcw className="h-3 w-3" />
-              </button>
+              <IconButtonBlock size="sm" icon={RotateCcw} label="Reset color" className="-my-1 -mr-1" onClick={() => { onReset(); setOpen(false) }} />
             )}
           </div>
           <ColorPaletteGridBlock
@@ -96,7 +67,7 @@ export default function ColorPickerBlock({
               setOpen(false)
             }}
           />
-        </div>
+        </PopoverBlock>
       )}
     </div>
   )

@@ -16,7 +16,7 @@ import {
   type AiLimitsProviderBlock,
   type AiLimitsProviderIdBlock,
 } from '@/services/lego_blocks/units/aiLimitsModelBlock'
-import { isoDayLocalBlock } from '@/services/lego_blocks/units/localDateBlock'
+import { wakingDayBlock } from '@/services/lego_blocks/units/wakingDayBlock'
 
 /** One movement of a provider's weekly meter. */
 export interface PlanUsageMoveBlock {
@@ -29,6 +29,18 @@ export interface PlanUsageMoveBlock {
   pct: number
   /** When the week it was spent in resets, epoch seconds, or null if unknown. */
   weekEndsAt?: number | null
+}
+
+/** Whether two lists hold the same moves in the same order. */
+export function samePlanUsageMovesBlock(a: readonly PlanUsageMoveBlock[], b: readonly PlanUsageMoveBlock[]): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]
+    const y = b[i]
+    if (x.t !== y.t || x.provider !== y.provider || x.baseSid !== y.baseSid || x.pct !== y.pct || (x.weekEndsAt ?? null) !== (y.weekEndsAt ?? null)) return false
+  }
+  return true
 }
 
 export interface PlanUsageDayBlock {
@@ -69,7 +81,7 @@ export function buildPlanUsageDaysBlock(
 
   for (const move of moves) {
     if (move.provider !== provider || !(move.pct > 0)) continue
-    const row = rows.get(isoDayLocalBlock(move.t * 1000))
+    const row = rows.get(wakingDayBlock(move.t * 1000))
     if (!row) continue
     const project = move.baseSid ? projectByBaseSid.get(move.baseSid) : undefined
     if (project) {
@@ -109,6 +121,25 @@ export function formatPlanUsagePctBlock(pct: number): string {
   if (!(pct > 0)) return '0%'
   if (pct < 0.5) return '<1%'
   return `${Math.round(pct)}%`
+}
+
+/** About how wide a character of a week's label is, at the chart's 10 px. */
+const WEEK_LABEL_CHAR_PX = 6
+
+/**
+ * What to print over each week's band, so that no label runs into the next one's or into the axis:
+ * the words when every band has room for them, else the figure alone, and nothing over a band too
+ * narrow for that. One wording for the whole chart. `pct` is null for a week with nothing to say.
+ */
+export function planUsageWeekLabelsBlock(bands: ReadonlyArray<{ pct: number | null; widthPx: number }>): Array<string | null> {
+  const fits = (label: string, widthPx: number) => label.length * WEEK_LABEL_CHAR_PX <= widthPx
+  const words = (pct: number) => `${formatPlanUsagePctBlock(pct)} this week`
+  const roomForWords = bands.every(({ pct, widthPx }) => pct === null || fits(words(pct), widthPx))
+  return bands.map(({ pct, widthPx }) => {
+    if (pct === null) return null
+    const label = roomForWords ? words(pct) : formatPlanUsagePctBlock(pct)
+    return fits(label, widthPx) ? label : null
+  })
 }
 
 /** One weekly window of a provider, and how much of its limit was used in it. */

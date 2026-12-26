@@ -1,15 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import {
-  buildRssDeckEntriesBlock,
-  buildUnreadInboxItemsBlock,
-  collapseDuplicateRssEntriesBlock,
-  rssAlsoInLabelBlock,
-  rssArticleKeyBlock,
-  rssDuplicateItemsBlock,
-  rssReaderFeedsBlock,
-  type RssFeedItemBlock,
-  type RssFeedResultBlock,
-} from '@/services/lego_blocks/units/rssFeedBlock'
+import { buildRssDeckEntriesBlock } from '@/services/lego_blocks/units/rssDeckBlock'
+import { collapseDuplicateRssEntriesBlock, rssAlsoInLabelBlock, rssArticleKeyBlock, rssDuplicateItemsBlock } from '@/services/lego_blocks/units/rssDuplicateBlock'
+import { rssReaderFeedsBlock, type RssFeedItemBlock, type RssFeedResultBlock } from '@/services/lego_blocks/units/rssFeedBlock'
 
 function item(feedId: string, hash: string, link: string, patch: Partial<RssFeedItemBlock> = {}): RssFeedItemBlock {
   return {
@@ -97,10 +89,6 @@ describe('merged views', () => {
     feed('biz', 'WSJ - Business', [item('biz', '1', `${WSJ}?mod=a`)]),
     feed('tech', 'WSJ - Technology', [item('tech', '1', `${WSJ}?mod=b`, { read: true, viewedAt: 'x' })]),
   ]
-
-  it('leaves an article out of the unread inbox once any copy is read', () => {
-    expect(buildUnreadInboxItemsBlock(feeds, new Set())).toEqual([])
-  })
 
   it('collapses the deck across sources but not away from a chosen source', () => {
     expect(buildRssDeckEntriesBlock(feeds).map(entry => entry.item.id)).toEqual(['tech::1'])

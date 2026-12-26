@@ -1,9 +1,13 @@
+import { isExcalidrawPathBlock } from '@/services/lego_blocks/units/excalidrawPathBlock'
+import { shownFileNameBlock } from '@/services/lego_blocks/units/shownFileNameBlock'
+import { feedAddressBlock } from '@/services/lego_blocks/units/feedAddressBlock'
+import { HOME_SECTION_PAGES_BLOCK } from '@/services/lego_blocks/units/homeSectionPagesBlock'
 import { isExternalDocumentPathBlock } from '@/services/lego_blocks/units/externalDocumentPathBlock'
 import {
   STORAGE_KEYS,
   getJsonStorageItem,
   getStorageItem,
-} from '@/services/orchestrators/storageOrch'
+} from '@/services/lego_blocks/units/storageKeyBlock'
 import type { WindowContextBlock } from '@/services/lego_blocks/units/windowContextBlock'
 
 export interface AppWorkspaceTab {
@@ -143,14 +147,6 @@ export function readScopedAppShellActiveTabIdBlock(windowContext: WindowContextB
   return getStorageItem(STORAGE_KEYS.appShellActiveTabId) ?? ''
 }
 
-export function toTitleCase(value: string): string {
-  return value
-    .split(/[\s_-]+/)
-    .filter(Boolean)
-    .map(part => `${part[0]?.toUpperCase() ?? ''}${part.slice(1)}`)
-    .join(' ')
-}
-
 export function safeDecodeURIComponent(value: string): string {
   try {
     return decodeURIComponent(value)
@@ -159,27 +155,58 @@ export function safeDecodeURIComponent(value: string): string {
   }
 }
 
-export function getTabLabel(route: string, labelByPath: Map<string, string>, webullLabel?: string): string {
+export function getTabLabel(route: string, labelByPath: Map<string, string>): string {
   const { pathname, search } = parseTabRoute(route)
   if (pathname === '/thinking-space') {
     const filePath = search.get('file')?.trim()
     if (filePath) {
       const decoded = safeDecodeURIComponent(filePath)
       const name = decoded.split('/').filter(Boolean).pop() || 'File'
-      return isExternalDocumentPathBlock(decoded) ? `External · ${name}` : `Space · ${name}`
+      return isExternalDocumentPathBlock(decoded) ? `External · ${name}` : name
     }
   }
 
-  if (pathname === '/thinking-organizer' || pathname === '/file-organizer') {
-    const tab = search.get('tab')?.trim()
-    if (tab) return `Organizer · ${toTitleCase(tab)}`
-  }
-
-  if (pathname === '/webull' && webullLabel) return webullLabel
-
-  return labelByPath.get(pathname) ?? 'Workspace'
+  const homeSection = Object.values(HOME_SECTION_PAGES_BLOCK).find(page => page.path === pathname)
+  return homeSection?.title ?? labelByPath.get(pathname) ?? 'Thinking Space'
 }
 
+/** What a tab card draws an icon for: the page's address, or the kind of the open file. */
+export function tabPlaceBlock(route: string): string {
+  const { pathname, search } = parseTabRoute(route)
+  const file = pathname === '/thinking-space' ? safeDecodeURIComponent(search.get('file')?.trim() ?? '').toLowerCase() : ''
+  if (!file) return pathname
+  if (isExcalidrawPathBlock(file)) return 'file:drawing'
+  const kind = /\.(pdf|epub|png|jpe?g|gif|webp|svg|heic)$/.exec(file)?.[1]
+  return !kind ? 'file:note' : kind === 'pdf' || kind === 'epub' ? `file:${kind}` : 'file:image'
+}
+
+/** What a tab's card is known by, beside its name. */
+export const tabCardBlock = (tab: AppWorkspaceTab) => ({ id: tab.id, place: tabPlaceBlock(tab.route) })
+
+/** A tab saved before 2026-12-25 can still carry "Space · " before its note's name. */
+export const ownTabNameBlock = (label: string): string => label.replace(/^Space · /, '')
+
 export function resolvePreferredSameRouteTabLabel(cachedLabel: string | undefined, derivedLabel: string): string {
-  return cachedLabel?.trim() || derivedLabel
+  // A tab saved before 2026-12-23 can still carry the word every page without a name had.
+  return cachedLabel === 'Workspace' ? derivedLabel : ownTabNameBlock(cachedLabel?.trim() ?? '') || derivedLabel
+}
+
+/**
+ * The name of the place a route shows, for the iPhone's one tab pill, which names what is on
+ * screen rather than the tab: the Feed even when a tab shows it inside its own page
+ * (feedAddressBlock), and a note by its own name. `isListShown`: the iPhone shows the tab's list, and the
+ * page its address names is under it.
+ */
+export function getPlaceLabelBlock(route: string, labelByPath: Map<string, string>, { feedAddress = feedAddressBlock(), isListShown = false }: { feedAddress?: string; isListShown?: boolean } = {}): string {
+  const { pathname, search } = parseTabRoute(route)
+  const feed = parseTabRoute(feedAddress)
+  // `show` (WORKSPACE_SHOW_PAGE_PARAM_BLOCK) only tells the tab to open the page, and is gone from its address at once.
+  const feedParams = [...feed.search].filter(([key]) => key !== 'show')
+  if (!isListShown && pathname === feed.pathname && feedParams.every(([key, value]) => search.get(key) === value)) return labelByPath.get('/feed') ?? 'Feed'
+  const filePath = pathname === '/thinking-space' ? search.get('file')?.trim() : undefined
+  if (filePath) {
+    const name = safeDecodeURIComponent(filePath).split('/').filter(Boolean).pop() || 'File'
+    return shownFileNameBlock(name)
+  }
+  return getTabLabel(route, labelByPath)
 }

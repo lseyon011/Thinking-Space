@@ -1,3 +1,5 @@
+// Loaded with the file, where no time limit applies; the imports inside the tests then return at once.
+import '@/services/orchestrators/aiActivityChainDigestOrch'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProjectSessionDigest } from '@/services/lego_blocks/units/aiActivitySessionDigestBlock'
 
@@ -194,6 +196,12 @@ describe('a multi-session chain composes', () => {
     expect(input.sessions.map(s => s.title)).toEqual(['A', 'B'])
     expect(result?.digest.title).toBe('Composed title here')
     expect(result?.digest.stitched).toBe(true)
+  })
+
+  it('is composed anew when a person asks for that', async () => {
+    const two = chain([seed({ sessionId: 's1' }), seed({ sessionId: 's2' })])
+    await ensureChainDigestOrch(two, { refresh: true })
+    expect(runContract.mock.lastCall![2]).toMatchObject({ refresh: true })
   })
 
   it('degrades to a labelled concatenation when the stitch fails', async () => {

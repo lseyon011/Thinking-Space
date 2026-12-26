@@ -74,9 +74,28 @@ export interface TabRecordMetaBlock {
 export type TabRecordBlock<F extends TabFieldsBlock> = TabValuesBlock<F> & TabRecordMetaBlock
 
 /** Names a tab's own fields cannot use: the record's own, and the app's hierarchy keys. */
-export const TAB_RESERVED_FIELD_NAMES_BLOCK: readonly string[] = [
+export const TAB_RESERVED_FIELD_NAMES_BLOCK = [
   'id', 'title', 'body', 'path', 'created', 'updated', 'tab_record', 'set_aside', 'extra', 'parent', 'type', 'level',
-]
+] as const
+
+/**
+ * Says a bad field name while the tab is written, where the mistake is: `fields: F & TabFieldNamesBlock<F>`.
+ * `copyOf` would otherwise pass every check and stop the tab from opening (`fieldNameProblemBlock` is the
+ * whole rule, when it runs). The sentence is the type, so that the compiler's message holds it.
+ */
+export type TabFieldNamesBlock<F> = {
+  [K in keyof F]: string extends K ? unknown
+    : K extends (typeof TAB_RESERVED_FIELD_NAMES_BLOCK)[number] ? 'Every item already has this name: pick another.'
+      : K extends Lowercase<K & string> ? (K extends `${string}${'-' | ' ' | '.'}${string}` ? 'A field name is lowercase letters, digits and underscores: copy_of.' : unknown)
+        : 'A field name is lowercase letters, digits and underscores: copy_of.'
+}
+
+/** Why a field cannot have this name, or null. */
+export function fieldNameProblemBlock(name: string): string | null {
+  if ((TAB_RESERVED_FIELD_NAMES_BLOCK as readonly string[]).includes(name)) return `"${name}" is a name every item already has; pick another field name.`
+  if (!/^[a-z][a-z0-9_]{0,39}$/.test(name)) return `Field "${name}" must be lowercase letters, digits and underscores (for example "copy_of").`
+  return null
+}
 
 const OWN_FRONTMATTER_KEYS = ['title', 'tab_record', 'id', 'created', 'updated', 'set_aside']
 
@@ -85,6 +104,14 @@ const TAB_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,39}$/
 /** A tab id, a collection name or a table name: lowercase words joined by dashes. */
 export function isTabNameBlock(value: string): boolean {
   return TAB_ID_PATTERN.test(value)
+}
+
+/**
+ * Whether a folder's name can be a thing's id. Of any length: what `createTabRecordIdBlock` makes is longer
+ * than a tab's name may be, and an id that was once written must always be read (a limit here hid saved things).
+ */
+export function isTabRecordIdBlock(value: string): boolean {
+  return /^[a-z0-9][a-z0-9-]*$/.test(value)
 }
 
 function isoDay(value: Date): string {
@@ -116,8 +143,9 @@ export function coerceTabFieldBlock<T>(field: TabFieldBlock<T>, raw: unknown): T
     }
     case 'boolean':
       if (typeof raw === 'boolean') return raw as unknown as T
-      if (raw === 'true' || raw === 'yes') return true as unknown as T
-      if (raw === 'false' || raw === 'no') return false as unknown as T
+      // Excel and Numbers write TRUE.
+      if (typeof raw === 'string' && /^(true|yes)$/i.test(raw)) return true as unknown as T
+      if (typeof raw === 'string' && /^(false|no)$/i.test(raw)) return false as unknown as T
       return fallback()
     case 'date':
       if (raw === null) return null as unknown as T
@@ -132,6 +160,13 @@ export function coerceTabFieldBlock<T>(field: TabFieldBlock<T>, raw: unknown): T
       if (typeof raw === 'string' && field.choices?.includes(raw)) return raw as unknown as T
       return fallback()
   }
+}
+
+const UNREAD = Symbol('unread')
+
+/** Whether the note holds something here that the field cannot be read from: "about 400" in a number. */
+export function isUnreadBlock(field: TabFieldBlock<unknown>, raw: unknown): boolean {
+  return !isEmptyTabValue(raw) && coerceTabFieldBlock<unknown>({ ...field, fallback: UNREAD }, raw) === UNREAD
 }
 
 function isoTime(raw: unknown, fallback: string): string {
@@ -174,10 +209,12 @@ export function decodeTabRecordBlock<F extends TabFieldsBlock>(
   text: string,
   at: { path: string; id: string },
 ): DecodedTabRecordBlock<F> {
-  const { frontmatter, body } = parseMarkdownFrontmatterBlock(text)
+  const { frontmatter, body } = parseMarkdownFrontmatterBlock(text, { asWritten: true })
   const values: Record<string, unknown> = {}
   for (const [name, field] of Object.entries(fields)) values[name] = coerceTabFieldBlock(field, frontmatter[name])
-  const title = typeof frontmatter.title === 'string' && frontmatter.title.trim() ? frontmatter.title : at.id
+  // YAML reads a title written by hand as `1984` or `2026-12-25` as a number or a day.
+  const rawTitle = frontmatter.title instanceof Date ? isoDay(frontmatter.title) : typeof frontmatter.title === 'number' ? String(frontmatter.title) : frontmatter.title
+  const title = typeof rawTitle === 'string' && rawTitle.trim() ? rawTitle : at.id
   const record = {
     ...values,
     id: at.id,
@@ -204,11 +241,17 @@ export function encodeTabRecordBlock<F extends TabFieldsBlock>(input: {
   record: TabRecordBlock<F>
   /** The frontmatter the note had when last read; unknown keys are kept. */
   previousFrontmatter?: Record<string, unknown>
+  /** The fields this save sets. Any other keeps what the note says, also when the tab cannot read it. */
+  changed?: readonly string[]
 }): string {
-  const { fields, marker, record, previousFrontmatter = {} } = input
+  const { fields, marker, record, previousFrontmatter = {}, changed = [] } = input
   const own = new Set<string>([...Object.keys(fields), ...OWN_FRONTMATTER_KEYS])
   const frontmatter: Record<string, unknown> = { title: record.title }
   for (const name of Object.keys(fields)) {
+    if (!changed.includes(name) && isUnreadBlock(fields[name], previousFrontmatter[name])) {
+      frontmatter[name] = previousFrontmatter[name]
+      continue
+    }
     const value = (record as Record<string, unknown>)[name]
     // An empty value is left out of the file rather than written as `null`, `""` or `[]`:
     // the note then lists only what is known, and reads back as the field's fallback.

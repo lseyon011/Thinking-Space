@@ -1,160 +1,120 @@
-# Durability Contract (Enforced, written 2026-08-22)
+# Durability Contract (Enforced)
 
-Typed text is the one thing in this app a user cannot regenerate. AI writes most
-of what passes through Thinking Space; when a human has explicitly chosen to
-*write*, those characters are the highest-value bytes in the product. Losing one
-is worse than any crash, any stale cache, any missed sync.
+Typed text is the one thing in this app a user cannot regenerate. Losing it is worse than any crash, any stale cache, any missed sync.
 
-Two rules, and everything below is machinery serving them:
+Each line is a rule. How they were learned, what was measured and what was fixed when: [DURABILITY-WHY.md](../history/DURABILITY-WHY.md).
 
-> **1. The editor buffer is never the only copy of typed text — in any save mode.**
+## The two rules
+
+> **1. The editor buffer is never the only copy of typed text, in any save mode.**
 >
 > **2. A write never truncates the previous version of a file.**
 
-## Rule 2 first: writes must be atomic
+## Writing a file
 
-`vault:write` truncated before writing (`frontend/electron/src/index.ts`, the
-`fsPromises.writeFile` form). `writeFile` opens with `O_TRUNC`, so a crash inside
-that window does not cost you the newest keystrokes — it costs **the entire
-note**, including paragraphs that were safely on disk for an hour. Auto-save
-fires every 1200ms, so the app sat inside that window continuously.
+- Write to a dot-prefixed temp in the same directory, `fsync` it, rename it over the target, then `fsync` the directory if allowed (`atomicWriteBlock.ts`).
+- Never a rename by hand; `atomicWriteFileSyncBlock` where code cannot wait. A small JSON file to change:  `readJsonToChangeSyncBlock`. A new store is one line in `tests/writersCutOff.test.ts`.
+- A log only added to uses `appendLinesSyncBlock`: half a line must not take the next with it.
+- Keep the target's mode; write through symlinks, never replace them.
+- Sweep stale temps on the first write into a directory, never at startup; leave a running process's.
+- Every backend needs its own answer. On the phone only `VaultFileWrite.swift` writes: the Filesystem plugin's rename deletes the old file first.
+- Read, change, write back: `changeFileBlock(path, now => next)`, in turn with every window. A tab's files are held meanwhile (`tabWritesBlock.ts`). A new store is one line in `twoWindows.test.ts`.
+- A change to a text on screen is written with `expected`, that whole text (never a date): another on disk refuses it.
+- No write before a good read (`readIfThereBlock`, `listIfThereBlock`): a failed read is not "nothing there". With the vault gone both throw: it is never made.
+- A name for a new, renamed or moved file is free only when `isCertainlyMissingBlock` says so; `create` refuses otherwise.
+- One writer per note, one write at a time. After it, compare the file with what was meant.
+- iCloud's other versions of a note: joined or put beside it, then settled (`joinVersionsOrch`).
+- What this version does not understand stays in the file (`keptFileBlock`).
+- Never write a file anew from a model that holds less than it: change the original, only where a person did, and say before saving what cannot be kept.
 
-The inversion that makes this memorable: 500 lines up in the same file, the
-Excalidraw plugin installer already wrote tmp-then-rename. **A disposable
-downloaded asset had crash-safe writes and the user's notes did not.**
+## Saving what is typed
 
-**Measured 2026-08-22**, a 60MB replacement with a separate process spinning on
-`statSync` throughout:
+- Auto-save controls publication, the journal controls durability: nothing in the journal path is gated on `autoSaveEnabled`.
+- Auto-save is the only mode; ⌘S saves sooner. One shared `SaveStatusBlock`, not clickable, names the location.
+- Done saves and returns to reading. ✕ always closes: it saves first, and stays if the save fails; so does a table's.
+- Leave an editor through `saveAll`, with a draft until the file has the text. Ending an edit never writes.
+- Two journal tiers: hot in `localStorage` (250 ms, synchronous; on the Mac's disk within a second, `keepTypedOnDiskBlock`), durable in the vault's `.thinking-space/drafts/` (2 s idle).
+- A durable draft is plain markdown at a predictable path, its header naming target and provenance; never JSON or a blob. Recovery never depends on the software that crashed.
+- A journal holds one document.
+- The journal is driven by changes, never a periodic timer; its writes coalesce.
+- Typing never waits for a read: what is typed is joined below the file when it arrives (`typeOntoContentBlock`).
+- Never assign a read-back to the buffer: rebase onto it (`rebaseBufferOntoWriteBlock`). Resolve the journal only when the buffer equals the disk.
+- A failed save always tries again, 2 s doubling to 30 s (`useSaveByItselfBlock`); never in To Do mode.
+- Offered as a draft (`keepTextAsDraftBlock`): what a failed save on the way out, an ended write or a clash with words typed here would lose. A board is kept on the device.
 
-| Path | Observations | Truncated | Smallest seen |
-|---|---|---|---|
-| `fsPromises.writeFile` (old) | 2,338,934 | 5,428 | **0 bytes** |
-| `atomicWriteFileBlock` | 2,371,069 | 0 | — |
+## Leaving a document
 
-"Smallest seen: 0" is the whole finding — the file was observable as completely
-empty. Any crash sampled in that window would have taken the note with it.
+- Every path that clears or replaces `content` goes through one function: flush both tiers, then transition; if that fails, the transition is cancelled, not the text.
+- A toggle must not be destructive: a change of note kind keeps both documents.
+- Flush on unmount and `onLeavingAppBlock`.
+- On quit main broadcasts a flush and waits, bounded. A window answers once, when every write landed (`beforeQuitBlock`).
 
-**FIXED 2026-08-22** — `lego_blocks/atomicWriteBlock.ts`, wired into
-`vault:write`, `vault:writeBytesBase64`, and the community-plugins write.
-Regression test is `frontend/tests/atomicWriteBlock.test.ts`; its mid-write case
-uses a **worker thread** reader, because an async loop on the test's own thread
-gets scheduled exactly once and passes vacuously. Verified against the old code
-before landing: `bad: 2219, minSeen: 0`.
+## Drafts
 
-- Write to a dot-prefixed temp in the **same directory** (rename is only atomic
-  within a filesystem), then rename over the target.
-- **`fsync` the temp before renaming.** Without it the rename can land before
-  the bytes do, and a power loss leaves a correctly-named partial file — exactly
-  the failure atomicity was meant to remove. `fsync` the directory too, so the
-  rename itself is durable; best-effort, since not every filesystem allows it.
-- **Preserve the target's mode**, and **write through symlinks** rather than
-  replacing them. `writeFile` did both; rename does neither unless asked. A
-  vault with a symlinked folder would otherwise be silently detached on save.
-- Sweep stale temps **per directory, on first write into it** — not as a
-  startup walk. A full sweep is a 20k-file walk to find nothing in the normal
-  case; the realistic case is that the app died writing today's note and the
-  next thing you do is write today's note again.
-- Every backend needs its own answer — Electron via `fs.rename`, Capacitor via
-  its `rename`, OPFS separately. Electron is where writing happens and ships first.
+- Restore drops no line of either text: what is typed is saved first, then the two are joined; a step that cannot keep a text calls it off. Nothing is written before.
+- A restored draft goes only when a save was read back with its text in it. A restore that is undone keeps its draft.
+- The offer stays until the person chooses. Discard has an Undo.
+- A drawing's draft never goes into a note; tasks go only to To Do mode.
 
-## Rule 1: the durability ladder
+## Crashes
 
-**Auto-save controls publication. The journal controls durability.** These were
-conflated: turning auto-save off removed the *only* protection typed text had,
-which meant the setting a careful writer is most likely to enable was the one
-that made loss certain. Nothing in the journal path may be gated on
-`autoSaveEnabled`.
+- Record intent before file operations (a move: `moveWithLinksOrch`). Write, verify by reading, then clear the origin; no delete first.
+- A crash during cleanup never deletes: the journal outranks the litter sweep.
 
-**Manual mode was removed 2026-10-28** (composer and Explorer). Nobody types
-text they don't want kept, and the toggle lived on a status chip, so clicking
-"Saved" silently switched saving off — and in the Explorer, ✕ in manual mode
-*discarded* edits. Auto-save is the only mode; ⌘S saves sooner. Save state is
-shown by one shared, non-clickable `SaveStatusBlock` that names the location
-("Saved to iCloud"). In the Explorer, **Done** saves and returns to reading,
-and **✕ always closes** — saving first, and refusing to close if the save fails.
+## Deleting
 
-Two tiers, because the two failure modes have different survivors:
+- A note is empty only when its body is blank, it holds no canvas block (a damaged one counts), and it has no title, emotions or tags the person set.
+- A file with nothing but generated frontmatter is litter and is deleted, judged from its content, not from memory.
+- Never delete a file with anything a human put there, hand-written frontmatter too, or one whose path has a journal entry with unsaved text.
+- Empty drafts go at once; others never age out silently.
+- A board-inbox note is deleted only after a board write containing it succeeds, and only the desktop board takes them in.
+- A file leaves the vault only by the person's hand, to the Trash, through `trashTabFilesOrch`. Nothing else removes a file, and never from a timer, a load or a run.
 
-| Tier | Store | Cadence | Survives |
-|---|---|---|---|
-| Hot | `localStorage` | ~250ms, synchronous | Crash, force-quit |
-| Durable | vault file under `.thinking-space/drafts/` | ~2s idle or every N chars | App reinstall, machine migration, app never booting again |
+## Testing
 
-Tier 1 is synchronous on purpose: `pagehide` and `beforeunload` do not reliably
-await async work, so it is the only store that can be flushed on the way out.
+- Crash safety is shown by faults: after an abort at any step, files and journal together hold every character typed.
+- Also: the round trip `setEditorBody(editorBody(c)) === c`, the transition matrix, and that typing, deleting and leaving leaves no empty file.
+- The decisions live in `noteComposerBlock`, tested, not inline.
 
-Tier 2 lives **in the vault** because the vault is the only store that outlives
-the app. `localStorage` dies with an iOS reinstall (sandbox wipe) and with an
-Electron userData reset — and userData is not sacred here, it has already been
-renamed once (see the one-shot migration in `electron/src/index.ts`).
+## Why, and the details
 
-**Tier 2 is plain markdown at a predictable path**, with a small YAML header
-naming the intended target and recording provenance. Not JSON, not a blob.
+### Leaving the app
 
-> Recovery must never depend on the software that crashed.
+`onLeavingAppBlock` is `beforeunload`, `pagehide`, the page hidden, and on the phone the app no longer being the active one: iOS
+tells the page nothing more before it ends an app that is in the back (2026-12-24).
 
-If the app is dead, the draft opens in TextEdit or Obsidian.
+### Writing on the phone
 
-## The transition chokepoint
+The Filesystem plugin's rename (ion-ios-filesystem 1.1.4) deletes the file that is there and then moves the new one in: an
+app ended in between left no note, and a version iCloud brought in between was lost (found 2026-12-24). `VaultFileWrite.swift`
+makes the text whole beside the file, waits its turn inside NSFileCoordinator, compares what is there with `expected`, and
+renames once. After ten seconds without a turn the save fails in words, and that write never happens later. Changes to one
+file run in the order they were asked for (`inOrderBlock`). A new note whose write was ended stands beside its name;
+`leftoverTextsBlock` offers it with its name and time. Tests: `phoneSaveBesideIcloud.test.ts`, `iosFileWrite.test.ts`
+(`scripts/ios-write/try.sh`, which ends the real Swift code at each step).
 
-Every path that clears or replaces `content` — project pick, Explorer pick,
-recent pick, note-kind change, New note, unmount — routes through one function.
-It requires **durability, not publication**: flush both journal tiers, and only
-then transition. In manual mode this must not write the note file.
+### Several programs, one note
 
-**If the flush fails, the transition is cancelled — not the text.**
+The app and each `thinkspc` take turns at comparing with `expected` and replacing (`fileTurnBlock.ts`).
 
-Every one of these paths previously cleared optimistically. Live bugs this
-closes, all reachable in the shipped app as of 2026-08-22:
+### Two devices, one note
 
-- Switching note kind to To Do ran `setContent('')` unconditionally in the
-  destination-load effect. Prose typed before the switch was destroyed outright.
-- `startNewNote` cleared the buffer without checking whether it was ever written.
-- A failed auto-save never retried: the effect only re-fires on `content`
-  change, so stopping after a failure left text unsaved with an error string.
-- No `beforeunload`, `pagehide`, or unmount flush existed anywhere in the composer.
+Looked for when a note is opened or come back to, on the phone only, never in a walk. What the two began from is not known:
+a line only one of them has stays (`joinVersionBlock`). Other properties or another drawing: a copy beside it. A version
+is settled by its very text, and nothing removes one.
 
-**FIXED 2026-08-22**, ahead of the chokepoint itself, since all four destroy
-text in the shipped app:
+### Typing while a note is read
 
-- Note kind now **stashes both documents** instead of clearing. Todo mode reuses
-  the one editor buffer for a different document (one task per line), so the
-  swap is symmetric and flipping back returns exactly what you had. A toggle
-  must not be destructive.
-- `startNewNote` saves first and **aborts the clear if the save fails**, saying
-  so. The transition loses, never the text.
-- Failed saves retry with backoff (`saveRetryDelayBlock`, 2s doubling to a 30s
-  ceiling). Not gated on `autoSaveEnabled` — it only ever retries an attempt
-  that already happened, so in manual mode it finishes the save the user asked
-  for rather than starting one they didn't. Never in todo mode: `todos.create`
-  appends, so retrying a partial success would duplicate tasks.
-- Teardown flushes on unmount, `beforeunload`, and `pagehide`. Unmount is the
-  reliable half; the window events are best-effort, which is precisely why the
-  journal exists rather than this being the whole answer.
+The editor takes over a changed text only once typing rests. A key that comes
+from an editor still behind the page is replayed onto the page's text, never
+put in its place. Nothing is saved before the file has been read.
 
-**FIXED 2026-10-28 — a save landing overwrote typing done during the save.**
-`save()` captured `content`, awaited write + fsync + rename + read-back, then
-`setContent(refreshed.content)`. Every keystroke in that window was replaced by
-the older on-disk text, and `journal.resolve()` then forgot the draft too. Edit
-saves always restamp `updated_at`, so disk never equals what was submitted —
-it happened on *every* save; the fsync added for rule 2 widened the window on
-iCloud vaults. The conflict path was worse: it replaced the buffer with the
-other writer's version outright, and an mtime-only touch (iCloud) counts as a
-conflict. Both now go through `rebaseBufferOntoWriteBlock`, which replays the
-user's edit and the disk's edit onto the submitted text when their spans are
-disjoint, and keeps the user's text when they overlap. The journal is resolved
-only when the buffer equals the disk. Rule: **never assign a read-back to the
-buffer — rebase onto it.** Tests: `tests/noteComposerRebaseOnWriteBlock.test.ts`.
+### Words that were never a file
 
-**FIXED 2026-12-17 — Restore replaced what was in the editor.** It also took the
-draft for the whole of its file without reading that file.
-
-**FIXED 2026-12-17 — a note and the to-dos behind it shared one journal entry.**
-To Do mode borrows the editor, so whichever of the two was typed last replaced
-the only copy of the other: tasks not added yet were lost with the page, and so
-was a note's last second of typing. Each has its own journal now
-(`useNoteDraftJournalBlock('tasks')`), and a `tasks` draft is restored into To Do
-mode, after any tasks already there. Rule: **one journal holds one document.**
+On the phone the app starts on Home, and after a crash too. But the newest words of this sitting whose note was never
+written open in New Note, in it (`unwrittenDraftBlock`, 2026-12-25). A file that is there is never touched, also one that
+comes meanwhile: that draft is offered. The same words are not opened at two starts in a row, or a note that ends the app
+would trap it.
 
 ### Restoring a draft
 
@@ -168,8 +128,21 @@ text calls Restore off; the draft stays on the list.
    if one holds all of the other, that one; otherwise the file with the draft's
    own lines below it. No line of either is dropped. If each has its own
    drawing, the draft gets the next free file name instead.
+   A draft that belongs to no file (kept from a comment, a board, a table) gets a
+   new note, never the one that is open (2026-12-24: it replaced that note's text).
 3. The old journal entry is adopted by the journal of the document it went into,
    and deleted with it: when a save has been read back with this text in it.
+
+**Two pages offer drafts, with the same pieces.** New Note offers all of them. A note's own
+page offers the words of that note (`useOpenNoteDraftsBlock`, 2026-12-23), and Restore opens
+its editor on the joined text; before Restore nothing is written. Tasks stay with To Do mode.
+If the file was written after the draft and has text the draft lacks, the line says so
+(`changedSince`).
+The line quotes and counts only what the file does not have (`unsavedPartOfDraftBlock`, by the
+same coverage question per line), or the whole draft when there is no file. A page looks for drafts once; a later look only takes away what was
+settled elsewhere. New Note also adds, each time it is shown, text another page could not save and said is waiting there (`keepTextAsDraftBlock`). A note's page waits five seconds with a draft typed just now, which may be on
+its way into the file. A restore that is undone keeps its draft. Tests: `openNoteDrafts.test.tsx`,
+`keptTextOffered.test.tsx`.
 
 The offer is one line on the page (`NoteDraftBannerBlock`). It stays until the
 person chooses, however short the draft is. **Discard deletes late:** the line says
@@ -185,7 +158,7 @@ The decision rules live in `noteComposerBlock` (`bufferHasUnsavedTextBlock`,
 they are the part worth testing — see `tests/noteComposerDurabilityBlock.test.ts`.
 The orchestrator around them is wiring.
 
-## Crash consistency
+### Crash consistency
 
 Assume crashes. Record **intent before file operations**, so every crash point
 has exactly one answer:
@@ -206,8 +179,12 @@ sweep, always. A stray empty file beats a deleted paragraph.
 The app-update quit path needs its own handling: the auto-updater quits the app
 and renderer `beforeunload` is not reliable across every quit path. Main
 broadcasts a flush on `before-quit` and waits, bounded, for acknowledgement.
+Main takes one answer per window, so the preload sends it when **every** handler of
+`onFlushBeforeQuit` is done (2026-12-23: the first one answered for all, and a drawing's
+quick answer let the app quit during the board's write; `preloadQuitFlush.test.ts`). A handler
+is done when its write has landed, also one that was already running.
 
-## Emptiness, and not littering the vault
+### Emptiness, and not littering the vault
 
 A note is **empty** only when all of these hold:
 
@@ -248,7 +225,7 @@ Reaping rules:
   An empty file with *hand-written* frontmatter may be a deliberate stub.
 - **Never** delete while a journal entry claims unsaved text for that path.
 - **A board-inbox note is deleted only after a board write containing it
-  succeeds** (`boardInboxBlock`, `CanvasSurfaceOrch` `inbox`). The board is one
+  succeeds** (`boardInboxBlock`, `useCanvasInboxBlock`). The board is one
   file every holder overwrites whole, so phone notes never go into it directly,
   and only the desktop board pulls the inbox in — two pullers could each drop
   the other's placement and both delete the note's file.
@@ -258,55 +235,9 @@ Reaping rules:
 - Journal drafts are themselves litter: empty ones GC immediately; non-empty
   unresolved ones are **never** aged out silently. That is what they are for.
 
-## Testing: crash safety is not claimable by inspection
-
-Fault injection or it isn't true. A test seam aborts between any two file
-operations, and the invariant is asserted at **every** abort point:
-
-> After an abort at any step, the union of (note files + vault journal) contains
-> every character the user typed.
-
-**DONE 2026-08-22** for the two tiers, in
-`tests/noteDraftJournalFaultInjection.test.ts`: the vault and `localStorage` are
-each failed independently and the invariant re-asserted. Both failing at once is
-the single case the chokepoint refuses to transition on.
-
-**Still open:** a fault-injection seam across the *React* transition paths.
-`tests/noteComposerRestore.test.tsx` runs the composer hook itself (jsdom,
-`renderHook`, a vault in memory) and covers Restore with a failing write and a
-failing read. The other transitions are still covered only at the level of their
-extracted decision blocks; that file is the pattern to follow for them.
-
-Also required, because they are the silent eaters:
-
-- Round-trip property test: `setEditorBody(editorBody(c)) === c` across content
-  with and without frontmatter and canvas fence. This is the one path that can
-  drop text through a pure-function bug with nothing on screen to show it.
-
-  **It found two, both cumulative** (`tests/noteEditorBodyRoundTrip.test.ts`,
-  2026-08-22). The composer round-trips body → content on *every keystroke*, so
-  any asymmetry in that pair compounds rather than happening once:
-
-  1. `splitNoteFrontmatterBlock` strips one leading newline from the body —
-     correct for display, wrong for reassembly. A note lost one blank line off
-     the top **per save**. Fixed with `splitNoteContentExactBlock`, a lossless
-     split where `frontmatter + body === content` (and which still recognises
-     `---\r`, so a CRLF note does not start showing its YAML in the editor).
-  2. `parseNoteCanvasBlock` removes the fence *and* one following newline, while
-     `appendCanvasFence` unconditionally added one back. A note with a canvas
-     **gained a blank line on every keystroke**, unbounded. Fixed by making the
-     append add exactly the separator that is missing.
-
-  Neither was reachable by reading the code — the functions are individually
-  reasonable and only wrong as a pair. That is the argument for the property
-  test rather than more unit tests.
-- Transition matrix: {project pick, Explorer pick, recent pick, kind change, New
-  note, unmount} × {clean, dirty, save-failing} × {origin created this session,
-  origin pre-existing} × {auto-save on, off}.
-- Litter: type → delete → transition leaves no empty file, in every branch.
-
-## Energy note
-
-The journal is change-driven, not a periodic timer, so it complies with
-[ENERGY.md](ENERGY.md). Writes must coalesce — an iCloud-synced vault must not
-be churned per keystroke.
+**A file leaves the vault only by the person's hand, to the Trash** (2026-12-20). The app deletes no
+file of its own accord. Delete in the file list goes there too (`deletePathBlock.ts`; until 2026-12-24 it erased outright), and where there is no Trash it is refused. The one way a personal tab removes files is `trashTabFilesOrch`
+(`tabFileTrashBlock.ts`): files the person ticked, directly in one folder the tab names, only from
+a click (`navigator.userActivation`), only after main's own native dialog names how many and how
+much, and only to the system's Trash or Recycle Bin (`shell.trashItem`), never deleted outright.
+Do not add another path that removes a file, or call this one from a timer, a load or a run.

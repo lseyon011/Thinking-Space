@@ -42,8 +42,9 @@ export interface TextSelectionStateBlock {
    is part of the range's geometry. On a real page that put the selection's
    bottom at the bottom of the page — the action bar appeared a third of a
    screen below the words. Walking the text nodes inside the range and
-   measuring only those gives the words and nothing else. */
-function captureSelectionBlock(range: Range): { rects: DOMRect[]; text: string } {
+   measuring only those gives the words and nothing else. `within` keeps to the
+   part of the selection inside one element, such as one page. */
+export function captureSelectionBlock(range: Range, within?: Element): { rects: DOMRect[]; text: string } {
   const root = range.commonAncestorContainer
   const doc = root.ownerDocument ?? document
   const nodes: Text[] = []
@@ -60,6 +61,7 @@ function captureSelectionBlock(range: Range): { rects: DOMRect[]; text: string }
   const parts: string[] = []
   for (const node of nodes) {
     if (node.parentElement?.closest('.endOfContent')) continue
+    if (within && !within.contains(node)) continue
     const start = node === range.startContainer ? range.startOffset : 0
     const end = node === range.endContainer ? range.endOffset : node.length
     if (end <= start) continue
@@ -88,6 +90,11 @@ function boundsOfBlock(rects: readonly DOMRect[]): DOMRect {
     right = Math.max(right, rect.right); bottom = Math.max(bottom, rect.bottom)
   }
   return new DOMRect(left, top, right - left, bottom - top)
+}
+
+function isInViewBlock(words: DOMRect, container: DOMRect): boolean {
+  return words.right > Math.max(0, container.left) && words.left < Math.min(window.innerWidth, container.right)
+    && words.bottom > Math.max(0, container.top) && words.top < Math.min(window.innerHeight, container.bottom)
 }
 
 interface CapturedSelectionBlock {
@@ -141,6 +148,12 @@ export function useTextSelectionBlock(params: {
 
       const captured = captureSelectionBlock(range)
       if (captured.rects.length === 0) return
+      /* A finger held on blank paper selects the nearest words, which may be on the page before,
+         out of view: a colour tapped then marked what nobody saw. */
+      if (!isInViewBlock(boundsOfBlock(captured.rects), container.getBoundingClientRect())) {
+        dropBlock()
+        return
+      }
 
       setState({ rect: boundsOfBlock(captured.rects), rects: captured.rects, text: captured.text, range: range.cloneRange() })
     }

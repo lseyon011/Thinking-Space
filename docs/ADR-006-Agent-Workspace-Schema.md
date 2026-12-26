@@ -1,6 +1,6 @@
 # ADR-006: Agent Workspace Schema and Capability Operations
 
-Status: Accepted  
+Status: Superseded for active work on 2026-12-23: agents no longer record their own work in organizer notes. The schema still describes organizer notes.  
 Date: 2026-02-17
 
 ## Context

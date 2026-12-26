@@ -24,10 +24,16 @@ export interface DrawingCheckFindings {
   sheet: string
   moments: number
   handshake: boolean
+  /** A step was asked for (by --steps, the address or --cover), so the page's moments matter to the report. */
+  stepsAsked?: boolean
   shots: DrawingShotBlock[]
   errors: { text: string; at: string; times: number }[]
   /** Addresses asked for, with how often. */
   network: { url: string; times: number; own: boolean }[]
+  /** Scripts that never arrived: what the page draws with them is missing. */
+  missing?: string[]
+  /** On a page that names no moments: its buttons, when none was pressed. Views behind them were not looked at. */
+  unseen?: string[]
   slow: { at: string; ms: number }[]
   speed: { ms: number } | null
   notes: string[]
@@ -76,6 +82,19 @@ export const DRAWING_TEXT_SCRIPT_BLOCK = `(() => {
     under.push('"' + t.text.slice(0, 40) + '" is partly under "' + g.textContent.trim().replace(/\\s+/g, ' ').slice(0, 24) + '"')
   } }
   return { under, texts: list.map(([, t]) => ({ ...t, text: t.text.replace(/\\s+/g, ' ').slice(0, 40) })), inside }
+})()`
+
+/** The words of the page's buttons that --press could press, each once; none when there is only one. */
+export const DRAWING_BUTTONS_SCRIPT_BLOCK = `(() => {
+  const all = [...document.querySelectorAll('button,[role=button],[role=tab]')].filter((e) => !e.disabled && !e.closest('.kit-bar') && e.checkVisibility())
+  const words = [...new Set(all.map((e) => ((e.innerText || '').trim() || e.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim()).filter((t) => t && t.length < 60 && !t.includes(',')))]
+  return words.length > 1 ? words : []
+})()`
+
+/** Before the page's own scripts: remember a canvas asked for WebGPU. Asking a canvas afterwards would give it one. */
+export const DRAWING_WATCH_GPU_SCRIPT_BLOCK = `(() => {
+  const own = HTMLCanvasElement.prototype.getContext
+  HTMLCanvasElement.prototype.getContext = function (kind, ...rest) { if (kind === 'webgpu') window.__checkWebGPU = true; return own.call(this, kind, ...rest) }
 })()`
 
 /** Where the drawing itself is: the stage the kit marks, else the largest canvas or svg, else the window. */
@@ -142,8 +161,10 @@ export function stackPngsBlock(parts: DrawingPixelsBlock[]): Uint8Array {
 
 /** The share of a picture that is not its commonest colour. A dark picture with a few faint lights is not empty. */
 export function drawnShareBlock(p: DrawingPixelsBlock): number {
-  const seen = new Map<number, number>(), n = p.width * p.height
-  for (let i = 0; i < n; i++) { const k = i * p.channels, c = (p.data[k] << 16) | (p.data[k + 1] << 8) | p.data[k + 2]; seen.set(c, (seen.get(c) ?? 0) + 1) }
+  // the outermost pixels are half the page's own border, which is not something drawn
+  const edge = Math.min(p.width, p.height) > 40 ? 2 : 0, n = (p.width - 2 * edge) * (p.height - 2 * edge)
+  const seen = new Map<number, number>()
+  for (let y = edge; y < p.height - edge; y++) for (let x = edge; x < p.width - edge; x++) { const k = (y * p.width + x) * p.channels, c = (p.data[k] << 16) | (p.data[k + 1] << 8) | p.data[k + 2]; seen.set(c, (seen.get(c) ?? 0) + 1) }
   let ground = 0, most = 0
   for (const [c, k] of seen) if (k > most) { most = k; ground = c }
   const r = ground >> 16, g = (ground >> 8) & 255, b = ground & 255
@@ -169,6 +190,7 @@ export function drawingReportBlock(f: DrawingCheckFindings): string {
   }
   for (const e of f.errors.slice(0, 6)) faults.push(`script error at ${e.at}${e.times > 1 ? `, ${e.times} times` : ''}: ${e.text}`)
   if (f.errors.length > 6) faults.push(`and ${f.errors.length - 6} other script errors`)
+  if (f.missing?.length) faults.push(`the drawing is missing or part missing: with no network, ${f.missing.length > 1 ? 'these scripts' : 'this script'} did not load: ${some(f.missing, 3)}. thinkspc drawing adopt packs them in`)
   byFault((s) => (s.blank ? ['x'] : []), (_, where) => `nothing is drawn on the stage: ${where}`)
   byFault((s) => s.overlaps, (what, where) => `words on each other at ${where}: ${what}`)
   byFault((s) => s.cut, (what, where) => `text cut off by the edge at ${where}: ${what}`)
@@ -181,8 +203,9 @@ export function drawingReportBlock(f: DrawingCheckFindings): string {
   if (out.length) faults.push(`asks the network for ${some(asks, 4)}`)
   if (own.length) facts.push(`asked its own server ${own.reduce((a, n) => a + n.times, 0)} times: ${some(own.map((n) => n.url), 4)}`)
   if (f.speed) facts.push(`speed: ${f.speed.ms} ms a frame at its slowest place`)
-  if (!f.handshake) facts.push('the page names no moments (window.drawing), so it was taken as it opens')
+  if (!f.handshake && f.stepsAsked) facts.push('the page names no moments (window.drawing), so steps were reached by #step= in its address')
   if (f.gpu) facts.push(f.gpu)
+  if (f.unseen?.length) facts.push(`the page names no steps, so only what it opens on was looked at. Its buttons: ${f.unseen.slice(0, 12).join(', ')}${f.unseen.length > 12 ? `, and ${f.unseen.length - 12} more` : ''}. See what they do with --press ${JSON.stringify(f.unseen.slice(0, 3).join(','))}`)
   const themes = [...new Set(f.shots.map((s) => s.theme))]
   return [
     `${f.name}: ${f.moments ? `${f.moments} moments, ` : ''}${f.shots.length} pictures, ${themes.join(' and ')}, ${f.size}`,
@@ -193,3 +216,103 @@ export function drawingReportBlock(f: DrawingCheckFindings): string {
     ...[...facts, ...f.notes].map((x) => `  ${x}`),
   ].join('\n')
 }
+
+export type DrawingCoverItem = { kind: 'step'; step: string } | { kind: 'wait'; ms: number } | { kind: 'press'; label: string; times: number }
+/**
+ * Where `check --cover` takes its picture, read in order: a step ("4", "Assembly"),
+ * a time after opening ("3s", "3 seconds on"), or buttons ("press Next", "press Next x15"),
+ * one after another: "press Run, 4s".
+ */
+export function drawingCoverPlanBlock(said: string): DrawingCoverItem[] {
+  return said.split(',').map((x) => x.trim()).filter(Boolean).map((x): DrawingCoverItem => {
+    const t = /^(\d+(?:\.\d+)?)\s*(?:s|secs?|seconds?)(?:\s+on)?$/i.exec(x)
+    if (t) return { kind: 'wait', ms: Math.round(Number(t[1]) * 1000) }
+    const p = /^press\s+(.+?)(?:\s+x\s*(\d+))?$/i.exec(x)
+    if (p) return { kind: 'press', label: p[1], times: Math.max(1, Number(p[2] ?? 1)) }
+    return { kind: 'step', step: x }
+  })
+}
+
+/**
+ * The steps `--steps` (or an address's #step=) asks for: "3", "2-5,9", "0" for
+ * the page as it opens, before any step; "all" for every step. Null for none given.
+ */
+export function drawingStepsBlock(said: string | null | undefined): number[] | 'all' | null {
+  if (said === null || said === undefined || !said.trim()) return null
+  if (said.trim() === 'all') return 'all'
+  return said.split(',').flatMap((s) => {
+    const m = /^\s*(\d+)\s*(?:-\s*(\d+)\s*)?$/.exec(s)
+    if (!m) return []
+    const a = Number(m[1]), b = m[2] === undefined ? a : Number(m[2])
+    return b >= a ? Array.from({ length: b - a + 1 }, (_, i) => a + i) : [a]
+  })
+}
+
+/** "0" or "as it opens": the page before any step. */
+export const isDrawingOpeningBlock = (step: string) => /^(0|as it opens|opening)$/i.test(step.trim())
+
+export interface DrawingButtonBlock { text: string; aria: string; words: string }
+/**
+ * Which button `--press "<label>"` means. Its whole text or aria-label first;
+ * then its words with a leading or trailing number or badge left off ("2 Set it
+ * moving" is "Set it moving"); then the one whose words contain it. Two at the
+ * same stage are not guessed between: `many` names them and none is pressed.
+ * Self-contained, because check runs it inside the page.
+ */
+// Written as text, not as a function of this file: the bundler wraps named functions
+// (keepNames), and the wrapper does not exist inside the page it runs in.
+const PICK_BUTTON_SOURCE = `(label, buttons) => {
+  const norm = (t) => (t || '').replace(/\\s+/g, ' ').trim().toLowerCase()
+  const bare = (t) => norm(t).replace(/^(\\d+|[•·#]\\S*)[.):]?\\s+/, '').replace(/\\s+(\\d+|\\(\\d+\\))$/, '')
+  const want = norm(label)
+  if (!want) return null
+  const stages = [
+    (b) => norm(b.text) === want || norm(b.aria) === want || norm(b.words) === want,
+    (b) => bare(b.words) === want || bare(b.aria) === want,
+    (b) => norm(b.words).includes(want) || norm(b.aria).includes(want),
+  ]
+  for (const stage of stages) {
+    const hits = []
+    buttons.forEach((b, i) => { if (stage(b)) hits.push(i) })
+    if (hits.length === 1) return { at: hits[0] }
+    if (hits.length > 1) return { many: hits.map((i) => norm(buttons[i].words) || norm(buttons[i].aria)) }
+  }
+  return null
+}`
+type Pick = (label: string, buttons: DrawingButtonBlock[]) => { at: number } | { many: string[] } | null
+let pick: Pick | null = null
+/** The same text, run here (check is Node only; nothing in the app imports this file). */
+export function drawingPickButtonBlock(label: string, buttons: DrawingButtonBlock[]): ReturnType<Pick> {
+  pick ??= new Function(`return ${PICK_BUTTON_SOURCE}`)() as Pick
+  return pick(label, buttons)
+}
+
+/** Run in the page: press the button `label` means. Returns what happened. */
+export function drawingPressScriptBlock(label: string): string {
+  return `(() => { const pick = ${PICK_BUTTON_SOURCE}
+  const all = [...document.querySelectorAll('button,a,[role=button],[role=tab],summary')].filter((e) => e.checkVisibility ? e.checkVisibility() : true)
+  const words = (e) => { const out = []; const walk = document.createTreeWalker(e, NodeFilter.SHOW_TEXT); let n; while ((n = walk.nextNode())) out.push(n.data); return out.join(' ') }
+  const got = pick(${JSON.stringify(label)}, all.map((e) => ({ text: e.textContent || '', aria: e.getAttribute('aria-label') || '', words: words(e) })))
+  if (got && 'at' in got) { all[got.at].click(); return { pressed: true } }
+  return { pressed: false, many: got ? got.many : [] } })()`
+}
+
+/**
+ * The style `--hide` puts on the cover. "all": only canvas and svg stay;
+ * "stage": only the drawing's own stage (the kit's, or the largest canvas or
+ * svg), which check marks with data-check-keep; else CSS selectors to hide.
+ */
+export function drawingHideCssBlock(hide: string): string {
+  const h = hide.trim()
+  if (h === 'all') return '*{visibility:hidden!important}canvas,svg,svg *{visibility:visible!important}'
+  if (h === 'stage') return '*{visibility:hidden!important}[data-check-keep],[data-check-keep] *{visibility:visible!important}'
+  return `${h}{visibility:hidden!important}`
+}
+
+/** Run in the page: mark the stage --hide stage keeps. */
+export const DRAWING_KEEP_STAGE_SCRIPT_BLOCK = `(() => {
+  const kit = document.querySelector('[data-drawing-stage]')
+  const el = kit && kit.checkVisibility() ? (kit.querySelector('canvas') || kit) : [...document.querySelectorAll('canvas,svg')].filter((e) => e.checkVisibility()).map((e) => [e, e.getBoundingClientRect()]).sort((a, b) => b[1].width * b[1].height - a[1].width * a[1].height).map(([e]) => e)[0]
+  if (el) el.setAttribute('data-check-keep', '')
+  return !!el
+})()`

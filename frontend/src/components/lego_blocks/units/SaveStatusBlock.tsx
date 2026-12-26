@@ -1,5 +1,7 @@
+import { thisDeviceLabelBlock } from '@/services/lego_blocks/units/thisDeviceLabelBlock'
+import { appLocaleBlock } from '@/services/lego_blocks/units/regionFormatBlock'
 import { useEffect, useId, useState } from 'react'
-import { RefreshCw, TriangleAlert } from 'lucide-react'
+import * as APP_ICONS from '@/components/lego_blocks/units/ui/appIconsBlock'
 
 import { cn } from '@/lib/utils'
 import { getStoredVaultRoot } from '@/services/lego_blocks/units/storageKeyBlock'
@@ -90,7 +92,17 @@ function SaveConfirmIcon({ className }: { className?: string }) {
   )
 }
 
-const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
+
+/** What a screen reader hears of it: that saving failed, that it works again, and the answer to ⌘S. Not every
+ *  pause in the typing: "Saving", "Saved" after each sentence would talk over the person. */
+function SaidOfSavingBlock({ status, labelOf, confirming }: { status: SaveStatusKindBlock; labelOf: (status: SaveStatusKindBlock) => string; confirming: boolean }) {
+  const [news, setNews] = useState<'failed' | 'saved' | null>(null)
+  // A try that fails again is no news, so the word stays through "Saving".
+  const next = status === 'failed' ? 'failed' : status === 'saved' && news === 'failed' ? 'saved' : status === 'pending' && news === 'saved' ? null : news
+  if (next !== news) setNews(next)
+  const said = next ?? (confirming && status === 'saved' ? 'saved' : null)
+  return <span role="status" className="sr-only">{said && labelOf(said)}</span>
+}
 
 export function SaveStatusBlock({
   status,
@@ -132,21 +144,23 @@ export function SaveStatusBlock({
   }, [confirmToken])
 
   if (status === 'idle' && !reserveWhenIdle) return null
-  const location = saveLocationBlock(getStoredVaultRoot(), { isMac: IS_MAC })
+  const location = saveLocationBlock(getStoredVaultRoot(), thisDeviceLabelBlock())
   const label = saveStatusLabelBlock(status, location)
+  const shown: SaveStatusKindBlock = status === 'pending' ? 'saving' : status
   const iconClass = 'h-3.5 w-3.5 shrink-0'
+  // Every state is drawn (below), so the turning one turns only while it is the one shown: an
+  // unseen animation still makes the whole window draw at every screen refresh.
   const iconFor = (kind: SaveStatusKindBlock) => kind === 'failed'
-    ? <TriangleAlert className={iconClass} />
+    ? <APP_ICONS.warning className={iconClass} />
     : kind === 'saved'
       ? (location.synced ? <CloudCheckIcon /> : <HardDriveCheckIcon />)
-      : <RefreshCw className={cn(iconClass, 'animate-spin [animation-duration:2s]')} />
+      : <APP_ICONS.refresh className={cn(iconClass, kind === shown && 'animate-spin [animation-duration:2s]')} />
   const title = status === 'saved' && savedAt
-    ? `${label} at ${new Date(savedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+    ? `${label} at ${new Date(savedAt).toLocaleTimeString(appLocaleBlock(), { hour: 'numeric', minute: '2-digit' })}`
     : status === 'failed'
       ? `${failureReason ? `${failureReason}\n\n` : ''}Your text is kept safe on this device and will be written as soon as saving works again.`
       : label
   const clickable = Boolean(onSaveNow) && status !== 'idle'
-  const shown: SaveStatusKindBlock = status === 'pending' ? 'saving' : status
 
   // Every state (icon + words) stacked in one grid cell, so the cell is as wide
   // as the widest and only the live one is visible. Right-aligned: the spare
@@ -155,18 +169,19 @@ export function SaveStatusBlock({
   // to its right ever moves.
   const Root = clickable ? 'button' : 'span'
   return (
+    <>
+    <SaidOfSavingBlock status={status} labelOf={kind => saveStatusLabelBlock(kind, location)} confirming={confirming} />
     <Root
       {...(clickable ? { type: 'button' as const, onClick: onSaveNow } : {})}
-      role={clickable ? undefined : status === 'idle' ? undefined : 'status'}
-      aria-live="polite"
+      role={clickable || status === 'idle' ? undefined : 'img'}
       aria-label={label ? (clickable ? `${label} — save now` : label) : undefined}
       title={title ? (clickable ? `${title}\nClick to save now (⌘S)` : title) : undefined}
       className={cn(
-        'grid select-none justify-items-end whitespace-nowrap text-xs transition-colors duration-300',
+        'grid select-none justify-items-end whitespace-nowrap text-label leading-4 transition-colors duration-300',
         // The box reserves the widest label, so tinting *it* lit up empty
         // space beside short labels; the tint and the focus ring live on the
         // visible row instead (below), and the browser's own ring is off.
-        clickable && 'group cursor-pointer outline-none hover:text-foreground',
+        clickable && 'ltm-touch-reach group outline-none hover:text-foreground',
         status === 'failed'
           ? 'font-medium text-warning'
           : confirming && status === 'saved'
@@ -193,5 +208,6 @@ export function SaveStatusBlock({
         </span>
       ))}
     </Root>
+    </>
   )
 }

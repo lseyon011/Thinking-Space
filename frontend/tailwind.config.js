@@ -6,7 +6,7 @@ import plugin from 'tailwindcss/plugin'
 const KEYS = ':where(:root[data-keyboard-nav])'
 const TEXT_FIELD = ':where(input, textarea, select, [contenteditable])'
 
-/* A tone's four steps (index.css): bg-info-vivid, text-tone-violet, ... */
+/* A tone's four steps (themes/tones.css): bg-info-vivid, text-tone-violet, ... */
 const tone = (name) => ({
   DEFAULT: `hsl(var(--${name}) / <alpha-value>)`,
   strong: `hsl(var(--${name}-strong) / <alpha-value>)`,
@@ -38,7 +38,8 @@ export default {
       colors: {
         border: "hsl(var(--border))",
         input: "hsl(var(--input))",
-        ring: "hsl(var(--ring))",
+        ring: "color-mix(in srgb, var(--accent-line) calc(<alpha-value> * 100%), transparent)",
+        "control-on": colour("control-on"),
         background: "hsl(var(--background))",
         foreground: "hsl(var(--foreground))",
         primary: {
@@ -91,12 +92,31 @@ export default {
           slate: tone('tone-slate'),
         },
         /* What is selected: units/ui/selectedStyleBlock.ts. */
-        selected: { quiet: colour('selected-quiet'), 'accent-icon': 'var(--selected-accent-icon)', 'accent-solid': 'var(--selected-accent-solid)', 'accent-digit': 'var(--selected-accent-digit)' },
+        picked: colour('picked'),
+        selected: { 'accent-icon': 'var(--selected-accent-icon)', 'accent-solid': 'var(--selected-accent-solid)', 'accent-digit': 'var(--selected-accent-digit)', 'accent-over': 'var(--done-over)', 'accent-press': 'var(--done-press)' },
         sheet: colour('sheet'),
+        paper: colour('paper'),
         popover: colour('popover'),
         ground: colour('ground'),
         band: colour('band'),
         raised: colour('raised'),
+        /* A button, a field, a resting chip: over is the pointer on it, press the finger. */
+        control: {
+          DEFAULT: colour('control'),
+          over: 'color-mix(in srgb, hsl(var(--foreground)) 6%, hsl(var(--control)))',
+          press: 'color-mix(in srgb, hsl(var(--foreground)) 12%, hsl(var(--control)))',
+        },
+        /* The main button and the one that deletes (themes/buttons.css): the theme's own colour, a little softer. */
+        main: {
+          DEFAULT: 'color-mix(in srgb, hsl(var(--primary-foreground)) var(--main-soft), hsl(var(--primary)))',
+          over: 'color-mix(in srgb, var(--main-toward) calc(var(--main-soft) + 8%), hsl(var(--primary)))',
+          press: 'color-mix(in srgb, black var(--main-sink), hsl(var(--primary)))',
+        },
+        remove: {
+          DEFAULT: colour('remove'),
+          over: 'color-mix(in srgb, black 9%, hsl(var(--remove)))',
+          press: 'color-mix(in srgb, black 20%, hsl(var(--remove)))',
+        },
         tile: colour('tile'),
         glass: colour('glass'),
         ink: { DEFAULT: colour('ink'), foreground: colour('ink-foreground') },
@@ -105,23 +125,34 @@ export default {
          sizes the app used most, so moving text-[11px] to text-caption keeps
          the look. Size only: line height stays as each place sets it. */
       fontSize: {
-        mini: "7px",
-        nano: "9px",
-        micro: "10px",
-        caption: "11px",
-        label: "12px",
-        body: "13px",
-        reading: "14px",
-        title: "15px",
-        lead: "16px",
-        section: "17px",
-        heading: "20px",
-        page: "24px",
-        display: "26px",
-        hero: "40px",
+        /* Older names of micro, kept for tabs that use them. */
+        mini: "10px",
+        nano: "10px",
+        micro: "var(--type-micro, 10px)",
+        /* The iPhone raises these three to 13px (themes/touch.css). All that follow grow with the
+           system's text size there and on the iPad (themes/text-size.css). */
+        caption: "var(--type-caption, 11px)",
+        label: "var(--type-label, 12px)",
+        xs: ["var(--type-xs, 0.75rem)", { lineHeight: "calc(1rem * var(--grow-line, 1))" }],
+        body: "var(--type-body, 13px)",
+        reading: "var(--type-reading, 14px)",
+        title: "var(--type-title, 15px)",
+        lead: "var(--type-lead, 16px)",
+        section: "var(--type-section, 17px)",
+        heading: "var(--type-heading, 20px)",
+        page: "var(--type-page, 24px)",
+        display: "var(--type-display, 26px)",
+        hero: "var(--type-hero, 40px)",
       },
+      lineHeight: Object.fromEntries([3, 4, 5, 6, 7, 8].map((step) => [step, `calc(${step / 4}rem * var(--grow-line, 1))`])),
       boxShadow: {
         hairline: "var(--shadow-hairline)",
+        "press-filled": "var(--shadow-press-filled)",
+        "press-edge": "var(--shadow-press-edge)",
+        "press-down": "var(--shadow-press-down)",
+        "press-off": "var(--shadow-press-off)",
+        "press-edge-down": "var(--shadow-press-edge-down)",
+        "card-over": "var(--shadow-card-over)",
         edge: "var(--shadow-edge)",
         float: "var(--shadow-float)",
         modal: "var(--shadow-modal)",
@@ -144,15 +175,23 @@ export default {
         md: "calc(var(--radius) - 2px)",
         sm: "calc(var(--radius) - 4px)",
         /* By what a thing is (docs/contracts/UI-STYLES.md): what lies inside has the smaller corner. */
+        /* Round means it can be pressed: a button, a chip. */
+        press: "9999px",
         control: "calc(var(--radius) - 2px)",
         panel: "calc(var(--radius) + 2px)",
         dialog: "calc(var(--radius) + 6px)",
+        /* A label, which only says something. */
+        label: "6px",
+        /* A tab in a strip (ViewTabsBlock): it shows where you are. */
+        tab: "6px",
       },
     },
   },
   plugins: [
     plugin(({ addVariant }) => {
       addVariant('focus-visible', [`${KEYS} &:focus-visible`, `&${TEXT_FIELD}:focus-visible`])
+      addVariant('large-text', ':where(html:is([data-ltm-text="large"], [data-ltm-text="largest"])) &')
+      addVariant('largest-text', ':where(html[data-ltm-text="largest"]) &')
       addVariant('group-focus-visible', `${KEYS} :merge(.group):focus-visible &`)
     }),
   ],

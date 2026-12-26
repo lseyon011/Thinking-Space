@@ -1,7 +1,9 @@
 import {
   Bold,
+  Brackets,
   Code,
   SquareCode,
+  Grid2x2Check,
   Heading1,
   Heading2,
   Heading3,
@@ -20,8 +22,8 @@ import {
 import {
   buildMarkdownTableTemplateBlock,
   formatMarkdownTableAtSelectionBlock,
-} from '@/services/orchestrators/markdownTableOrch'
-import { toObsidianWikilinkTargetBlock } from '@/services/lego_blocks/integrations/obsidianWikilinkBlock'
+} from '@/services/lego_blocks/units/markdownTableBlock'
+import { toObsidianWikilinkTargetBlock } from '@/services/lego_blocks/units/obsidianWikilinkBlock'
 
 // One catalog for every markdown-editing command the editor offers.
 //
@@ -69,9 +71,6 @@ export interface EditorCommandBlock {
   syntax?: string
   /** Extra slash-menu match terms beyond the label (never shown). */
   keywords?: readonly string[]
-  /** Rendered instead of the icon on the toolbar, for the two commands that
-   *  have always been text buttons there. */
-  toolbarGlyph?: string
   patch: EditorPatchFactoryBlock
 }
 
@@ -102,7 +101,8 @@ export function prefixSelectionLinesBlock(
   end: number,
   formatter: (line: string, index: number) => string,
 ): EditorTextPatchBlock {
-  const lineStart = source.lastIndexOf('\n', Math.max(0, start - 1)) + 1
+  // At 0 there is no line before; asking lastIndexOf for one there finds an empty first line's own end
+  const lineStart = start === 0 ? 0 : source.lastIndexOf('\n', start - 1) + 1
   const lineEndRaw = source.indexOf('\n', end)
   const lineEnd = lineEndRaw === -1 ? source.length : lineEndRaw
   const lines = source.slice(lineStart, lineEnd).split('\n')
@@ -304,10 +304,9 @@ export const EDITOR_COMMANDS_BLOCK: readonly EditorCommandBlock[] = [
     id: 'wikilink',
     label: 'Wikilink',
     group: 'Insert',
-    icon: Link2,
+    icon: Brackets,
     syntax: '[[ ]]',
     keywords: ['note', 'backlink', 'internal'],
-    toolbarGlyph: '[[ ]]',
     patch: insertWikilinkBlock,
   },
   {
@@ -323,9 +322,8 @@ export const EDITOR_COMMANDS_BLOCK: readonly EditorCommandBlock[] = [
     id: 'formatTable',
     label: 'Format table',
     group: 'Insert',
-    icon: Table,
+    icon: Grid2x2Check,
     keywords: ['align', 'tidy'],
-    toolbarGlyph: 'Fmt Tbl',
     patch: formatMarkdownTableAtSelectionBlock,
   },
   {
@@ -409,3 +407,6 @@ export function flattenEditorCommandSectionsBlock(
 ): EditorCommandBlock[] {
   return sections.flatMap((section) => section.commands)
 }
+
+/** A command's row in the menu `id`: the editor points at it while its own caret keeps the focus. */
+export const editorSlashRowIdBlock = (id: string, commandId: string) => `${id}-${commandId}`

@@ -1,4 +1,5 @@
-import { useMemo } from 'react'
+import { mergedSpansMsBlock, type WorkedSpanBlock } from '@/services/lego_blocks/units/workedSpansBlock'
+import { useMemo, memo } from 'react'
 import HomeTileBlock from '@/components/lego_blocks/units/HomeTileBlock'
 import { useAiActivityBlock } from '@/components/lego_blocks/hooks/shared/useAiActivityBlock'
 import { fmtDayMonthBlock } from '@/services/lego_blocks/units/aiActivityStripBlock'
@@ -7,6 +8,7 @@ import { projectLabelBlock } from '@/services/lego_blocks/units/projectRegistryB
 import { getProjectColor } from '@/components/lego_blocks/units/aiActivityColorsBlock'
 import { useDarkModeClassBlock } from '@/components/lego_blocks/hooks/shared/useDarkModeClassBlock'
 import { isoDayLocalBlock } from '@/services/lego_blocks/units/localDateBlock'
+import { chartPartsBlock } from '@/services/lego_blocks/units/chartPaletteBlock'
 
 /**
  * Home's stand-in for the AI activity card on a phone: today's date and one
@@ -17,10 +19,17 @@ import { isoDayLocalBlock } from '@/services/lego_blocks/units/localDateBlock'
  * screen said — which day, how much, mostly what — and leaves the rest a tap
  * away.
  */
-export default function AiActivityHomeTileBlock({ onOpen }: { onOpen: () => void }) {
-  const activity = useAiActivityBlock('90d')
-  const { day, ordinal, month } = fmtDayMonthBlock(activity.endIso)
+// memo: Home redraws on every address change (useNavigate), and each redraw of this tile animated
+// every bar of its chart again. With a stable onOpen it is skipped.
+export default memo(function AiActivityHomeTileBlock({ onOpen, isHalf = false }: {
+  onOpen: () => void
+  /** Half the screen wide: the week is a small mark beside the caption, and the line says how long only. */
+  isHalf?: boolean
+}) {
+  const activity = useAiActivityBlock('7d', 'me')
+  const { day, month, year } = fmtDayMonthBlock(activity.endIso)
   const { hostRef, isDark } = useDarkModeClassBlock()
+  const chart = chartPartsBlock(isDark)
 
   // The last seven days as bars: height is the day's tracked time, color is
   // the project that took most of it. The same two facts the full page's day
@@ -33,18 +42,19 @@ export default function AiActivityHomeTileBlock({ onOpen }: { onOpen: () => void
       const d = new Date(end)
       d.setDate(d.getDate() - i)
       const iso = isoDayLocalBlock(d)
-      let ms = 0
+      const spans: WorkedSpanBlock[] = []
       let top: string | null = null
       let topMs = 0
       for (const [project, v] of Object.entries(byDate.get(iso)?.byChainProjectDurationMs ?? {})) {
         if (project.startsWith('[') && project.endsWith(']')) continue
-        ms += v
+        spans.push(...byDate.get(iso)!.spansByProject[project] ?? [])
         if (v > topMs) {
           topMs = v
           top = project
         }
       }
-      out.push({ date: iso, ms, top })
+      // Two projects at the same moment are one hour of the day
+      out.push({ date: iso, ms: mergedSpansMsBlock(spans), top })
     }
     const max = out.reduce((m, d) => Math.max(m, d.ms), 0)
     return out.map(d => ({ ...d, share: max > 0 ? d.ms / max : 0 }))
@@ -52,7 +62,7 @@ export default function AiActivityHomeTileBlock({ onOpen }: { onOpen: () => void
 
   const line = useMemo(() => {
     const chains = activity.todayChains
-    if (activity.loading) return 'Loading…'
+    if (activity.loading) return 'Reading the sessions…'
     if (chains.length === 0) return 'No sessions yet today'
     const byProject = new Map<string, typeof chains>()
     for (const c of chains) {
@@ -72,46 +82,47 @@ export default function AiActivityHomeTileBlock({ onOpen }: { onOpen: () => void
       }
     }
     const total = fmtDurationMsBlock(mergedDurationMsBlock(chains))
+    if (isHalf) return `${total} today`
     return top && byProject.size > 1
       ? `${total} today · mostly ${projectLabelBlock(top)}`
       : top
         ? `${total} today · ${projectLabelBlock(top)}`
         : `${total} today`
-  }, [activity.todayChains, activity.loading])
+  }, [activity.todayChains, activity.loading, isHalf])
+
+  const bars = (
+    <span aria-hidden className={isHalf ? 'flex h-4 shrink-0 items-end gap-[3px]' : 'flex h-[52px] shrink-0 items-end gap-[5px]'}>
+      {week.map((d, i) => (
+        <span
+          key={d.date}
+          className={isHalf ? 'w-1 rounded-full' : 'w-[7px] rounded-full'}
+          style={{
+            // A stub for an empty day, so the week still reads as seven.
+            height: d.ms > 0 ? `${Math.max(isHalf ? 25 : 12, d.share * 100)}%` : isHalf ? 3 : 4,
+            background: d.top ? getProjectColor(d.top, isDark).stroke : chart.nothing,
+            // Today at full strength, the days before it stepped back.
+            opacity: i === week.length - 1 ? 1 : 0.5,
+          }}
+        />
+      ))}
+    </span>
+  )
 
   return (
     <div ref={hostRef} className="h-full">
-      <HomeTileBlock label="AI activity" onOpen={onOpen}>
+      <HomeTileBlock label="AI activity" onOpen={onOpen} accessory={isHalf ? bars : undefined}>
         <span className="mt-4 flex items-end justify-between gap-4">
           <span className="min-w-0">
             <span className="flex items-baseline gap-2 text-display leading-none tracking-[-0.03em]">
-              <span className="flex items-start text-foreground">
-                <span className="font-semibold tabular-nums">{day}</span>
-                <span className="ml-0.5 text-body font-medium leading-none tracking-tight text-foreground/60">
-                  {ordinal}
-                </span>
-              </span>
-              <span className="font-normal text-foreground/40">{month}</span>
+              <span className="font-normal text-foreground/60">{month}</span>
+              <span className="font-semibold tabular-nums text-foreground">{day}</span>
+              {year && <span className="font-normal text-foreground/60">{year}</span>}
             </span>
             <span className="mt-2.5 block truncate text-body text-muted-foreground">{line}</span>
           </span>
-          <span aria-hidden className="flex h-[52px] shrink-0 items-end gap-[5px]">
-            {week.map((d, i) => (
-              <span
-                key={d.date}
-                className="w-[7px] rounded-full"
-                style={{
-                  // A stub for an empty day, so the week still reads as seven.
-                  height: d.ms > 0 ? `${Math.max(12, d.share * 100)}%` : 4,
-                  background: d.top ? getProjectColor(d.top, isDark).stroke : 'rgba(148,163,184,0.35)',
-                  // Today at full strength, the days before it stepped back.
-                  opacity: i === week.length - 1 ? 1 : 0.5,
-                }}
-              />
-            ))}
-          </span>
+          {!isHalf && bars}
         </span>
       </HomeTileBlock>
     </div>
   )
-}
+})

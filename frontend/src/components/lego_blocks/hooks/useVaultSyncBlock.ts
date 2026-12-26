@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { SyncResult } from '@/services/lego_blocks/integrations/vaultNoteIndexerBlock'
+import { setAppReportBlock } from '@/services/lego_blocks/units/appReportsBlock'
 import { dispatchGlobalSyncRefreshBlock } from '@/services/lego_blocks/units/globalSyncRefreshBlock'
 import { getStoredVaultRoot } from '@/services/lego_blocks/units/storageKeyBlock'
 import { startVaultLiveRefresh } from '@/services/orchestrators/vaultLiveRefreshOrch'
+import { finishMovedLinksOrch } from '@/services/orchestrators/movedPathReferencesOrch'
+import { startReadingNotesOnceOrch } from '@/services/orchestrators/readNotesOnceOrch'
 import { fullSync, getLastSyncTimestamp, setLastSyncTimestamp, smartSync } from '@/services/orchestrators/vaultSyncOrch'
 
 export interface SyncRunSummary {
@@ -22,6 +25,8 @@ export interface UseVaultSyncBlock {
   lastSyncAttemptAt: number | null
   lastSyncSummary: SyncRunSummary | null
   runSyncAction: (mode: 'sync' | 'rebuild', options?: { source?: 'topbar' | 'background' }) => Promise<void>
+  /** The folder came back, or is in another place: the sync and the watch of the start, once more. */
+  startSyncAgain: () => void
 }
 
 /**
@@ -33,10 +38,17 @@ export function useVaultSyncBlock({ needsVaultSetup, isBackgroundAuthority }: {
   needsVaultSetup: boolean
   isBackgroundAuthority: boolean
 }): UseVaultSyncBlock {
+  const [turn, setTurn] = useState(0)
+  const startSyncAgain = useCallback(() => setTurn(last => last + 1), [])
   const [syncActionRunning, setSyncActionRunning] = useState<'sync' | 'rebuild' | null>(null)
   const [lastSyncedAt, setLastSyncedAt] = useState(() => getLastSyncTimestamp())
   const [lastSyncAttemptAt, setLastSyncAttemptAt] = useState<number | null>(null)
   const [lastSyncSummary, setLastSyncSummary] = useState<SyncRunSummary | null>(null)
+
+  useEffect(() => { setAppReportBlock({ unreadFiles: lastSyncSummary?.result?.errors ?? [] }) }, [lastSyncSummary])
+  // Another window than the one that syncs cannot tell, and does not wait
+  const indexWasRead = lastSyncedAt > 0 || lastSyncAttemptAt !== null || !isBackgroundAuthority
+  useEffect(() => { setAppReportBlock({ indexWasRead }) }, [indexWasRead])
 
   const runSyncAction = useCallback(async (
     mode: 'sync' | 'rebuild',
@@ -52,13 +64,8 @@ export function useVaultSyncBlock({ needsVaultSetup, isBackgroundAuthority }: {
         ? await smartSync()
         : await fullSync()
 
-      if (mode === 'rebuild') {
-        if (result.errors.length === 0) {
-          setLastSyncTimestamp(Math.floor(startedAt / 1000))
-        } else {
-          setLastSyncTimestamp(0)
-        }
-      }
+      // Also when some files failed: every later sync tries those again by itself.
+      if (mode === 'rebuild') setLastSyncTimestamp(Math.floor(startedAt / 1000))
 
       setLastSyncedAt(getLastSyncTimestamp())
       setLastSyncAttemptAt(Date.now())
@@ -76,7 +83,7 @@ export function useVaultSyncBlock({ needsVaultSetup, isBackgroundAuthority }: {
         error: message,
       })
       setLastSyncAttemptAt(Date.now())
-      console.error('Vault sync action failed', error)
+      console.warn('Vault sync action failed', error) // the banner says it (App.tsx)
     } finally {
       dispatchGlobalSyncRefreshBlock({
         source: options?.source ?? 'topbar',
@@ -94,12 +101,15 @@ export function useVaultSyncBlock({ needsVaultSetup, isBackgroundAuthority }: {
       onSynced: () => {
         setLastSyncedAt(getLastSyncTimestamp())
         setLastSyncAttemptAt(Date.now())
+        setLastSyncSummary(last => (last?.error ? null : last)) // it can be read again
       },
     })
-  }, [needsVaultSetup, isBackgroundAuthority])
+  }, [needsVaultSetup, isBackgroundAuthority, turn])
 
   useEffect(() => {
     if (needsVaultSetup || !isBackgroundAuthority) return
+    let isOver = false
+    let stopReading = () => {}
     smartSync()
       .then((result) => {
         setLastSyncedAt(getLastSyncTimestamp())
@@ -109,6 +119,8 @@ export function useVaultSyncBlock({ needsVaultSetup, isBackgroundAuthority }: {
           finishedAt: Date.now(),
           result,
         })
+        finishMovedLinksOrch().catch(error => console.warn('A move is not finished; the next start tries again', error))
+        if (!isOver) stopReading = startReadingNotesOnceOrch()
       })
       .catch((err) => {
         setLastSyncAttemptAt(Date.now())
@@ -117,9 +129,13 @@ export function useVaultSyncBlock({ needsVaultSetup, isBackgroundAuthority }: {
           finishedAt: Date.now(),
           error: err instanceof Error ? err.message : 'Sync failed.',
         })
-        console.error('Failed to sync vault to IndexedDB cache', err)
+        console.warn('Failed to sync vault to IndexedDB cache', err) // the banner says it (App.tsx)
       })
-  }, [needsVaultSetup, isBackgroundAuthority])
+    return () => {
+      isOver = true
+      stopReading()
+    }
+  }, [needsVaultSetup, isBackgroundAuthority, turn])
 
-  return { syncActionRunning, lastSyncedAt, lastSyncAttemptAt, lastSyncSummary, runSyncAction }
+  return { syncActionRunning, lastSyncedAt, lastSyncAttemptAt, lastSyncSummary, runSyncAction, startSyncAgain }
 }

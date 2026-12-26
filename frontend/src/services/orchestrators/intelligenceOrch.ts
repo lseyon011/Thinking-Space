@@ -8,16 +8,14 @@
 //     read/write, telemetry, cancellation, timeout.
 //   - `availability` and `diagnose` power the Settings → AI → Diagnostics panel.
 
-import { enqueueIntelligenceJobBlock, type JobPriorityBlock } from '@/services/lego_blocks/integrations/intelligence/jobQueueBlock'
-import {
-  ensureEngineMonitorBlock,
-  isEngineSupervisedBlock,
-  waitForEngineReadyBlock,
-} from '@/services/lego_blocks/integrations/intelligence/engineMonitorBlock'
+import { cancelQueuedIntelligenceJobBlock, enqueueIntelligenceJobBlock, type JobPriorityBlock } from '@/services/lego_blocks/integrations/intelligence/jobQueueBlock'
+import { ensureEngineMonitorBlock } from '@/services/lego_blocks/integrations/intelligence/engineMonitorBlock'
+import { askThroughEngineDeathsBlock } from '@/services/lego_blocks/integrations/intelligence/engineRetryBlock'
 import {
   readIntelligenceCacheBlock,
   writeIntelligenceCacheBlock,
 } from '@/services/lego_blocks/integrations/intelligence/intelligenceCacheBlock'
+import { readUselessAnswerBlock, rememberIfUselessBlock, type UselessAnswerPlaceBlock } from '@/services/lego_blocks/integrations/intelligence/uselessAnswersBlock'
 import {
   listProvidersBlock,
   resolveProviderBlock,
@@ -32,8 +30,8 @@ import {
 import {
   type IntelligenceRequest,
 } from '@/services/lego_blocks/units/intelligence/intelligenceRequestBlock'
-import { stripReasoningLeakageBlock } from '@/services/lego_blocks/units/intelligence/reasoningStripBlock'
-import { type Infer, type SchemaNode, toJsonSchemaBlock, validateBlock } from '@/services/lego_blocks/units/intelligence/schemaBlock'
+import { readContractAnswerBlock } from '@/services/lego_blocks/units/intelligence/contractAnswerBlock'
+import { type Infer, type SchemaNode, toJsonSchemaBlock } from '@/services/lego_blocks/units/intelligence/schemaBlock'
 import {
   makeIntelligenceErrorBlock,
   type IntelligenceError,
@@ -50,24 +48,6 @@ import { registerRunningJobBlock } from '@/services/lego_blocks/units/intelligen
  *  Note this is the only governor on how long a model may think, so it also
  *  bounds how long a job holds one of the queue's concurrency slots. */
 const REQUEST_TIMEOUT_MS = 30 * 60_000
-/** Retries after the engine dies under a request, each sent only once the
- *  engine reports ready again. */
-const MAX_ENGINE_RETRIES = 2
-
-/** The connection dropped or the server failed mid-request — the engine died
- *  or is restarting — as opposed to the request itself being wrong. Only the
- *  local engine is retried: it is the one with a supervisor bringing it back. */
-function isEngineDeathBlock(err: unknown, providerId: string): boolean {
-  if (providerId !== 'openai-compat') return false
-  if (err instanceof DOMException) return false
-  const status = err && typeof err === 'object' && 'httpStatus' in err
-    ? (err as { httpStatus?: number }).httpStatus
-    : undefined
-  if (typeof status === 'number') return status >= 500
-  // fetch rejects with TypeError on refused/reset connections.
-  return err instanceof TypeError
-}
-
 export interface RunContractOptions {
   provider?: ProviderId
   /** Override the provider's default model. Rare — Settings usually decides. */
@@ -85,6 +65,12 @@ export interface RunContractOptions {
   /** `interactive` when a person is on screen waiting for this result; it then
    *  takes the next free slot ahead of background work. Defaults to background. */
   priority?: JobPriorityBlock
+  /**
+   * What is asked must not leave this computer. Only the local provider is used, the address and
+   * the model are checked where the request goes out (thisComputerBlock.ts), and nothing of the
+   * question or the answer is kept: not on disk, not on the AI runs page.
+   */
+  onlyThisComputer?: boolean
 }
 
 export interface RunContractSuccess<T> {
@@ -116,7 +102,7 @@ export type RunContractResult<T> = RunContractSuccess<T> | RunContractFailure
  *  Precedence: scope override > provider-level setting > off.
  *  Local models only — the toggle is opensource-ai-only and reasoning is
  *  already opt-in on the Anthropic providers. Returns undefined when the model
- *  has no reasoning mode to toggle. */
+ *  is known not to think; one nobody has described is told not to. */
 function resolveDisableReasoningBlock(
   profile: ModelProfile,
   providerId: ProviderId,
@@ -147,10 +133,9 @@ export async function contractReasoningWillRunOrch(
   try {
     const provider = resolveProviderBlock(options.provider)
     if (!provider || !(await provider.isConfigured?.())) return false
-    const model = await resolveModelForRun(provider, options.model)
-    if (!model) return false
-    const profile = resolveModelProfileBlock(model, provider.id)
-    return resolveDisableReasoningBlock(profile, provider.id, scope) === false
+    const resolved = await resolveModelForRun(provider, options.model)
+    if (!resolved) return false
+    return resolveDisableReasoningBlock(resolved.profile, provider.id, scope) === false
   } catch {
     return false
   }
@@ -194,59 +179,13 @@ async function hashInputBlock(value: unknown): Promise<string> {
   return (h >>> 0).toString(16)
 }
 
-function makeTimeoutSignalBlock(caller: AbortSignal | undefined, timeoutMs: number): { signal: AbortSignal; cancel: () => void } {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(new DOMException('timeout', 'TimeoutError')), timeoutMs)
-  const cancelCaller = caller
-    ? () => {
-      if (caller.aborted) controller.abort(caller.reason)
-      else caller.addEventListener('abort', () => controller.abort(caller.reason), { once: true })
-    }
-    : null
-  cancelCaller?.()
-  return { signal: controller.signal, cancel: () => clearTimeout(timer) }
-}
-
 async function resolveModelForRun(
   provider: IntelligenceProvider,
   explicit: string | undefined,
-): Promise<string | null> {
-  if (explicit) return explicit
-  const av = await provider.availability()
-  return av.defaultModel
-}
-
-function extractJsonFromContent(content: string): unknown {
-  // Fast path: content already looks like JSON.
-  const trimmed = content.trim()
-  if (!trimmed) return null
-  const first = trimmed[0]
-  if (first === '{' || first === '[') {
-    try { return JSON.parse(trimmed) } catch { /* fall through */ }
-  }
-  // Slow path: pull the first balanced JSON object out of the text. Handles
-  // models that wrap output in fences or prose.
-  const start = trimmed.indexOf('{')
-  if (start < 0) return null
-  let depth = 0
-  let inString = false
-  let escape = false
-  for (let i = start; i < trimmed.length; i += 1) {
-    const ch = trimmed[i]
-    if (escape) { escape = false; continue }
-    if (ch === '\\') { escape = true; continue }
-    if (ch === '"') { inString = !inString; continue }
-    if (inString) continue
-    if (ch === '{') depth += 1
-    else if (ch === '}') {
-      depth -= 1
-      if (depth === 0) {
-        const chunk = trimmed.slice(start, i + 1)
-        try { return JSON.parse(chunk) } catch { return null }
-      }
-    }
-  }
-  return null
+): Promise<{ model: string; profile: ModelProfile } | null> {
+  if (provider.resolveModel) return provider.resolveModel(explicit)
+  const model = explicit || (await provider.availability()).defaultModel
+  return model ? { model, profile: resolveModelProfileBlock(model, provider.id) } : null
 }
 
 /**
@@ -308,14 +247,34 @@ function previewInputBlock(input: unknown): string | undefined {
   }
 }
 
-export async function runContract<TInput, TOutputSchema extends SchemaNode>(
-  contract: Contract<TInput, TOutputSchema>,
-  input: TInput,
-  options: RunContractOptions = {},
-): Promise<RunContractResult<ReturnType<NonNullable<typeof contract.finalize>> extends { value: infer V } | null ? V : Infer<TOutputSchema>>> {
-  type Value = ReturnType<NonNullable<typeof contract.finalize>> extends { value: infer V } | null ? V : Infer<TOutputSchema>
+/** One contract to run, with everything about it decided: who is asked, how, and what it is about. */
+interface ContractRun<TInput, TOutputSchema extends SchemaNode> {
+  contract: Contract<TInput, TOutputSchema>
+  input: TInput
+  options: RunContractOptions
+  provider: IntelligenceProvider
+  model: string
+  profile: ModelProfile
+  disableReasoning: boolean | undefined
+  cacheKey: string
+  /** Same subject the queue and in-flight rows show, carried onto every
+   *  telemetry record so a job keeps its identity after it finishes. */
+  subject: ReturnType<typeof describeSubjectBlock>
+}
 
-  const providerId = options.provider
+type TelemetryRecord = Parameters<typeof recordTelemetryBlock>[0]
+
+function recordRun(options: RunContractOptions, entry: TelemetryRecord): void {
+  recordTelemetryBlock(options.onlyThisComputer === true ? withoutWordsBlock(entry) : entry)
+}
+
+/** Settles which provider and model a run goes to, or why it cannot. */
+async function resolveRunTarget(
+  taskId: string,
+  options: RunContractOptions,
+): Promise<{ provider: IntelligenceProvider; model: string; profile: ModelProfile } | RunContractFailure> {
+  // Never the default one, and never the next that is set up: that can be a service online.
+  const providerId = options.onlyThisComputer === true ? 'openai-compat' : options.provider
   let provider: IntelligenceProvider
   try {
     provider = resolveProviderBlock(providerId)
@@ -325,362 +284,349 @@ export async function runContract<TInput, TOutputSchema extends SchemaNode>(
   if (!provider.isConfigured()) {
     return failure(makeIntelligenceErrorBlock('no-provider-configured', `Provider ${provider.id} not configured`, {
       providerId: provider.id,
-      taskId: contract.id,
+      taskId,
     }))
   }
-
-  const model = await resolveModelForRun(provider, options.model)
-  if (!model) {
+  const resolved = await resolveModelForRun(provider, options.model)
+  if (!resolved) {
     return failure(makeIntelligenceErrorBlock('no-model-available', 'Provider has no model available', {
       providerId: provider.id,
-      taskId: contract.id,
+      taskId,
     }))
   }
-  const profile = resolveModelProfileBlock(model, provider.id)
-  const disableReasoning = resolveDisableReasoningBlock(profile, provider.id, options.scope)
-  // Same subject the queue and in-flight rows show, carried onto every
-  // telemetry record below so a job keeps its identity after it finishes.
-  const subject = describeSubjectBlock(input)
+  return { provider, ...resolved }
+}
 
-  // Cache lookup — key spans task + input + prompt version + model + reasoning
+/** The answer kept from an earlier run of the same question, or null. */
+async function readKeptAnswer<TInput, TOutputSchema extends SchemaNode>(
+  { contract, options, cacheKey, disableReasoning, subject }: ContractRun<TInput, TOutputSchema>,
+): Promise<RunContractSuccess<unknown> | null> {
+  const cached = await readIntelligenceCacheBlock(contract.id, cacheKey)
+  if (!cached) return null
+  try {
+    const parsed = JSON.parse(cached.valueJson) as { value: unknown; meta: Record<string, unknown> }
+    recordRun(options, {
+      taskId: contract.id,
+      ...subject,
+      providerId: cached.providerId,
+      model: cached.model,
+      latencyMs: 0,
+      status: 'cache-hit',
+      cacheHit: true,
+    })
+    return {
+      ok: true,
+      value: parsed.value,
+      // `reasoning` is re-derived rather than trusted from the cached meta:
+      // the cache key already spans reasoning state, so a hit is by
+      // definition a record produced under the same setting.
+      meta: { reasoning: reasoningLabelBlock(disableReasoning), ...(parsed.meta ?? {}) },
+      providerId: cached.providerId as ProviderId,
+      model: cached.model,
+      cacheHit: true,
+    }
+  } catch {
+    // Corrupt record — regenerate.
+    return null
+  }
+}
+
+function buildContractRequest<TInput, TOutputSchema extends SchemaNode>(
+  { contract, input, options, model, profile, disableReasoning }: ContractRun<TInput, TOutputSchema>,
+): IntelligenceRequest {
+  const built = contract.buildRequest(input, { model })
+  // Attach the contract's output schema to the request so providers can
+  // steer via native json_schema when they support it. Even when native
+  // steering is unreliable, we also inject a plain-text instruction into
+  // `system` describing the required JSON shape — belt-and-suspenders,
+  // and readContractAnswerBlock handles the model's response.
+  let system = built.system
+  if (contract.outputSchema.kind !== 'string') {
+    const schemaJson = JSON.stringify(toJsonSchemaBlock(contract.outputSchema))
+    system = `${built.system}\n\nRespond with a single JSON object matching this schema (no prose, no code fence): ${schemaJson}`
+  }
+  return {
+    ...built,
+    system,
+    model,
+    // Contracts don't set this — the stop-limit is model policy, not task
+    // policy. See resolveMaxOutputTokensBlock.
+    maxTokens: resolveMaxOutputTokensBlock(profile, disableReasoning === false),
+    responseSchema: contract.outputSchema.kind === 'string' ? undefined : contract.outputSchema,
+    // When the contract didn't opt in explicitly, fall back to the reasoning
+    // state of the run (contract override > scope setting > off).
+    disableReasoning: built.disableReasoning ?? disableReasoning,
+    // One id for every attempt of this job, so the engine's failure record
+    // can pin consecutive deaths on the same input.
+    requestId: crypto.randomUUID(),
+    jobId: contract.id,
+    onlyThisComputer: options.onlyThisComputer === true,
+    timeoutMs: options.timeoutMs,
+  }
+}
+
+/** Asks the model, once it is this run's turn. Every way it can end is written down here, but for a cancel. */
+async function askAndRecord<TInput, TOutputSchema extends SchemaNode>(
+  run: ContractRun<TInput, TOutputSchema>,
+): Promise<RunContractResult<unknown>> {
+  const { contract, input, options, provider, model, profile, disableReasoning, cacheKey, subject } = run
+  const isPrivate = options.onlyThisComputer === true
+  const from = { providerId: provider.id, taskId: contract.id, model }
+  const reasoning = reasoningLabelBlock(disableReasoning)
+  const record = (entry: Omit<TelemetryRecord, 'taskId' | 'providerId' | 'model'> & { model?: string }) =>
+    recordRun(options, { ...from, ...subject, reasoning, ...entry })
+
+  // A user-cancellable controller chained ahead of the timeout, so Settings
+  // can abort a run that is merely slow without waiting out the timeout.
+  const userCancel = new AbortController()
+  if (options.signal) {
+    if (options.signal.aborted) userCancel.abort(options.signal.reason)
+    else options.signal.addEventListener('abort', () => userCancel.abort(options.signal!.reason), { once: true })
+  }
+  const runStartedAt = performance.now()
+  // Hoisted so a thrown failure can still report the prompt it was given.
+  let sentPayload: { system?: string; user?: string } | undefined
+  const job = registerRunningJobBlock({
+    ...from,
+    ...subject,
+    cancel: () => userCancel.abort(new DOMException('cancelled by user', 'AbortError')),
+  })
+  try {
+    // Stopped while it waited its turn.
+    userCancel.signal.throwIfAborted()
+    const request = buildContractRequest(run)
+    // What the debug panel replays. Captured once, here, so every exit below
+    // reports the same prompt the model was actually given — including the
+    // schema instruction, which is invisible to the contract that wrote the prompt.
+    sentPayload = {
+      system: request.system,
+      user: request.messages.map(m => m.content).join('\n\n'),
+    }
+    // Attach it to the in-flight row too, so a run you are watching can be
+    // inspected while it runs rather than only after it lands.
+    if (!isPrivate) job.setRequest(sentPayload)
+    // Guard the input side before spending a round trip: an oversized prompt
+    // either errors at the server or gets silently window-trimmed, and a
+    // digest built from a trimmed transcript looks fine but isn't.
+    const promptText = [request.system, ...request.messages.map(m => m.content)].join('\n')
+    const overflow = checkContextFitBlock(profile, promptText, request.maxTokens ?? 0)
+    if (overflow) {
+      const error = makeIntelligenceErrorBlock('context-overflow', overflow, from)
+      // Recorded, or a run that dies on its own prompt would leave no trace
+      // and look like the task simply never ran.
+      record({ latencyMs: 0, status: 'error', error, payload: sentPayload })
+      return failure(error)
+    }
+
+    const response = await askThroughEngineDeathsBlock({
+      provider,
+      request,
+      stop: userCancel.signal,
+      timeoutMs: options.timeoutMs ?? REQUEST_TIMEOUT_MS,
+      onRetry: job.setRetry,
+    })
+    const exchange = {
+      latencyMs: response.latencyMs,
+      finishReason: response.finishReason,
+      usage: response.usage,
+      payload: { ...sentPayload, reasoning: response.reasoning, response: response.content },
+    }
+
+    const answer = readContractAnswerBlock(contract, input, response, from)
+    if (!answer.ok) {
+      record({ ...exchange, status: 'error', error: answer.error })
+      if (answer.error.kind !== 'truncated') return failure(answer.error)
+      // The caller is also told which limit it was, and how the fragment begins.
+      return failure({
+        ...answer.error,
+        message: `Output truncated at the ${request.maxTokens}-token stop-limit`,
+        details: { rawContent: response.content.slice(0, 400) },
+      })
+    }
+
+    const { value, meta } = answer.output
+    if (!isPrivate) await writeIntelligenceCacheBlock({
+      taskId: contract.id,
+      cacheKey,
+      providerId: provider.id,
+      model: response.providerModel,
+      generatedAt: new Date().toISOString(),
+      valueJson: JSON.stringify({ value, meta }),
+    })
+    record({
+      ...exchange,
+      model: response.providerModel,
+      status: 'ok',
+      cacheHit: false,
+      responsePreview: response.content.slice(0, 200),
+    })
+    return {
+      ok: true,
+      value,
+      meta: { reasoning, ...meta },
+      providerId: provider.id,
+      model: response.providerModel,
+      cacheHit: false,
+    }
+  } catch (err) {
+    const error = mapErrorBlock(err, provider.id, contract.id, model)
+    // A run that died by throwing — dropped connection, timeout, an engine
+    // that kept crashing — is exactly the run you open the panel to find.
+    // Cancels are deliberate and stay out of the record.
+    if (error.kind !== 'aborted') {
+      record({ latencyMs: performance.now() - runStartedAt, status: 'error', error, payload: sentPayload })
+    }
+    return failure(error)
+  } finally {
+    job.dispose()
+  }
+}
+
+/** Asks unless another window is asking the same: then its answer is waited for, not paid for twice. */
+async function askOnceInAllWindows<TInput, TOutputSchema extends SchemaNode>(
+  run: ContractRun<TInput, TOutputSchema>,
+  stop: AbortSignal,
+): Promise<RunContractResult<unknown>> {
+  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks
+  if (!locks || run.options.onlyThisComputer === true) return askAndRecord(run)
+  const name = `ai-question:${run.contract.id}:${run.cacheKey}`
+  const askedAt = Date.now()
+  const first = await locks.request(name, { ifAvailable: true }, async lock => (lock ? { result: await askAndRecord(run) } : null))
+  if (first) return first.result
+  try {
+    return await locks.request(name, { signal: stop }, async () => {
+      const kept = await readIntelligenceCacheBlock(run.contract.id, run.cacheKey, { isFresh: true })
+      // Asked for anew, only an answer that came while this one waited will do
+      const isNewEnough = !run.options.refresh || (kept !== null && Date.parse(kept.generatedAt) >= askedAt)
+      return (isNewEnough ? await readKeptAnswer(run) : null) ?? askAndRecord(run)
+    })
+  } catch (err) {
+    return failure(mapErrorBlock(err, run.provider.id, run.contract.id, run.model))
+  }
+}
+
+/** A question on its way, and how many wait for it. It is stopped when the last of them has gone. */
+interface SharedRun {
+  queueKey: string
+  stop: AbortController
+  waiting: number
+}
+const sharedRuns = new Map<string, SharedRun>()
+let sharedRunCount = 0
+
+/** The question by its own words: a contract's key can name an article and its length, and miss that it was rewritten. */
+async function uselessPlace<TInput, TOutputSchema extends SchemaNode>(
+  { contract, input, provider, model, profile, cacheKey }: ContractRun<TInput, TOutputSchema>,
+): Promise<UselessAnswerPlaceBlock> {
+  const { system, messages } = contract.buildRequest(input, { model })
+  // And by what else can change the answer. With other room for the text it may fit, or end.
+  const key = `${await hashInputBlock({ system, messages, cacheKey, contextWindow: profile.contextWindow })}|${model}`
+  return { taskId: contract.id, key, providerId: provider.id, model }
+}
+
+/** The shared answer, or that this caller stopped waiting: the others who asked the same still get theirs. */
+function waitForShared(
+  jobKey: string,
+  shared: SharedRun,
+  answer: Promise<RunContractResult<unknown>>,
+  signal: AbortSignal | undefined,
+  whenStopped: (reason: unknown) => RunContractFailure,
+): Promise<RunContractResult<unknown>> {
+  shared.waiting += 1
+  if (!signal) return answer
+  return new Promise((resolve, reject) => {
+    const leave = () => {
+      resolve(whenStopped(signal.reason))
+      shared.waiting -= 1
+      if (shared.waiting > 0) return
+      // Whoever asks from now on asks anew, not for an answer that is being stopped.
+      if (sharedRuns.get(jobKey) === shared) sharedRuns.delete(jobKey)
+      if (!cancelQueuedIntelligenceJobBlock(shared.queueKey)) shared.stop.abort(new DOMException('Stopped', 'AbortError'))
+    }
+    signal.addEventListener('abort', leave, { once: true })
+    void answer.then(resolve, reject).finally(() => signal.removeEventListener('abort', leave))
+  })
+}
+
+export async function runContract<TInput, TOutputSchema extends SchemaNode>(
+  contract: Contract<TInput, TOutputSchema>,
+  input: TInput,
+  options: RunContractOptions = {},
+): Promise<RunContractResult<ReturnType<NonNullable<typeof contract.finalize>> extends { value: infer V } | null ? V : Infer<TOutputSchema>>> {
+  type Value = ReturnType<NonNullable<typeof contract.finalize>> extends { value: infer V } | null ? V : Infer<TOutputSchema>
+
+  const isPrivate = options.onlyThisComputer === true
+  const target = await resolveRunTarget(contract.id, options)
+  if ('ok' in target) return target
+  const { provider, model, profile } = target
+  const disableReasoning = resolveDisableReasoningBlock(profile, provider.id, options.scope)
+
+  // The key spans task + input + prompt version + model + reasoning
   // state so any of those changing invalidates automatically. Reasoning is in
   // the key because toggling thinking changes the answer, not just its cost.
   const inputHash = contract.cacheKey
     ? contract.cacheKey(input)
     : await hashInputBlock(input)
   const cacheKey = `${inputHash}|v${contract.promptVersion}|${model}|r${disableReasoning === false ? 'on' : 'off'}`
-  if (!options.refresh) {
-    const cached = await readIntelligenceCacheBlock(contract.id, cacheKey)
-    if (cached) {
-      try {
-        const parsed = JSON.parse(cached.valueJson) as { value: Value; meta: Record<string, unknown> }
-        recordTelemetryBlock({
-          taskId: contract.id,
-          ...subject,
-          providerId: cached.providerId,
-          model: cached.model,
-          latencyMs: 0,
-          status: 'cache-hit',
-          cacheHit: true,
-        })
-        return {
-          ok: true,
-          value: parsed.value,
-          // `reasoning` is re-derived rather than trusted from the cached meta:
-          // the cache key already spans reasoning state, so a hit is by
-          // definition a record produced under the same setting.
-          meta: { reasoning: reasoningLabelBlock(disableReasoning), ...(parsed.meta ?? {}) },
-          providerId: cached.providerId as ProviderId,
-          model: cached.model,
-          cacheHit: true,
-        }
-      } catch {
-        // Corrupt record — fall through and regenerate.
-      }
-    }
+  const subject = isPrivate ? {} : describeSubjectBlock(input)
+  const run: ContractRun<TInput, TOutputSchema> = {
+    contract, input, options, provider, model, profile, disableReasoning, cacheKey, subject,
+  }
+  if (!options.refresh && !isPrivate) {
+    const kept = await readKeptAnswer(run)
+    if (kept) return kept as RunContractSuccess<Value>
   }
 
+  // The same question asked the ordinary way is another job: it may go elsewhere.
+  const jobKey = `${contract.id}:${cacheKey}${isPrivate ? ':here' : ''}`
+  const place = isPrivate ? null : await uselessPlace(run)
+  // Until the text or the model changes, or a person asks.
+  const useless = place && !options.refresh && options.priority !== 'interactive' ? await readUselessAnswerBlock(place) : null
+  if (useless) return failure(useless)
+  const whenStopped = (reason: unknown) => failure(reason instanceof DOMException
+    ? mapErrorBlock(reason, provider.id, contract.id, model)
+    : makeIntelligenceErrorBlock('aborted', 'Cancelled', { providerId: provider.id, taskId: contract.id, model }))
+  if (options.signal?.aborted) return whenStopped(options.signal.reason)
+
   ensureEngineMonitorBlock()
-  return enqueueIntelligenceJobBlock(`${contract.id}:${cacheKey}`, async () => {
-    // (queue metadata is passed at the end of this call — see the third arg)
-    const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS
-    // A user-cancellable controller chained ahead of the timeout, so Settings
-    // can abort a run that is merely slow without waiting out the timeout.
-    const userCancel = new AbortController()
-    if (options.signal) {
-      if (options.signal.aborted) userCancel.abort(options.signal.reason)
-      else options.signal.addEventListener('abort', () => userCancel.abort(options.signal!.reason), { once: true })
-    }
-    const runStartedAt = performance.now()
-    // Hoisted so a thrown failure can still report the prompt it was given.
-    let sentPayload: { system?: string; user?: string } | undefined
-    const job = registerRunningJobBlock({
-      taskId: contract.id,
-      model,
-      providerId: provider.id,
-      ...subject,
-      cancel: () => userCancel.abort(new DOMException('cancelled by user', 'AbortError')),
-    })
+  let shared = sharedRuns.get(jobKey)
+  if (!shared) {
+    sharedRunCount += 1
+    shared = { queueKey: `${jobKey}#${sharedRunCount}`, stop: new AbortController(), waiting: 0 }
+    sharedRuns.set(jobKey, shared)
+  }
+  const mine = shared
+  run.options = { ...options, signal: mine.stop.signal }
+  // For a question on its way this gives the same answer, and moves it up when a person waits for it.
+  const answer = enqueueIntelligenceJobBlock<RunContractResult<unknown>>(mine.queueKey, async () => {
     try {
-      const built = contract.buildRequest(input, { model })
-      // Attach the contract's output schema to the request so providers can
-      // steer via native json_schema when they support it. Even when native
-      // steering is unreliable, we also inject a plain-text instruction into
-      // `system` describing the required JSON shape — belt-and-suspenders,
-      // and the extractJsonFromContent path handles the model's response.
-      let system = built.system
-      if (contract.outputSchema.kind !== 'string') {
-        const schemaJson = JSON.stringify(toJsonSchemaBlock(contract.outputSchema))
-        system = `${built.system}\n\nRespond with a single JSON object matching this schema (no prose, no code fence): ${schemaJson}`
-      }
-      const request: IntelligenceRequest = {
-        ...built,
-        system,
-        model,
-        // Contracts don't set this — the stop-limit is model policy, not task
-        // policy. See resolveMaxOutputTokensBlock.
-        maxTokens: resolveMaxOutputTokensBlock(profile, disableReasoning === false),
-        responseSchema: contract.outputSchema.kind === 'string' ? undefined : contract.outputSchema,
-      }
-      // When the contract didn't opt in explicitly, fall back to the reasoning
-      // state resolved above (contract override > scope setting > off).
-      if (request.disableReasoning == null) {
-        request.disableReasoning = disableReasoning
-      }
-      // Guard the input side before spending a round trip: an oversized prompt
-      // either errors at the server or gets silently window-trimmed, and a
-      // digest built from a trimmed transcript looks fine but isn't.
-      const promptText = [request.system, ...request.messages.map(m => m.content)].join('\n')
-      // What the debug panel replays. Captured once, here, so every exit below
-      // reports the same prompt the model was actually given — including the
-      // schema instruction this function appends, which is invisible to the
-      // contract that wrote the prompt.
-      const requestPayload = {
-        system: request.system,
-        user: request.messages.map(m => m.content).join('\n\n'),
-      }
-      // Attach it to the in-flight row too, so a run you are watching can be
-      // inspected while it runs rather than only after it lands.
-      job.setRequest(requestPayload)
-      sentPayload = requestPayload
-      const overflow = checkContextFitBlock(profile, promptText, request.maxTokens ?? 0)
-      if (overflow) {
-        const overflowError = makeIntelligenceErrorBlock('context-overflow', overflow, {
-          providerId: provider.id,
-          taskId: contract.id,
-          model,
-        })
-        // Recorded, unlike before: a run that dies on its own prompt never
-        // reached the provider, so without this it left no trace anywhere and
-        // looked like the task simply never ran.
-        recordTelemetryBlock({
-          taskId: contract.id,
-          ...subject,
-          providerId: provider.id,
-          model,
-          latencyMs: 0,
-          status: 'error',
-          reasoning: reasoningLabelBlock(disableReasoning),
-          error: overflowError,
-          payload: requestPayload,
-        })
-        return failure(overflowError) as RunContractResult<Value>
-      }
-
-      // One id for every attempt of this job, so the engine's failure record
-      // can pin consecutive deaths on the same input.
-      request.requestId = crypto.randomUUID()
-      request.jobId = contract.id
-      const implicatedFailures = new Set<string>()
-      let consecutiveDeaths = 0
-      let response!: Awaited<ReturnType<typeof provider.chat>>
-      for (let attempt = 0; ; attempt += 1) {
-        // A fresh timeout per attempt: time spent waiting for a restart is not
-        // time the request spent running.
-        const { signal, cancel } = makeTimeoutSignalBlock(userCancel.signal, timeoutMs)
-        try {
-          response = await provider.chat(request, signal)
-          break
-        } catch (err) {
-          // Unsupervised servers have nothing bringing them back, so waiting on
-          // them could be forever; they fail as they always did.
-          if (userCancel.signal.aborted || !isEngineDeathBlock(err, provider.id) || !isEngineSupervisedBlock()) throw err
-          if (attempt >= MAX_ENGINE_RETRIES) {
-            throw Object.assign(new Error(`Engine failed ${attempt + 1} times under this job`), {
-              engineCrash: { attempts: attempt + 1, poison: false },
-            })
-          }
-          job.setRetry({ attempt: attempt + 1, waitingForEngine: true })
-          const engine = await waitForEngineReadyBlock(userCancel.signal)
-          // Was this job running when the engine died? A death names its
-          // in-flight requests; recycles and unsupervised engines name none,
-          // and an already-counted record is not a new death.
-          const failure = engine.lastFailure
-          const failureId = failure ? failure.id ?? `${failure.at ?? ''}|${failure.reason ?? ''}` : ''
-          if (failure && !implicatedFailures.has(failureId)
-            && failure.inFlight.some(f => f.requestId === request.requestId)) {
-            implicatedFailures.add(failureId)
-            consecutiveDeaths += 1
-          } else {
-            consecutiveDeaths = 0
-          }
-          if (consecutiveDeaths >= 2) {
-            throw Object.assign(new Error('Engine died twice while running this job — not retrying it'), {
-              engineCrash: { attempts: attempt + 1, poison: true, lastFailure: failure },
-            })
-          }
-          job.setRetry({ attempt: attempt + 1, waitingForEngine: false })
-        } finally {
-          cancel()
-        }
-      }
-
-      // A `length` finish means generation hit the stop-limit, which is set
-      // far above any legitimate answer — so the output is a mid-sentence
-      // fragment, not a short answer. Fail instead of validating and caching
-      // it into the vault, where it would look like a real digest forever.
-      if (response.finishReason === 'length') {
-        recordTelemetryBlock({
-          taskId: contract.id,
-          ...subject,
-          providerId: provider.id,
-          model,
-          latencyMs: response.latencyMs,
-          status: 'error',
-          finishReason: response.finishReason,
-          usage: response.usage,
-          reasoning: reasoningLabelBlock(disableReasoning),
-          error: makeIntelligenceErrorBlock('truncated', 'Model hit the output stop-limit', {
-            providerId: provider.id, model, taskId: contract.id,
-          }),
-          payload: { ...requestPayload, reasoning: response.reasoning, response: response.content },
-        })
-        return failure(makeIntelligenceErrorBlock('truncated', `Output truncated at the ${request.maxTokens}-token stop-limit`, {
-          providerId: provider.id,
-          taskId: contract.id,
-          model,
-          details: { rawContent: response.content.slice(0, 400) },
-        })) as RunContractResult<Value>
-      }
-
-      // Strip inline reasoning leakage (top-level `reasoning` field is already
-      // separate on the provider response).
-      const stripped = stripReasoningLeakageBlock(response.content)
-
-      let parsedValue: Infer<TOutputSchema>
-      if (contract.outputSchema.kind === 'string') {
-        // Trivial contracts (single string) skip JSON parsing so a bare text
-        // response works even when the server ignores response_format.
-        parsedValue = stripped.content as Infer<TOutputSchema>
-      } else {
-        const raw = extractJsonFromContent(stripped.content)
-        const validation = validateBlock(contract.outputSchema, raw)
-        if (!validation.ok) {
-          const schemaError = makeIntelligenceErrorBlock('schema-violation', validation.errors.join('; '), {
-            providerId: provider.id,
-            taskId: contract.id,
-            model,
-            details: { rawContent: response.content.slice(0, 400) },
-          })
-          // Also newly recorded. This is the failure most worth seeing in full:
-          // the answer to "why did it not validate" is in the output text, and
-          // the 400-char detail on the error is not enough of it.
-          recordTelemetryBlock({
-            taskId: contract.id,
-            ...subject,
-            providerId: provider.id,
-            model,
-            latencyMs: response.latencyMs,
-            status: 'error',
-            finishReason: response.finishReason,
-            usage: response.usage,
-            reasoning: reasoningLabelBlock(disableReasoning),
-            error: schemaError,
-            payload: { ...requestPayload, reasoning: response.reasoning, response: response.content },
-          })
-          return failure(schemaError) as RunContractResult<Value>
-        }
-        parsedValue = validation.value
-      }
-
-      const finalized = contract.finalize(parsedValue, input)
-      if (!finalized) {
-        recordTelemetryBlock({
-          taskId: contract.id,
-          ...subject,
-          providerId: provider.id,
-          model,
-          latencyMs: response.latencyMs,
-          status: 'error',
-          finishReason: response.finishReason,
-          usage: response.usage,
-          reasoning: reasoningLabelBlock(disableReasoning),
-          payload: { ...requestPayload, reasoning: response.reasoning, response: response.content },
-          error: makeIntelligenceErrorBlock('empty-content', 'Contract discarded model output', {
-            providerId: provider.id,
-            model,
-            taskId: contract.id,
-          }),
-        })
-        return failure(makeIntelligenceErrorBlock('empty-content', 'Contract discarded model output', {
-          providerId: provider.id,
-          model,
-          taskId: contract.id,
-        })) as RunContractResult<Value>
-      }
-
-      const value = finalized.value as Value
-      await writeIntelligenceCacheBlock({
-        taskId: contract.id,
-        cacheKey,
-        providerId: provider.id,
-        model: response.providerModel,
-        generatedAt: new Date().toISOString(),
-        valueJson: JSON.stringify({ value, meta: finalized.meta }),
-      })
-
-      recordTelemetryBlock({
-        taskId: contract.id,
-        ...subject,
-        providerId: provider.id,
-        model: response.providerModel,
-        latencyMs: response.latencyMs,
-        status: 'ok',
-        finishReason: response.finishReason,
-        usage: response.usage,
-        reasoning: reasoningLabelBlock(disableReasoning),
-        cacheHit: false,
-        responsePreview: response.content.slice(0, 200),
-        payload: { ...requestPayload, reasoning: response.reasoning, response: response.content },
-      })
-
-      return {
-        ok: true,
-        value,
-        meta: { reasoning: reasoningLabelBlock(disableReasoning), ...finalized.meta },
-        providerId: provider.id,
-        model: response.providerModel,
-        cacheHit: false,
-      } satisfies RunContractSuccess<Value>
-    } catch (err) {
-      const error = mapErrorBlock(err, provider.id, contract.id, model)
-      // A run that died by throwing — dropped connection, timeout, an engine
-      // that kept crashing — is exactly the run you open the panel to find.
-      // Cancels are deliberate and stay out of the record.
-      if (error.kind !== 'aborted') {
-        recordTelemetryBlock({
-          taskId: contract.id,
-          ...subject,
-          providerId: provider.id,
-          model,
-          latencyMs: performance.now() - runStartedAt,
-          status: 'error',
-          reasoning: reasoningLabelBlock(disableReasoning),
-          error,
-          payload: sentPayload,
-        })
-      }
-      return failure(error)
+      const result = await askOnceInAllWindows(run, mine.stop.signal)
+      if (place) await rememberIfUselessBlock(place, result.ok ? null : result.error)
+      return result
     } finally {
-      job.dispose()
+      if (sharedRuns.get(jobKey) === mine) sharedRuns.delete(jobKey)
     }
   }, {
     taskId: contract.id,
     model,
     providerId: provider.id,
     // The input, not the prompt — the prompt does not exist until the job runs.
-    inputPreview: previewInputBlock(input),
+    inputPreview: isPrivate ? undefined : previewInputBlock(input),
     ...subject,
     priority: options.priority,
     promptTokens: estimateInputTokensBlock(input),
     // Cancelling a queued job settles as an ordinary aborted failure, so call
     // sites that only check `ok` do not see a thrown error.
-    onCancel: () => failure(makeIntelligenceErrorBlock('aborted', 'Cancelled while queued', {
-      providerId: provider.id,
-      taskId: contract.id,
-      model,
-    })) as RunContractResult<Value>,
-  }) as Promise<RunContractResult<Value>>
+    onCancel: () => {
+      if (sharedRuns.get(jobKey) === mine) sharedRuns.delete(jobKey)
+      return failure(makeIntelligenceErrorBlock('aborted', 'Cancelled while queued', {
+        providerId: provider.id,
+        taskId: contract.id,
+        model,
+      }))
+    },
+  })
+  return waitForShared(jobKey, mine, answer, options.signal, whenStopped) as Promise<RunContractResult<Value>>
 }
 
 export async function availability(providerId?: ProviderId) {
@@ -708,6 +654,11 @@ export async function diagnose(): Promise<DiagnosticsSnapshot> {
 
 // ---------- helpers ----------
 
+/** That it ran, for how long and how it ended; none of what was asked or answered, which an error can repeat. */
+function withoutWordsBlock({ payload: _payload, responsePreview: _response, requestPreview: _request, error, ...entry }: TelemetryRecord): TelemetryRecord {
+  return { ...entry, ...(error ? { error: { kind: error.kind, message: 'Its words are not kept: it was asked only on this computer.' } } : {}) }
+}
+
 function failure(error: IntelligenceError): RunContractFailure {
   return { ok: false, error }
 }
@@ -728,6 +679,9 @@ function mapErrorBlock(err: unknown, providerId: string, taskId: string, model: 
       model,
       details: (err as { engineCrash: Record<string, unknown> }).engineCrash,
     })
+  }
+  if (err && typeof err === 'object' && 'isAboutQuestion' in err) {
+    return makeIntelligenceErrorBlock('empty-content', err instanceof Error ? err.message : String(err), { providerId, taskId, model })
   }
   if (err && typeof err === 'object' && 'httpStatus' in err) {
     return makeIntelligenceErrorBlock('http-error', err instanceof Error ? err.message : String(err), {

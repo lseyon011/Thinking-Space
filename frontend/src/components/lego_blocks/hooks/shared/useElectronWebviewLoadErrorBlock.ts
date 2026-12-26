@@ -13,16 +13,22 @@ interface UseElectronWebviewLoadErrorBlockParams {
   webviewRef: RefObject<HTMLElement | null>
   resolvedUrl?: string | null
   logSource: string
+  /** Changes when the webview itself is made anew */
+  instance?: number
 }
 
 /** How long after a failure the guest's own error page may still be loading. */
 const ERROR_PAGE_GRACE_MS_BLOCK = 1500
+
+export const NO_CONNECTION_WORDS_BLOCK = 'There is no internet connection.'
 
 function formatWebviewLoadErrorMessageBlock(description: string): string {
   const normalized = description.trim()
   if (normalized === 'ERR_BLOCKED_BY_RESPONSE') {
     return 'This page blocked being displayed inside Thinking Space. Open it in your browser instead.'
   }
+  if (/^ERR_(INTERNET_DISCONNECTED|NETWORK_CHANGED|PROXY_CONNECTION_FAILED)$/.test(normalized)) return NO_CONNECTION_WORDS_BLOCK
+  if (/^ERR_(NAME_NOT_RESOLVED|NAME_RESOLUTION_FAILED|ADDRESS_UNREACHABLE|CONNECTION_REFUSED)$/.test(normalized)) return 'The site could not be reached. Look at the address, or try again later.'
   // The site broke off the connection; it often does this to apps but not to a browser
   if (/^ERR_(HTTP2_PROTOCOL_ERROR|CONNECTION_(RESET|CLOSED)|EMPTY_RESPONSE|TIMED_OUT)$/.test(normalized)) {
     return `The site cut the connection (${normalized}). It may load in your browser.`
@@ -35,6 +41,7 @@ export function useElectronWebviewLoadErrorBlock({
   webviewRef,
   resolvedUrl,
   logSource,
+  instance = 0,
 }: UseElectronWebviewLoadErrorBlockParams): string | null {
   const [loadError, setLoadError] = useState<string | null>(null)
 
@@ -44,7 +51,7 @@ export function useElectronWebviewLoadErrorBlock({
       return
     }
     setLoadError(null)
-  }, [enabled, resolvedUrl])
+  }, [enabled, instance, resolvedUrl])
 
   useEffect(() => {
     if (!enabled) return
@@ -88,7 +95,7 @@ export function useElectronWebviewLoadErrorBlock({
       webview.removeEventListener('did-start-loading', clearLoadError as EventListener)
       webview.removeEventListener('did-finish-load', clearLoadError as EventListener)
     }
-  }, [enabled, logSource, resolvedUrl, webviewRef])
+  }, [enabled, instance, logSource, resolvedUrl, webviewRef])
 
   return loadError
 }

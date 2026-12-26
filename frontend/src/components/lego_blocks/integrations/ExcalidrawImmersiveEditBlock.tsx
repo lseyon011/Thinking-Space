@@ -1,3 +1,5 @@
+import { Button } from '@/components/lego_blocks/units/ui/button'
+import { IconButtonBlock } from '@/components/lego_blocks/units/ui/TabActionsBlock'
 import { type Dispatch, type SetStateAction } from 'react'
 import { Minimize2 } from 'lucide-react'
 import { SaveStatusBlock } from '@/components/lego_blocks/units/SaveStatusBlock'
@@ -5,7 +7,7 @@ import { type SaveStatusKindBlock } from '@/services/lego_blocks/units/saveLocat
 import { type ParsedExcalidrawScene } from '@/services/lego_blocks/units/excalidrawSceneReadBlock'
 import { type ExcalidrawCanvasApiBlock } from '@/services/lego_blocks/integrations/excalidrawIntegrationBlock'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/lego_blocks/units/ui/tooltip'
-import { type CanvasSamplersBlock } from '@/components/lego_blocks/hooks/shared/useReadingAttentionBlock'
+import type { CanvasSamplersBlock } from '@/components/lego_blocks/units/readingWhereBlock'
 import { ExcalidrawDocumentBlock } from '@/components/lego_blocks/integrations/ExcalidrawDocumentLoaderBlock'
 
 /** An Excalidraw drawing edited full screen. Moved out of MarkdownDocumentBlock.tsx unchanged (2026-12-18). */
@@ -46,14 +48,14 @@ export default function ExcalidrawImmersiveEditBlock({
     <>
     <div className="fixed inset-0 z-[70] flex flex-col bg-background">
       <div
-        className="relative z-20 flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/40 bg-background/95 px-3 py-2 backdrop-blur"
+        className="relative z-20 flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/40 bg-background px-3 py-2"
         style={{
           paddingTop: isElectronSurface ? '2.25rem' : isIosSurface ? 'calc(var(--ltm-safe-top, 0px) + 0.5rem)' : '0.5rem',
           ...isElectronSurface && { WebkitAppRegion: 'drag' } as React.CSSProperties,
         }}
       >
         <div className="min-w-0 flex flex-1 items-center gap-2">
-          <span className="truncate text-sm font-medium text-foreground" title={filename}>
+          <span className="truncate text-reading leading-5 font-medium text-foreground" title={filename}>
             {filename}
           </span>
         </div>
@@ -63,28 +65,22 @@ export default function ExcalidrawImmersiveEditBlock({
 
             <Tooltip>
               <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  onClick={() => setExcalidrawImmersive(false)}
-                  className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                  aria-label="Exit focus mode"
-                >
-                  <Minimize2 className="h-4 w-4" />
-                </button>
+                <IconButtonBlock icon={Minimize2} label="Exit focus mode" size="sm" onClick={() => setExcalidrawImmersive(false)} />
               </TooltipTrigger>
               <TooltipContent side="bottom">Exit focus mode</TooltipContent>
             </Tooltip>
 
             <Tooltip>
               <TooltipTrigger asChild>
-                <button
+                <Button
                   type="button"
+                  variant="accent"
+                  size="sm"
                   onClick={() => { void finishEditing() }}
                   disabled={saving}
-                  className="rounded-lg px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50"
                 >
                   Done
-                </button>
+                </Button>
               </TooltipTrigger>
               <TooltipContent side="bottom">Save and stop editing</TooltipContent>
             </Tooltip>

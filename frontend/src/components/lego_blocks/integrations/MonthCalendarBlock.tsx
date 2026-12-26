@@ -1,5 +1,8 @@
 import { useMemo } from 'react'
+import { useTodayIsoBlock } from '@/components/lego_blocks/hooks/shared/useTodayIsoBlock'
+import { Button } from '@/components/lego_blocks/units/ui/button'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { NativeSelectBlock } from '@/components/lego_blocks/units/ui/ControlsBlock'
 
 export interface DayData {
   date: string
@@ -81,7 +84,7 @@ export default function MonthCalendar({
     return cells
   }, [year, month])
 
-  const today = new Date().toISOString().slice(0, 10)
+  const today = useTodayIsoBlock()
 
   const maxY = maxMonth?.year ?? new Date().getFullYear()
   const maxM = maxMonth?.month ?? (new Date().getMonth() + 1)
@@ -111,39 +114,36 @@ export default function MonthCalendar({
 
   if (loading) {
     return (
-      <div className="space-y-2">
+      <div role="status" aria-label="Reading the month" className="ltm-waiting-soon space-y-2">
         <div className="flex items-center justify-between">
-          <div className="h-5 w-28 animate-pulse rounded bg-muted/60" />
+          <div className="h-5 w-28 rounded bg-foreground/[0.05]" />
           <div className="flex gap-0.5">
-            <div className="h-7 w-7 animate-pulse rounded bg-muted/40" />
-            <div className="h-7 w-7 animate-pulse rounded bg-muted/40" />
+            <div className="h-7 w-7 rounded bg-foreground/[0.05]" />
+            <div className="h-7 w-7 rounded bg-foreground/[0.05]" />
           </div>
         </div>
         <div className={`grid grid-cols-7 ${gap}`}>
           {Array.from({ length: 7 }).map((_, i) => (
-            <div key={i} className="h-3 animate-pulse rounded bg-muted/30" />
+            <div key={i} className="h-3 rounded bg-foreground/[0.05]" />
           ))}
           {Array.from({ length: 35 }).map((_, i) => (
-            <div key={i} className={`${cellH} animate-pulse rounded-md bg-muted/20`} />
+            <div key={i} className={`${cellH} rounded-md bg-foreground/[0.05]`} />
           ))}
         </div>
       </div>
     )
   }
 
-  const navBtn = `inline-flex items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-30 ${compact ? 'h-6 w-6' : 'h-8 w-8'}`
-  const selectCls = `appearance-none cursor-pointer rounded-md bg-transparent font-semibold text-foreground transition-colors hover:bg-muted/70 focus:outline-none focus:ring-1 focus:ring-primary/40 ${compact ? 'px-1.5 py-0.5 text-xs' : 'px-2 py-1 text-sm'}`
+  const selectCls = `rounded-control bg-transparent font-semibold text-foreground transition-colors hover:bg-muted/70 active:bg-muted ${compact ? 'px-1.5 py-0.5 text-label leading-4' : 'px-2 py-1 text-reading leading-5'}`
 
   return (
     <div className="space-y-1.5">
       {/* Header: month/year nav */}
       <div className="flex items-center justify-between gap-1">
-        <button onClick={goPrev} className={navBtn} aria-label="Previous month">
-          <ChevronLeft className={compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
-        </button>
+        <Button type="button" size={compact ? 'sm' : 'md'} square onClick={goPrev} aria-label="Previous month"><ChevronLeft /></Button>
 
         <div className="flex items-center gap-0.5">
-          <select
+          <NativeSelectBlock bare
             value={month}
             onChange={e => onMonthChange(year, Number(e.target.value))}
             className={selectCls}
@@ -152,8 +152,8 @@ export default function MonthCalendar({
             {(compact ? MONTH_SHORT : MONTH_NAMES).map((name, i) => (
               <option key={i} value={i + 1}>{name}</option>
             ))}
-          </select>
-          <select
+          </NativeSelectBlock>
+          <NativeSelectBlock bare
             value={year}
             onChange={e => onMonthChange(Number(e.target.value), month)}
             className={selectCls}
@@ -162,17 +162,10 @@ export default function MonthCalendar({
             {yearOptions.map(y => (
               <option key={y} value={y}>{y}</option>
             ))}
-          </select>
+          </NativeSelectBlock>
         </div>
 
-        <button
-          onClick={goNext}
-          disabled={!canGoForward}
-          className={navBtn}
-          aria-label="Next month"
-        >
-          <ChevronRight className={compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
-        </button>
+        <Button type="button" size={compact ? 'sm' : 'md'} square onClick={goNext} disabled={!canGoForward} aria-label="Next month"><ChevronRight /></Button>
       </div>
 
       {/* Weekday labels */}
@@ -180,8 +173,8 @@ export default function MonthCalendar({
         {weekdayLabels.map((label, i) => (
           <div
             key={i}
-            className={`text-center font-medium uppercase tracking-wider text-muted-foreground/70 ${
-              compact ? 'text-micro py-0.5' : 'text-xs py-1'
+            className={`text-center font-medium text-muted-foreground ${
+              compact ? 'text-micro py-0.5' : 'text-label leading-4 py-1'
             }`}
           >
             {label}
@@ -206,11 +199,11 @@ export default function MonthCalendar({
             return (
               <button
                 key={cell.dateStr}
-                onClick={() => onSelectDate(cell.dateStr)}
+                aria-pressed={isSelected} aria-current={isToday ? 'date' : undefined} onClick={() => onSelectDate(cell.dateStr)}
                 className={`
                   relative flex aspect-square items-center justify-center rounded-full text-caption tabular-nums leading-none transition-all
                   ${isSelected
-                    ? 'bg-primary font-semibold text-primary-foreground shadow-sm'
+                    ? 'bg-control-on font-semibold text-white shadow-sm'
                     : isToday
                       ? 'font-semibold text-primary ring-1 ring-inset ring-primary/40 hover:bg-primary/10'
                       : intensity > 0
@@ -239,7 +232,7 @@ export default function MonthCalendar({
           return (
             <button
               key={cell.dateStr}
-              onClick={() => onSelectDate(cell.dateStr)}
+              aria-pressed={isSelected} aria-current={isToday ? 'date' : undefined} onClick={() => onSelectDate(cell.dateStr)}
               className={`
                 relative ${cellH} rounded-lg border text-left p-1.5 transition-all
                 hover:border-foreground/30
@@ -253,7 +246,7 @@ export default function MonthCalendar({
               style={{ background: bg }}
             >
               <span
-                className={`text-xs tabular-nums ${
+                className={`text-label leading-4 tabular-nums ${
                   isToday ? 'font-bold text-primary' : 'text-foreground/70'
                 }`}
               >

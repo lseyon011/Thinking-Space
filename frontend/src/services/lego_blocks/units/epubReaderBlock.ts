@@ -52,15 +52,20 @@ const FONT_STACKS_BLOCK: Record<Exclude<EpubFontFaceBlock, 'publisher'>, string>
 
 /** The stylesheet laid over every section. `!important` is the only way to
     win against a book's own CSS, which is often itself `!important`. */
-export function buildEpubReaderCssBlock(prefs: EpubReaderPrefsBlock, theme: PdfPaperThemeBlock, spread = false): string {
+export function buildEpubReaderCssBlock(prefs: EpubReaderPrefsBlock, theme: PdfPaperThemeBlock, spread = false, ease = 1): string {
   const background = PDF_PAPER_THEME_BACKGROUNDS_BLOCK[theme]
   const ink = INK_BLOCK[theme]
   const rules = [
     `html { color-scheme: ${theme === 'night' ? 'dark' : 'light'}; font-size: ${prefs.fontScale}% !important; }`,
     `html, body { background: ${background} !important; color: ${ink} !important; }`,
     `p, li, blockquote, dd, dt, td { line-height: ${prefs.lineHeight} !important; }`,
+    // The system's larger text: a book's headings, set in its own sizes, come nearer to its text.
+    ...(ease < 1 ? [1.6, 1.35, 1.15].map((size, at) => `h${at + 1} { font-size: ${(1 + (size - 1) * (0.15 + 0.85 * ease)).toFixed(2)}em !important; line-height: 1.25 !important; }`) : []),
     'p { hyphens: auto; -webkit-hyphens: auto; }',
     'img, svg, video { max-width: 100%; }',
+    /* Find: the app's own tints (index.css), which a book's page cannot see. */
+    '::highlight(ltm-find) { background-color: rgb(245 158 11 / 0.22); }',
+    '::highlight(ltm-find-current) { background-color: rgb(245 158 11 / 0.5); }',
   ]
   /* The publisher's colours were chosen for white paper. On a toned page
      text inherits the tone's ink; images and their backgrounds are left. */
@@ -148,8 +153,24 @@ function readPositionStoreBlock(): PositionStoreBlock {
 }
 
 export function readEpubReadingPositionBlock(path: string): EpubReadingPositionEntryBlock | null {
-  const entry = readPositionStoreBlock()[path]
-  return entry && typeof entry.cfi === 'string' && entry.cfi.startsWith('epubcfi(') ? entry : null
+  return parseEpubReadingPositionBlock(readPositionStoreBlock()[path])
+}
+
+/** One stored entry, or null when it is not a book's place. */
+export function parseEpubReadingPositionBlock(value: unknown): EpubReadingPositionEntryBlock | null {
+  const entry = value as Partial<EpubReadingPositionEntryBlock> | null | undefined
+  if (!entry || typeof entry.cfi !== 'string' || !entry.cfi.startsWith('epubcfi(')) return null
+  return {
+    cfi: entry.cfi,
+    fraction: typeof entry.fraction === 'number' && Number.isFinite(entry.fraction) ? entry.fraction : 0,
+    at: typeof entry.at === 'number' && Number.isFinite(entry.at) ? entry.at : 0,
+  }
+}
+
+/** The places of the books that are files, which mean the same on every device. */
+export function readSharedEpubReadingPositionsBlock(): Record<string, EpubReadingPositionEntryBlock> {
+  return Object.fromEntries(Object.entries(readPositionStoreBlock()).filter(([path, entry]) =>
+    isEpubDocumentPathBlock(path) && !path.startsWith('textbook-book:') && parseEpubReadingPositionBlock(entry)))
 }
 
 /** Pure: the store with `path` set and the oldest entries over the cap gone. */
@@ -166,12 +187,12 @@ export function withEpubReadingPositionBlock(
   return next
 }
 
-export function writeEpubReadingPositionBlock(path: string, cfi: string, fraction: number): void {
+export function writeEpubReadingPositionBlock(path: string, cfi: string, fraction: number, at: number = Date.now()): void {
   try {
     const next = withEpubReadingPositionBlock(readPositionStoreBlock(), path, {
       cfi,
       fraction: Number.isFinite(fraction) ? Math.max(0, Math.min(fraction, 1)) : 0,
-      at: Date.now(),
+      at,
     })
     window.localStorage.setItem(POSITIONS_STORAGE_KEY_BLOCK, JSON.stringify(next))
   } catch {
@@ -188,4 +209,21 @@ export function formatEpubChapterLabelBlock(label: string): string {
   const value = label.trim().replace(/\s+/g, ' ')
   const numbered = /^(?:chapter\s+)?(\d{1,3}|[IVXLC]{1,7})[.:)]\s+\S/i.exec(value)
   return numbered ? `Chapter ${numbered[1].toUpperCase()}` : value
+}
+
+/** Which way a key turns the page, or 0. In a scrolled book the keys that scroll keep scrolling. */
+export function epubKeyTurnBlock(
+  event: Pick<KeyboardEvent, 'key' | 'shiftKey' | 'metaKey' | 'ctrlKey' | 'altKey'>,
+  paged: boolean,
+  onButton: boolean,
+): 1 | -1 | 0 {
+  if (event.metaKey || event.ctrlKey || event.altKey) return 0
+  if (event.key === 'ArrowRight') return 1
+  if (event.key === 'ArrowLeft') return -1
+  if (!paged) return 0
+  if (event.key === 'PageDown') return 1
+  if (event.key === 'PageUp') return -1
+  /* Space presses the button it is on; anywhere else it reads on. */
+  if (event.key === ' ' && !onButton) return event.shiftKey ? -1 : 1
+  return 0
 }

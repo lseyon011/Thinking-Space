@@ -125,3 +125,26 @@ describe('recovery is forgiving', () => {
     expect(computeExcalidrawDeltaBlock([], current).order).toEqual(['a', 'b'])
   })
 })
+
+describe('the mark of a scene', () => {
+  it('changes when an element is changed in place, and not for one that is deleted', async () => {
+    const { excalidrawSceneMarkBlock } = await import('@/services/lego_blocks/units/excalidrawSceneDeltaBlock')
+    const scene = [{ id: 'a', version: 1 }, { id: 'b', version: 1, isDeleted: true }]
+    const before = excalidrawSceneMarkBlock(scene)
+    expect(excalidrawSceneMarkBlock([scene[0]])).toBe(before)
+    scene[0].version = 2
+    expect(excalidrawSceneMarkBlock(scene)).not.toBe(before)
+  })
+})
+
+describe('a file that was drawn on since', () => {
+  const at = (id: string, version = 1) => ({ id, version })
+  it('keeps what the delta does not know, where it lay, and the later version of what both changed', () => {
+    const delta = computeExcalidrawDeltaBlock([at('a'), at('b'), at('c')], [at('a', 2), at('c', 2), at('mine')])
+    const now = [at('a', 5), at('new'), at('b'), at('c')]
+    expect(applyExcalidrawDeltaBlock(now, delta)).toEqual([at('a', 5), at('new'), at('c', 2), at('mine')])
+  })
+  it('a draft from before deletions were named brings a deleted element back rather than drop a new one', () => {
+    expect(applyExcalidrawDeltaBlock([at('a'), at('b')], { order: ['a'], changed: [] })).toEqual([at('a'), at('b')])
+  })
+})

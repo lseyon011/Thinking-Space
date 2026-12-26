@@ -1,22 +1,26 @@
+// Loaded with the file, where no time limit applies; the imports inside the tests then return at once.
+import '@/services/orchestrators/userProfileOrch'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const files = new Map<string, string>()
 let unreadable = false
 
-vi.mock('@/services/orchestrators/runtimeOrch', () => ({
+vi.mock('@/services/lego_blocks/integrations/fsBlock', () => ({
   getVaultFS: () => ({
     exists: async (path: string) => files.has(path) || [...files.keys()].some(k => k.startsWith(`${path}/`)),
     read: async (path: string) => {
       if (unreadable) throw new Error('placeholder not downloaded')
       const data = files.get(path)
-      if (data === undefined) throw new Error('missing')
+      if (data === undefined) throw new Error('no such file')
       return data
     },
     write: async (path: string, data: string) => { files.set(path, data) },
+    list: async () => ({ files: [], folders: [] }),
     mkdir: async () => undefined,
   }),
 }))
-vi.mock('@/services/orchestrators/storageOrch', () => ({
+vi.mock('@/services/lego_blocks/units/storageKeyBlock', async original => ({
+  ...await original<object>(),
   getStoredVaultRoot: () => '/vault',
 }))
 
@@ -29,7 +33,7 @@ vi.stubGlobal('localStorage', {
 })
 
 const { ensureUserProfileOrch, updateUserProfileOrch } = await import('@/services/orchestrators/userProfileOrch')
-const { USER_PROFILE_FILE_PATH_BLOCK } = await import('@/services/lego_blocks/units/userProfileBlock')
+const { USER_PROFILE_FILE_PATH_BLOCK, shownUserProfileBlock } = await import('@/services/lego_blocks/units/userProfileBlock')
 
 describe('ensureUserProfileOrch (vault setup)', () => {
   beforeEach(() => {
@@ -49,6 +53,17 @@ describe('ensureUserProfileOrch (vault setup)', () => {
   it('writes the setup form into a vault that has no profile', async () => {
     await ensureUserProfileOrch({ name: 'New Person', symbol: 'N' })
     expect(JSON.parse(files.get(USER_PROFILE_FILE_PATH_BLOCK) ?? '{}').name).toBe('New Person')
+  })
+
+  it('writes nothing when nothing was said, so a folder still downloading keeps its profile', async () => {
+    const profile = await ensureUserProfileOrch({ name: '', symbol: '' })
+    expect(files.size).toBe(0)
+    expect(shownUserProfileBlock(profile, null)).toEqual({ name: null, symbol: '' })
+  })
+
+  it('keeps a symbol given without a name', async () => {
+    await ensureUserProfileOrch({ name: '', symbol: '*' })
+    expect(JSON.parse(files.get(USER_PROFILE_FILE_PATH_BLOCK) ?? '{}').symbol).toBe('*')
   })
 
   it('leaves an unreadable profile untouched', async () => {

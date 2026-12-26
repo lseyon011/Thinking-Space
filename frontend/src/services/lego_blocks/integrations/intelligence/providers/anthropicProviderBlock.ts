@@ -1,14 +1,9 @@
-// Provider adapter for Claude via @anthropic-ai/sdk. Supports both the manual
-// API key path (readAiManualCredentialsBlock().claude.apiKey) and the OAuth
-// token path used by the existing chat surface. Structured output goes
+// Provider adapter for Claude via @anthropic-ai/sdk. The library shapes the
+// request; the key or sign-in is added outside the page (aiKeysClientBlock.ts),
+// an API key first, then a sign-in. Structured output goes
 // through a forced tool call (see STRUCTURED_OUTPUT_TOOL_NAME).
 
-import {
-  getManualClaudeApiKeyBlock,
-  readAiManualCredentialsBlock,
-} from '@/services/lego_blocks/integrations/aiCredentialStoreBlock'
-import { getNativeClaudeOauthCredentialsBlock } from '@/services/lego_blocks/integrations/aiOauthCredentialStoreBlock'
-import { getClaudeCredentialsBlock } from '@/services/lego_blocks/integrations/aiProviderBlock'
+import { aiFetchBlock, canUseAiBlock, HELD_AI_KEY_BLOCK, knownAiKeysBlock, startAiKeysBlock } from '@/services/lego_blocks/integrations/aiKeysClientBlock'
 import { toJsonSchemaBlock } from '@/services/lego_blocks/units/intelligence/schemaBlock'
 import type {
   IntelligenceFinishReason,
@@ -32,7 +27,7 @@ const STRUCTURED_OUTPUT_TOOL_NAME = '__intelligence_structured_output'
 
 type AnthropicClient = {
   messages: {
-    create: (args: Record<string, unknown>) => Promise<{
+    create: (args: Record<string, unknown>, options: { signal: AbortSignal }) => Promise<{
       content: Array<
         | { type: 'text'; text: string }
         | { type: 'thinking'; thinking: string }
@@ -47,26 +42,9 @@ type AnthropicClient = {
 }
 
 async function makeClientBlock(): Promise<AnthropicClient> {
+  if (!await canUseAiBlock('claude')) throw new Error('anthropic: no credentials configured')
   const { default: Anthropic } = await import('@anthropic-ai/sdk')
-  const apiKey = getManualClaudeApiKeyBlock()
-  if (apiKey) {
-    return new Anthropic({ apiKey, dangerouslyAllowBrowser: true }) as unknown as AnthropicClient
-  }
-  const oauth = getNativeClaudeOauthCredentialsBlock()
-  if (oauth?.accessToken) {
-    return new Anthropic({
-      authToken: oauth.accessToken,
-      defaultHeaders: { 'anthropic-beta': 'oauth-2025-04-20' },
-      dangerouslyAllowBrowser: true,
-    }) as unknown as AnthropicClient
-  }
-  const creds = await getClaudeCredentialsBlock()
-  if (!creds) throw new Error('anthropic: no credentials configured')
-  return new Anthropic({
-    authToken: creds.accessToken,
-    defaultHeaders: { 'anthropic-beta': 'oauth-2025-04-20' },
-    dangerouslyAllowBrowser: true,
-  }) as unknown as AnthropicClient
+  return new Anthropic({ apiKey: HELD_AI_KEY_BLOCK, fetch: aiFetchBlock('claude'), dangerouslyAllowBrowser: true }) as unknown as AnthropicClient
 }
 
 function toAnthropicMessages(messages: IntelligenceMessage[]): Array<Record<string, unknown>> {
@@ -81,6 +59,7 @@ function normalizeFinishReason(stopReason: string | null | undefined): Intellige
     case 'tool_use':
       return 'tool_calls'
     case 'max_tokens':
+    case 'model_context_window_exceeded':
       return 'length'
     default:
       return 'stop'
@@ -91,19 +70,19 @@ export class AnthropicProviderBlock implements IntelligenceProvider {
   readonly id = 'anthropic' as const
 
   isConfigured(): boolean {
-    if (getManualClaudeApiKeyBlock()) return true
-    if (getNativeClaudeOauthCredentialsBlock()) return true
-    return false
+    const keys = knownAiKeysBlock()
+    return keys.claude.saved || keys.claudeSignIn
   }
 
   async availability(): Promise<ProviderAvailability> {
+    await startAiKeysBlock()
     // Anthropic has no cheap network probe — asking "list models" costs a
     // real API call. If credentials exist, the provider is treated as
     // available. Real failures surface on `chat` and land in telemetry.
     if (!this.isConfigured()) {
       return { available: false, defaultModel: null, details: {}, reason: 'No API key or OAuth credentials' }
     }
-    const manual = readAiManualCredentialsBlock().claude?.apiKey ? 'apiKey' : 'oauth'
+    const manual = knownAiKeysBlock().claude.saved ? 'apiKey' : 'oauth'
     return {
       available: true,
       defaultModel: DEFAULT_CLAUDE_MODEL,
@@ -136,16 +115,17 @@ export class AnthropicProviderBlock implements IntelligenceProvider {
     // not on by default. If the caller wants thinking, they can set an
     // explicit `thinking` option via a future extension.
 
-    // Abort propagation: Anthropic SDK doesn't expose AbortSignal on messages.create
-    // for every version — wrap in a race against the signal.
-    const request$ = client.messages.create(args)
-    const abort$ = new Promise<never>((_resolve, reject) => {
-      if (signal.aborted) return reject(new DOMException('aborted', 'AbortError'))
-      signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true })
-    })
     const started = performance.now()
-    const response = await Promise.race([request$, abort$])
+    // With the signal, or a question that was stopped goes on being answered, and paid for.
+    const response = await client.messages.create(args, { signal }).catch((err: unknown) => {
+      // Why it was stopped (the person, or the time limit), which the library's own error does not say.
+      signal.throwIfAborted()
+      const status = (err as { status?: unknown } | null)?.status
+      throw typeof status === 'number' ? Object.assign(err as Error, { httpStatus: status }) : err
+    })
     const latencyMs = performance.now() - started
+    // Words can come before it declines: they are no answer. Another question would have one.
+    if (response.stop_reason === 'refusal') throw Object.assign(new Error('Claude declined to answer this.'), { isAboutQuestion: true })
 
     const textParts: string[] = []
     const reasoningParts: string[] = []

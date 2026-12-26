@@ -20,9 +20,10 @@ export interface UseTabLogBlock<F extends TabFieldsBlock> {
   error: string | null
   /** Adds a row at the end and returns it, or null when it could not be saved (a notice says why). */
   append: (values: Partial<TabValuesBlock<F>>) => Promise<TabLogRowBlock<F> | null>
-  update: (id: string, patch: Partial<TabValuesBlock<F>>) => Promise<void>
-  /** Removes the row and shows a notice with Undo. */
-  remove: (id: string) => Promise<void>
+  /** Shows the change at once, then saves it. True once it is saved; false when it could not be (a notice says why, and it is undone on screen). */
+  update: (id: string, patch: Partial<TabValuesBlock<F>>) => Promise<boolean>
+  /** Removes the row and shows a notice with Undo. True once it is out, false when it could not be. */
+  remove: (id: string) => Promise<boolean>
   reload: () => Promise<void>
 }
 
@@ -35,8 +36,8 @@ export function useTabLogBlock<F extends TabFieldsBlock>(log: TabLogBlock<F>): U
   const loaded = useTabLoadedBlock(log.tab, empty, async () => {
     const { rows, unreadable } = await loadTabLogOrch(log)
     return { value: rows, unreadable }
-  }, log.path)
-  const { setValue, reload } = loaded
+  }, log.path, 'log')
+  const { setValue, showWhile, reload } = loaded
 
   const append = useCallback<UseTabLogBlock<F>['append']>(async (values) => {
     try {
@@ -48,14 +49,15 @@ export function useTabLogBlock<F extends TabFieldsBlock>(log: TabLogBlock<F>): U
   }, [log])
 
   const update = useCallback<UseTabLogBlock<F>['update']>(async (id, patch) => {
-    setValue(current => current.map(row => (row.id === id ? { ...row, ...patch } : row)))
     try {
-      await updateTabLogRowOrch(log, id, patch)
+      await showWhile(current => current.map(row => (row.id === id ? { ...row, ...patch } : row)), () => updateTabLogRowOrch(log, id, patch))
+      return true
     } catch (error) {
       showTabErrorNoticeBlock('Could not save', error)
       await reload()
+      return false
     }
-  }, [log, reload, setValue])
+  }, [log, reload, showWhile])
 
   const remove = useCallback<UseTabLogBlock<F>['remove']>(async (id) => {
     setValue(current => current.filter(row => row.id !== id))
@@ -74,9 +76,11 @@ export function useTabLogBlock<F extends TabFieldsBlock>(log: TabLogBlock<F>): U
           },
         },
       })
+      return true
     } catch (error) {
       showTabErrorNoticeBlock('Could not remove', error)
       await reload()
+      return false
     }
   }, [log, reload, setValue])
 

@@ -4,6 +4,7 @@ import { join } from 'path'
 import { execFileSync } from 'child_process'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { madeUpItermBlock } from './helpers/madeUpItermBlock'
+import { createClaudeSessionLimitBlock } from '../electron/src/lego_blocks/claudeSessionLimitBlock'
 import { createClaudeSessionTabsBlock } from '../electron/src/lego_blocks/claudeSessionTabsBlock'
 
 // The rule under test (docs/contracts/SECURITY.md): an id goes in, and all that
@@ -38,17 +39,55 @@ function setUp({ ps = '', iterm = () => 'shown', dead = [] as number[], now = ()
   })
   const tabs = createClaudeSessionTabsBlock({
     sessionsDir: join(root, 'sessions'), transcriptsDir: () => join(root, 'projects'), launchDir: join(root, 'launch'), isAlive: pid => !dead.includes(pid), run, now,
+    limitStopIn: createClaudeSessionLimitBlock(join(root, 'limits.json')),
   })
   return { tabs, run, calls }
 }
+
+describe('starting one', () => {
+  const plan = () => ({ name: 'my-app-coordinator', folder: join(root, 'work'), words: "You are the coordinator; don't `run` $(this)." })
+  it('runs claude with its name and first message in a new tab, as plain words to the shell, once', async () => {
+    const { tabs, calls } = setUp()
+    expect(await tabs.start(plan())).toEqual({ ok: true, value: 'opened-tab' })
+    expect(calls).toHaveLength(1)
+    expect(calls[0].launched).toContain(`cd '${join(root, 'work')}' && claude -n 'my-app-coordinator' 'You are the coordinator; don'\\''t \`run\` $(this).'\n`)
+    expect(calls[0].launched).not.toContain('permission')
+    expect(await tabs.start(plan())).toMatchObject({ ok: false })
+  })
+
+  it('opens beside the workers of the same repository, whichever worktree they are in', async () => {
+    const [code, tree] = [join(root, 'work'), join(root, 'tree')]
+    mkdirSync(tree)
+    writeFileSync(join(tree, '.git'), `gitdir: ${code}/.git/worktrees/tree\n`)
+    record(10, { name: 'w-my-app-one', cwd: tree })
+    record(11, { sessionId: B, name: 'w-other-one', cwd: join(root, 'projects') })
+    record(12, { sessionId: B.replace(/2/g, '3'), name: 'tutor', cwd: code })
+    const ps = '10 ttys001 claude\n11 ttys002 claude\n12 ttys003 claude\n'
+    const worker = setUp({ ps })
+    await worker.tabs.start({ ...plan(), name: 'w-my-app-69' })
+    expect(worker.calls[0].args.slice(1)).toEqual(['/dev/ttys001'])
+    const coordinator = setUp({ ps })
+    await coordinator.tabs.start(plan())
+    expect(coordinator.calls[0].args.slice(1)).toEqual(['/dev/ttys003'])
+  })
+
+  it('refuses what could be read as an option or as a second line, and finds one that is open by its name', async () => {
+    const { tabs, calls } = setUp()
+    for (const bad of [{ name: '--dangerously-skip-permissions' }, { words: 'one\ntwo' }, { folder: 'a\nb' }]) expect((await tabs.start({ ...plan(), ...bad })).ok).toBe(false)
+    expect(calls).toEqual([])
+    expect(await tabs.named('tutor')).toBeNull()
+    record(10)
+    expect(await tabs.named('tutor')).toBe(A)
+  })
+})
 
 describe('open sessions', () => {
   it('lists what Claude Code records, without processes or terminals', async () => {
     record(10, { status: 'waiting', waitingFor: 'permission prompt' })
     record(11, { sessionId: B, kind: 'bg', status: 'newer word', nameSource: 'derived', jobId: 'bbbbbbbb' })
     expect(await setUp().tabs.list()).toEqual({ ok: true, value: [
-      { id: A, name: 'tutor', isNamed: true, folder: join(root, 'work'), worktreeOf: null, state: 'waiting', waitingFor: 'permission prompt', since: '2026-12-11T14:40:00.000Z', isBackground: false },
-      { id: B, name: 'tutor', isNamed: false, folder: join(root, 'work'), worktreeOf: null, state: null, waitingFor: null, since: '2026-12-11T14:40:00.000Z', isBackground: true },
+      { id: A, name: 'tutor', isNamed: true, folder: join(root, 'work'), worktreeOf: null, state: 'waiting', waitingFor: 'permission prompt', since: '2026-12-11T14:40:00.000Z', limitResetsAt: null, warmUntil: null, isBackground: false, was: [] },
+      { id: B, name: 'tutor', isNamed: false, folder: join(root, 'work'), worktreeOf: null, state: null, waitingFor: null, since: '2026-12-11T14:40:00.000Z', limitResetsAt: null, warmUntil: null, isBackground: true, was: [] },
     ] })
   })
 
@@ -126,7 +165,11 @@ describe('showing a session', () => {
     expect(execFileSync('/bin/sh', [file], { encoding: 'utf8' }).trim().split('\n')).toEqual([
       folder, '--resume', A, '-n', "w-o'brien $(x)", '--model', 'claude-opus-5-5', '--permission-mode', 'auto',
     ])
-    expect(launched!.split('\n')[0]).toMatch(/^rm -rf '.*\/launch\/tab-\w+'$/)
+    // Once, though: iTerm gives a new tab in the window the same file, which is a plain shell by then.
+    const tab = args[0].split(' ').pop()!
+    writeFileSync(tab, `${launched!.split('\n')[0]}\necho the command`)
+    expect(execFileSync('/bin/zsh', ['-f', tab], { encoding: 'utf8' })).toBe('the command\n')
+    expect(readFileSync(tab, 'utf8')).toBe('exec /bin/zsh -il\n')
   })
 
   it('passes on no option from a transcript that is not one it knows', async () => {
@@ -226,5 +269,17 @@ describe('in an iTerm whose windows change places', () => {
     const { tabs } = setUp({ ps: '  20 ttys008  claude\n', iterm: (_kind, args, script) => iterm.run(script, args) })
     expect(await tabs.show(A)).toEqual({ ok: true, value: 'opened-tab' })
     expect(iterm.newTabsIn).toEqual([33])
+    expect(iterm.newWindows).toEqual([])
+  })
+
+  it('opens in a window of its own when only others are open: a worker, or another project, whatever is in front', async () => {
+    transcript(A, join(root, 'work'))
+    record(20, { sessionId: B, name: 'w-garden-one' })
+    record(21, { sessionId: B.replace(/2/g, '3'), cwd: join(root, 'projects') })
+    const iterm = madeUpItermBlock(windows())
+    const { tabs } = setUp({ ps: '  20 ttys001  claude\n  21 ttys008  claude\n', iterm: (_kind, args, script) => iterm.run(script, args) })
+    expect(await tabs.show(A)).toEqual({ ok: true, value: 'opened-tab' })
+    expect(iterm.newTabsIn).toEqual([])
+    expect(iterm.newWindows).toHaveLength(1)
   })
 })

@@ -1,10 +1,12 @@
 import { useCallback, useState } from 'react'
-import { Settings2 } from 'lucide-react'
+import * as APP_ICONS from '@/components/lego_blocks/units/ui/appIconsBlock'
 import ColorPaletteGridBlock from '@/components/lego_blocks/units/ColorPaletteGridBlock'
 import type { ExcalidrawHighlighterPresetBlock } from '@/services/orchestrators/excalidrawHighlighterOrch'
 import type { ExcalidrawPenDefaultsBlock } from '@/services/lego_blocks/units/excalidrawPenDefaultsBlock'
 import { Switch } from '@/components/lego_blocks/units/ui/switch'
 import { cn } from '@/lib/utils'
+import { InputBlock } from '@/components/lego_blocks/units/ui/ControlsBlock'
+import { IconButtonBlock } from '@/components/lego_blocks/units/ui/TabActionsBlock'
 
 const STROKE_WIDTH_OPTIONS = [
   ...Array.from({ length: 10 }, (_, index) => Number(((index + 1) / 10).toFixed(1))),
@@ -62,7 +64,7 @@ export default function ExcalidrawPenPaletteBlock({
       }}
     >
       {/* Main palette card — relative so popups can anchor to it */}
-      <div className="relative flex flex-col items-center gap-1 rounded-xl border border-border/70 bg-background/90 p-1 shadow-sm backdrop-blur">
+      <div className="relative flex flex-col items-center gap-1 rounded-xl border border-border/70 bg-background p-1 shadow-sm">
         {presets.map((preset, index) => {
           const isActive = activePresetId === preset.id
           const penNumber = index + 1
@@ -74,7 +76,7 @@ export default function ExcalidrawPenPaletteBlock({
             <button
               key={preset.id}
               type="button"
-              onClick={() => onSelectPreset(preset.id)}
+              aria-pressed={isActive} onClick={() => onSelectPreset(preset.id)}
               className={cn(
                 'relative flex h-7 w-7 items-center justify-center rounded-full transition-all',
                 isActive
@@ -85,7 +87,7 @@ export default function ExcalidrawPenPaletteBlock({
               aria-label={`Pen ${penNumber}: ${preset.label}`}
             >
               <span
-                className="flex h-5 w-5 items-center justify-center rounded-full border border-border/50 text-nano font-bold"
+                className="flex h-5 w-5 items-center justify-center rounded-full border border-border/50 text-micro font-bold"
                 style={{
                   backgroundColor: swatchColor,
                   color: isLightColor(swatchColor) ? '#374151' : '#ffffff',
@@ -120,22 +122,15 @@ export default function ExcalidrawPenPaletteBlock({
             </button>
 
             {/* Settings gear button */}
-            <button
-              type="button"
+            <IconButtonBlock
+              icon={APP_ICONS.options} label="Pen settings" size="sm" side="left" on={showDefaultsMenu}
+              className="[@media(pointer:coarse)]:min-h-7 [@media(pointer:coarse)]:min-w-7"
               onClick={() => { setShowDefaultsMenu(v => !v); setShowWidthPicker(false) }}
-              className={cn(
-                'flex h-7 w-7 items-center justify-center rounded-full transition-colors',
-                showDefaultsMenu ? 'bg-primary/15 text-primary' : 'hover:bg-muted/80',
-              )}
-              title="Pen settings"
-              aria-label="Pen settings"
-            >
-              <Settings2 className="h-3.5 w-3.5" />
-            </button>
+            />
 
             {/* Width picker — opens to the left of the card */}
             {showWidthPicker && (
-              <div className="absolute right-full top-1/2 mr-2 flex -translate-y-1/2 flex-col items-center gap-0.5 rounded-lg border border-border/70 bg-background/95 p-1 shadow-sm backdrop-blur">
+              <div className="absolute right-full top-1/2 mr-2 flex -translate-y-1/2 flex-col items-center gap-0.5 rounded-lg border border-border/70 bg-background p-1 shadow-sm">
                 {STROKE_WIDTH_OPTIONS.map((w) => {
                   const isCurrentWidth = isSameStrokeWidth(currentStrokeWidth, w)
                   return (
@@ -165,8 +160,8 @@ export default function ExcalidrawPenPaletteBlock({
 
             {/* Settings panel — opens to the left of the card, anchored at bottom */}
             {showDefaultsMenu && (
-              <div className="absolute bottom-0 right-full mr-2 w-48 rounded-lg border border-border/70 bg-background/95 p-2 text-xs shadow-sm backdrop-blur">
-                <div className="mb-1.5 font-medium text-foreground">Pen Settings</div>
+              <div className="absolute bottom-0 right-full mr-2 w-48 rounded-lg border border-border/70 bg-background p-2 text-label leading-4 shadow-sm">
+                <div className="mb-1.5 font-medium text-foreground">Pen settings</div>
 
                 <div className="mb-2">
                   <label className="mb-1 block text-muted-foreground">Color</label>
@@ -178,7 +173,7 @@ export default function ExcalidrawPenPaletteBlock({
 
                 <div className="mb-2">
                   <label className="mb-1 block text-muted-foreground">Pointer width</label>
-                  <div className="flex items-center gap-1">
+                  <div className="flex flex-wrap items-center gap-1">
                     {STROKE_WIDTH_OPTIONS.map((width) => (
                       <button
                         key={width}
@@ -206,7 +201,7 @@ export default function ExcalidrawPenPaletteBlock({
                 <div className="mb-2">
                   <label className="mb-1 block text-muted-foreground">Opacity</label>
                   <div className="flex items-center gap-2">
-                    <input
+                    <InputBlock
                       type="range"
                       min={1}
                       max={100}
@@ -214,13 +209,13 @@ export default function ExcalidrawPenPaletteBlock({
                       onChange={(event) => updateDefaults({ opacity: clampOpacity(Number(event.target.value) || 100) })}
                       className="h-2 w-full"
                     />
-                    <input
+                    <InputBlock
                       type="number"
                       min={1}
                       max={100}
                       value={penDefaults.opacity}
                       onChange={(event) => updateDefaults({ opacity: clampOpacity(Number(event.target.value) || 100) })}
-                      className="h-6 w-12 rounded border border-border/70 bg-background px-1 text-caption"
+                      className="rounded-sm h-6 w-12 px-1 text-caption"
                     />
                   </div>
                 </div>

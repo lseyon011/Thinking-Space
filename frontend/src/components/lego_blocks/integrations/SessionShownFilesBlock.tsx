@@ -1,0 +1,97 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useVisibleIntervalBlock } from '@/components/lego_blocks/hooks/shared/useVisibleIntervalBlock'
+import { Button } from '@/components/lego_blocks/units/ui/button'
+import { LoadedPictureBlock } from '@/components/lego_blocks/units/ui/LoadedPictureBlock'
+import { PictureViewerBlock } from '@/components/lego_blocks/units/ui/PictureViewerBlock'
+import { InspectorSectionBlock } from '@/components/lego_blocks/units/ui/InspectorPanelBlock'
+import { formatTabTimeAgoBlock } from '@/services/lego_blocks/units/tabFormatBlock'
+import { canSeeShownFilesOrch, listSessionShownFilesOrch, readSessionShownPictureOrch, type SessionShownFileBlock } from '@/services/orchestrators/sessionShownFilesOrch'
+
+const LOOK_AGAIN_MS = 5_000
+const OLDER_SHOWN = 8
+
+/**
+ * The pictures a Claude Code session showed the person: the newest one in
+ * sight, the earlier ones by name, each with the number it came in. They are
+ * temporary, so one that was cleared keeps its line and says so.
+ */
+export function SessionShownFilesBlock({ sessionId, label, since, until }: {
+  sessionId: string
+  label: string
+  /** Only what was shown from this moment, and up to that one: a session can work on several things. */
+  since?: string | null
+  until?: string | null
+}) {
+  const available = canSeeShownFilesOrch()
+  const [all, setFiles] = useState<SessionShownFileBlock[]>([])
+  const [large, setLarge] = useState<string | null>(null)
+  const [isWhole, setWhole] = useState(false)
+  const isHere = useRef(true)
+  useEffect(() => { isHere.current = true; return () => { isHere.current = false } }, [])
+
+  const look = useCallback(() => {
+    void listSessionShownFilesOrch(sessionId)
+      // The same list when nothing changed, so that nothing is drawn again.
+      .then((found) => { if (isHere.current) setFiles(current => (JSON.stringify(current) === JSON.stringify(found) ? current : found)) })
+      // An extra: a look that failed leaves what was there.
+      .catch(() => undefined)
+  }, [sessionId])
+  useEffect(() => { if (available) look() }, [available, look])
+  useVisibleIntervalBlock(look, available ? LOOK_AGAIN_MS : null)
+
+  const files = all.filter(file => (!since || file.at >= since) && (!until || file.at <= until))
+  if (files.length === 0) return null
+  const newest = files.find(file => file.canShow)
+  const others = files.filter(file => file !== newest)
+  const pictures = files.filter(file => file.canShow)
+  const at = pictures.findIndex(file => file.key === large)
+  const open = pictures[at]
+  return (
+    <InspectorSectionBlock label={label}>
+      {newest && (
+        // The whole picture opens it; no kit button has this shape.
+        <button type="button" aria-label={`Make ${newest.number} large`} onClick={() => setLarge(newest.key)} className="block w-full overflow-hidden rounded-lg text-left outline-none ring-1 ring-border focus-visible:ring-2 focus-visible:ring-ring">
+          <PictureBlock sessionId={sessionId} file={newest} />
+        </button>
+      )}
+      {newest && <CaptionBlock file={newest} />}
+      <ul className="mt-2">
+        {(isWhole ? others : others.slice(0, OLDER_SHOWN)).map(file => (
+          <li key={file.key}>
+            <button type="button" disabled={!file.canShow} title={file.caption ?? undefined} onClick={() => setLarge(file.key)} className="flex w-full items-baseline gap-2 rounded-md px-1 py-1 text-left text-body outline-none enabled:hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">
+              <span className="w-5 shrink-0 text-right tabular-nums text-muted-foreground">{file.number}</span>
+              <span className={`min-w-0 flex-1 truncate ${file.canShow ? 'text-foreground' : 'text-muted-foreground'}`}>{file.name}</span>
+              <span className="shrink-0 text-label text-muted-foreground">{file.canShow ? formatTabTimeAgoBlock(file.at) : 'Not a picture, or cleared'}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {!isWhole && others.length > OLDER_SHOWN && <Button variant="link" onClick={() => setWhole(true)}>Show all {files.length}</Button>}
+      {open && (
+        <PictureViewerBlock
+          pictureKey={`${sessionId} ${open.key}`}
+          read={() => readSessionShownPictureOrch(sessionId, open.key)}
+          alt={open.caption ?? open.name}
+          title={open.name}
+          number={open.number}
+          caption={open.caption}
+          onClose={() => setLarge(null)}
+          onEarlier={at < pictures.length - 1 ? () => setLarge(pictures[at + 1].key) : undefined}
+          onLater={at > 0 ? () => setLarge(pictures[at - 1].key) : undefined}
+        />
+      )}
+    </InspectorSectionBlock>
+  )
+}
+
+function CaptionBlock({ file }: { file: SessionShownFileBlock }) {
+  return (
+    <p className="mt-2 text-body leading-snug text-foreground">
+      <span className="font-semibold">{file.number}.</span> {file.caption ?? file.name} <span className="text-label text-muted-foreground">{formatTabTimeAgoBlock(file.at)}</span>
+    </p>
+  )
+}
+
+const PictureBlock = ({ sessionId, file }: { sessionId: string; file: SessionShownFileBlock }) => (
+  <LoadedPictureBlock pictureKey={`${sessionId} ${file.key}`} read={() => readSessionShownPictureOrch(sessionId, file.key)} alt={file.caption ?? file.name} />
+)

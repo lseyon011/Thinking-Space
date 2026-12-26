@@ -2,19 +2,24 @@
 // heading that says how things stand, optional tabs, one row per kind of data (when it last
 // came in, what failed, a button to fetch it now, and one mark per thing it covers or a bar
 // when there are too many), and beside them what last came in. It is given plain data and
-// knows nothing of what is fetched; F9 (F9SyncLineBlock) and personal tabs fill it in.
+// knows nothing of what is fetched; SyncEngineLineBlock fills it in from a sync engine.
 import { useState, type ReactNode } from 'react'
-import { ChevronRight, RefreshCw, Square, X } from 'lucide-react'
+import { ChevronRight, Square } from 'lucide-react'
+import * as APP_ICONS from '@/components/lego_blocks/units/ui/appIconsBlock'
 import { cn } from '@/lib/utils'
 import { WorkspaceSegmentedBlock, type WorkspaceSegmentedOptionBlock } from './WorkspacePartsBlock'
-import { SYNC_ACTION, SYNC_INK, SYNC_TONE_DOT, SyncSheetFrameBlock, syncWhenBlock, type SyncToneBlock } from './SyncSheetPartsBlock'
+import { SYNC_INK, SYNC_TONE_DOT, SyncSheetFrameBlock, syncWhenBlock, type SyncToneBlock } from './SyncSheetPartsBlock'
+import { Button } from '@/components/lego_blocks/units/ui/button'
+import { IconButtonBlock } from '@/components/lego_blocks/units/ui/TabActionsBlock'
+import { SpinnerBlock } from '@/components/lego_blocks/units/ui/SpinnerBlock'
 
 export type SyncMarkStateBlock = 'fresh' | 'due' | 'never' | 'failed' | 'waiting' | 'working'
 /** One thing a kind of data covers (a company, a feed), and where it stands. */
 export interface SyncMarkBlock { key: string; title: string; state: SyncMarkStateBlock }
 /** Where many things stand, as shares of one bar. */
 export interface SyncShareBlock { fresh: number; failed: number; total: number }
-export interface SyncFailureBlock { key: string; label: string; error: string }
+/** `raw`: what the source sent, word for word; shown on hover. */
+export interface SyncFailureBlock { key: string; label: string; error: string; raw?: string }
 export interface SyncButtonBlock { label: string; title: string; disabled: boolean; onClick: () => void }
 
 /** One kind of data. */
@@ -31,9 +36,14 @@ export interface SyncRowBlock {
   /** A mark each, when there are few enough to tell apart; else `share` */
   marks?: SyncMarkBlock[]
   share?: SyncShareBlock
+  /** What the source has nothing for, in one quiet line ("Not at Webull: ACME"), and the way to ask again */
+  nothing?: { text: string; title?: string; again: SyncButtonBlock }
   /** Fetch this one now; its `label` is read out, the button shows an icon */
   run?: SyncButtonBlock
 }
+
+/** What several sources have nothing for, said once under all the rows; it opens to the sources' names. */
+export interface SyncNowhereBlock { key: string; text: string; sources: string[]; again: SyncButtonBlock }
 
 export interface SyncRecentGroupBlock {
   key: string
@@ -56,7 +66,7 @@ const MARK_WORD: Record<SyncMarkStateBlock, string> = { fresh: 'up to date', due
 function SyncMarksBlock({ marks }: { marks: SyncMarkBlock[] }) {
   return (
     <div className="mt-1.5 flex flex-wrap gap-[2px]" role="img" aria-label={`${marks.filter(m => m.state === 'fresh').length} of ${marks.length} up to date`}>
-      {marks.map(m => <span key={m.key} title={`${m.title}: ${MARK_WORD[m.state]}`} className={cn('h-[9px] w-[5px] rounded-[1.5px]', MARK[m.state])} />)}
+      {marks.map(m => <span key={m.key} role="img" aria-label={`${m.title}: ${MARK_WORD[m.state]}`} title={`${m.title}: ${MARK_WORD[m.state]}`} className={cn('h-[9px] w-[5px] rounded-[1.5px]', MARK[m.state])} />)}
     </div>
   )
 }
@@ -85,25 +95,32 @@ function SyncRowViewBlock({ row }: { row: SyncRowBlock }) {
         )}
         <span className={cn('shrink-0 text-caption tabular-nums', row.busy ? SYNC_INK : 'text-muted-foreground')}>{row.status}</span>
         {row.run && (
-          <button
+          <Button
             type="button"
+            square
+            size="sm"
             onClick={row.run.onClick}
             disabled={row.run.disabled}
             aria-label={row.run.label}
             title={row.run.title}
-            className={cn(SYNC_ACTION, 'shrink-0 self-center p-1 opacity-50 focus-visible:opacity-100 group-hover:opacity-100 disabled:opacity-30')}
+            className="-my-1.5 self-center opacity-60 focus-visible:opacity-100 group-hover:opacity-100"
           >
-            <RefreshCw className={cn('h-3 w-3', row.spinning && 'animate-spin motion-reduce:animate-none')} />
-          </button>
+            <SpinnerBlock icon={APP_ICONS.refresh} turning={Boolean(row.spinning)} />
+          </Button>
         )}
       </div>
       {row.marks && row.marks.length > 0 ? <SyncMarksBlock marks={row.marks} /> : row.share && row.share.total > 1 && <SyncShareBarBlock share={row.share} />}
+      {row.nothing && (
+        <p className="mt-1 text-caption text-muted-foreground" title={row.nothing.title}>
+          {row.nothing.text} <Button variant="link" size="sm" title={row.nothing.again.title} disabled={row.nothing.again.disabled} onClick={row.nothing.again.onClick}>{row.nothing.again.label}</Button>
+        </p>
+      )}
       {open && failures.length > 0 && (
         <ul className="mt-2 space-y-1 border-l border-destructive-vivid/40 pl-2.5">
           {failures.map(f => (
             <li key={f.key} className="flex gap-2 text-caption leading-snug">
-              <span className="w-12 shrink-0 font-medium text-foreground/90">{f.label}</span>
-              <span className="min-w-0 flex-1 break-words text-muted-foreground">{f.error}</span>
+              <span className="min-w-12 max-w-[40%] shrink-0 truncate font-medium text-foreground/90">{f.label}</span>
+              <span title={f.raw} className="min-w-0 flex-1 break-words text-muted-foreground">{f.error}</span>
             </li>
           ))}
         </ul>
@@ -112,9 +129,24 @@ function SyncRowViewBlock({ row }: { row: SyncRowBlock }) {
   )
 }
 
-export function SyncPanelBlock({ anchor, onClose, label = 'Sync', tone, headline, sub, progress, stop, tabs, action, rows = [], notices = [], recent, children }: {
+function SyncNowhereLineBlock({ line }: { line: SyncNowhereBlock }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="mt-1 text-caption text-muted-foreground">
+      <div className="flex items-baseline gap-2">
+        <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open} className="min-w-0 break-words text-left hover:text-foreground focus:outline-none focus-visible:underline">
+          {line.text}<ChevronRight aria-hidden className={cn('ml-0.5 inline h-3 w-3 transition-transform', open && 'rotate-90')} />
+        </button>
+        <Button variant="link" size="sm" title={line.again.title} disabled={line.again.disabled} onClick={line.again.onClick}>{line.again.label}</Button>
+      </div>
+      {open && <p className="border-l border-border pl-2.5 leading-snug">{line.sources.join(', ')}</p>}
+    </div>
+  )
+}
+
+export function SyncPanelBlock({ anchor, onClose, label = 'Sync', tone, headline, sub, progress, stop, tabs, action, rows = [], nowhere = [], notices = [], recent, children }: {
   /** From SyncLineBlock's `sheet` */
-  anchor: DOMRect
+  anchor: Element
   onClose: () => void
   label?: string
   tone: SyncToneBlock
@@ -128,6 +160,7 @@ export function SyncPanelBlock({ anchor, onClose, label = 'Sync', tone, headline
   /** The one button beside the tabs: sync everything due */
   action?: SyncButtonBlock
   rows?: SyncRowBlock[]
+  nowhere?: SyncNowhereBlock[]
   notices?: string[]
   recent?: { heading: string; empty: string; groups: SyncRecentGroupBlock[] }
   /** In place of the rows and what came in (a tab of its own, such as an account's details) */
@@ -145,20 +178,20 @@ export function SyncPanelBlock({ anchor, onClose, label = 'Sync', tone, headline
           </div>
           <div className="flex shrink-0 items-center gap-0.5">
             {stop && progress !== null && (
-              <button type="button" onClick={stop.onClick} title={stop.title} className={cn(SYNC_ACTION, 'inline-flex items-center gap-1 px-2 py-1 text-label font-medium')}>
-                <Square className="h-2.5 w-2.5 fill-current" />Stop
-              </button>
+              <Button type="button" variant="outline" size="sm" onClick={stop.onClick} title={stop.title}>
+                <Square className="fill-current" />Stop
+              </Button>
             )}
-            <button type="button" onClick={onClose} aria-label="Close" className="rounded-md p-1 text-muted-foreground/70 hover:bg-muted-foreground/10 hover:text-muted-foreground focus:outline-none focus-visible:ring-1 focus-visible:ring-info-vivid/50"><X className="h-4 w-4" /></button>
+            <IconButtonBlock size="sm" icon={APP_ICONS.close} label="Close" onClick={onClose} />
           </div>
         </div>
         {(tabs || action) && (
           <div className="mt-3 flex items-center gap-2">
             {tabs && <WorkspaceSegmentedBlock ariaLabel={tabs.label} options={tabs.options} value={tabs.value} onChange={tabs.onChange} />}
             {action && (
-              <button type="button" disabled={action.disabled} onClick={action.onClick} title={action.title} className={cn(SYNC_ACTION, 'ml-auto px-2 py-1 text-label font-medium')}>
+              <Button type="button" variant="outline" size="sm" className="ml-auto" disabled={action.disabled} onClick={action.onClick} title={action.title}>
                 {action.label}
-              </button>
+              </Button>
             )}
           </div>
         )}
@@ -171,6 +204,7 @@ export function SyncPanelBlock({ anchor, onClose, label = 'Sync', tone, headline
         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
           <div className="min-h-0 flex-1 overflow-y-auto px-5 py-3">
             {rows.map(row => <SyncRowViewBlock key={row.id} row={row} />)}
+            {nowhere.map(line => <SyncNowhereLineBlock key={line.key} line={line} />)}
             {notices.map(n => <p key={n} className="mt-2 rounded-lg bg-warning-vivid/10 px-2.5 py-1.5 text-caption leading-snug text-warning-strong">{n}</p>)}
           </div>
           {recent && (
@@ -182,7 +216,7 @@ export function SyncPanelBlock({ anchor, onClose, label = 'Sync', tone, headline
                   <li key={g.key} className="py-2 first:pt-0.5">
                     <p className="flex items-baseline justify-between gap-2">
                       <span className="text-body font-semibold text-foreground">{g.label}</span>
-                      <span className="shrink-0 text-caption tabular-nums text-muted-foreground/70">{syncWhenBlock(g.at)}</span>
+                      <span className="shrink-0 text-caption tabular-nums text-muted-foreground">{syncWhenBlock(g.at)}</span>
                     </p>
                     <dl className="mt-0.5 space-y-0.5">
                       {g.lines.map(l => (

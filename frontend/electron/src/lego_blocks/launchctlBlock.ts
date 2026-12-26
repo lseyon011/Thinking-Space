@@ -1,6 +1,7 @@
 import { execFile } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
+import { atomicWriteFileSyncBlock } from './atomicWriteBlock';
 import { promisify } from 'util';
 import { buildPlistBlock, getPlistPathBlock, type PlistBuildContextBlock } from './launchdPlistBlock';
 import type { ScheduleSpecBlock } from './scheduleStorageBlock';
@@ -32,9 +33,7 @@ export async function writePlistBlock(
   let existing: string | null = null;
   try { existing = fs.readFileSync(plistPath, 'utf-8'); } catch { /* missing */ }
   if (existing === content) return { path: plistPath, changed: false };
-  const tempPath = `${plistPath}.${process.pid}.tmp`;
-  fs.writeFileSync(tempPath, content, { encoding: 'utf-8', mode: 0o644 });
-  fs.renameSync(tempPath, plistPath);
+  atomicWriteFileSyncBlock(plistPath, content, 0o644);
   return { path: plistPath, changed: true };
 }
 
@@ -47,9 +46,7 @@ export async function writeRawPlistBlock(
   let existing: string | null = null;
   try { existing = fs.readFileSync(plistPath, 'utf-8'); } catch { /* missing */ }
   if (existing === content) return { path: plistPath, changed: false };
-  const tempPath = `${plistPath}.${process.pid}.tmp`;
-  fs.writeFileSync(tempPath, content, { encoding: 'utf-8', mode: 0o644 });
-  fs.renameSync(tempPath, plistPath);
+  atomicWriteFileSyncBlock(plistPath, content, 0o644);
   return { path: plistPath, changed: true };
 }
 
@@ -77,6 +74,11 @@ export async function bootstrapByLabelBlock(label: string): Promise<void> {
   throw lastErr;
 }
 
+/** Load a plist launchd does not have. Fails, and changes nothing, when it does. */
+export async function loadPlistBlock(label: string): Promise<void> {
+  await execFileAsync('/bin/launchctl', ['bootstrap', getGuiTargetBlock(), getPlistPathBlock(label)], { cwd: resolveChildCwdBlock() });
+}
+
 export async function bootoutPlistBlock(label: string): Promise<void> {
   await execFileAsync('/bin/launchctl', ['bootout', `${getGuiTargetBlock()}/${label}`], { cwd: resolveChildCwdBlock() }).catch(() => undefined);
 }
@@ -88,10 +90,6 @@ export async function removePlistBlock(label: string): Promise<void> {
   } catch {
     // already gone
   }
-}
-
-export async function kickstartPlistBlock(label: string): Promise<void> {
-  await execFileAsync('/bin/launchctl', ['kickstart', '-k', `${getGuiTargetBlock()}/${label}`], { cwd: resolveChildCwdBlock() });
 }
 
 export async function getLaunchctlStatusBlock(label: string): Promise<LaunchctlStatusBlock> {

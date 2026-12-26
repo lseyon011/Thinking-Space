@@ -24,9 +24,17 @@ const SIZE = { caption: 'text-caption', label: 'text-label', body: 'text-body', 
 export function MarkdownTableBlock({ look = 'lines', size = 'body', className, children }: MarkdownTableLookBlock & { children?: React.ReactNode }) {
   return (
     <div className={cn('overflow-x-auto', look === 'panel' && 'rounded-control shadow-hairline', className)}>
-      <table className={cn('w-full border-collapse leading-snug tabular-nums', SIZE[size])}>{children}</table>
+      {/* In running text no wider than it needs past a column of words, so that the eye can follow a row. */}
+      <table className={cn(look === 'panel' ? 'w-full' : 'min-w-[min(100%,42.5rem)]', 'border-collapse leading-snug tabular-nums', SIZE[size])}>{children}</table>
     </div>
   )
+}
+
+const DATE_ONLY = /^\s*\d{1,4}([-/.])\d{1,2}\1\d{1,4}\s*$/
+/** Keeps a cell that holds only a date (2026-10-31, 31/10/2026) on one line: on a phone it broke at its hyphens. */
+export function dateCellStyleBlock(children: React.ReactNode): React.CSSProperties | undefined {
+  const text = Array.isArray(children) && children.length === 1 ? children[0] : children
+  return typeof text === 'string' && DATE_ONLY.test(text) ? { whiteSpace: 'nowrap' } : undefined
 }
 
 /** The `table`, `th` and `td` of a react-markdown `components`, in the kit's table look. */
@@ -35,6 +43,6 @@ export function markdownTableComponentsBlock(look: MarkdownTableLookBlock = {}):
   return {
     table: ({ children }) => <MarkdownTableBlock {...look}>{children}</MarkdownTableBlock>,
     th: ({ children, style }) => <th style={style} className={cn(pad, 'border-b border-foreground/20 text-left align-bottom font-semibold')}>{children}</th>,
-    td: ({ children, style }) => <td style={style} className={cn(pad, 'border-b border-foreground/10 align-top', look.look === 'panel' && '[tr:last-child>&]:border-b-0')}>{children}</td>,
+    td: ({ children, style }) => <td style={{ ...style, ...dateCellStyleBlock(children) }} className={cn(pad, 'border-b border-foreground/10 align-top', look.look === 'panel' && '[tr:last-child>&]:border-b-0')}>{children}</td>,
   }
 }

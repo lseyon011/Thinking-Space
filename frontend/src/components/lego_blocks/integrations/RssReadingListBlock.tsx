@@ -1,19 +1,26 @@
 // F9's Feed on the desktop: the column of sources, and the day's stories in
 // groups (by source, or by theme). The iPhone draws the same data with
-// RssDayListBlock.
+// RssPhoneListBlock.
 
 import { memo, useEffect, useRef, type KeyboardEvent } from 'react'
-import { Bookmark, Check, ChevronRight, Circle, Layers, Star, Trash2 } from 'lucide-react'
+import { Bookmark, Check, ChevronRight, Circle, Layers, Star } from 'lucide-react'
+import { useOneTabStopBlock } from '@/components/lego_blocks/hooks/units/useOneTabStopBlock'
+import * as APP_ICONS from '@/components/lego_blocks/units/ui/appIconsBlock'
 import type { RssThemeDigestEntryBlock } from './RssDayListBlock'
 import RssItemAnnotationMarksBlock from '@/components/lego_blocks/units/RssItemAnnotationMarksBlock'
-import { FOCUS_RING_CLASS_BLOCK, SELECTED_ROW_CLASS_BLOCK } from '@/components/lego_blocks/units/ui/selectedStyleBlock'
+import { FOCUS_RING_CLASS_BLOCK, SELECTED_ROW_CLASS_BLOCK, SELECTED_ITEM_CLASS_BLOCK } from '@/components/lego_blocks/units/ui/selectedStyleBlock'
 import { rssAgeTextBlock, rssTimeTextBlock } from '@/services/lego_blocks/units/rssDateTextBlock'
-import { rssRowIdBlock, type RssFeedItemBlock } from '@/services/lego_blocks/units/rssFeedBlock'
+import type { RssFeedItemBlock } from '@/services/lego_blocks/units/rssFeedBlock'
+import { rssRowIdBlock } from '@/services/lego_blocks/units/rssRowsBlock'
 import type { RssColumnSourceBlock } from '@/services/lego_blocks/units/rssSourceColumnBlock'
 import { rssCopiesGoingBlock, rssStoriesGoingBlock } from '@/services/lego_blocks/units/rssRemovalBlock'
 import { rssDayLabelBlock, rssOutletNameBlock, rssStoryOthersLabelBlock, type RssDayInboxBlock } from '@/services/lego_blocks/units/rssStoryBlock'
-import { tagColorClassBlock, tagColorStyleBlock, tagLookupKeyBlock } from '@/services/lego_blocks/units/tagBlock'
+import { tagLookupKeyBlock } from '@/services/lego_blocks/units/tagBlock'
+import { useHeldDaysBlock, type DaysInViewBlock } from '@/components/lego_blocks/hooks/shared/useDaysInViewBlock'
+import { NearEndBlock } from '@/components/lego_blocks/units/ui/NearEndBlock'
 import { cn } from '@/lib/utils'
+import TagLabelBlock from '@/components/lego_blocks/units/TagLabelBlock'
+import { Button } from '@/components/lego_blocks/units/ui/button'
 
 /** Every source by name with its unread count: one click for one source, again
  *  for all. It is the same choice as the Sources menu, which picks several. */
@@ -23,6 +30,7 @@ export function RssReadingSourcesBlock({ sources, chosen, onChange }: {
   onChange: (feedIds: string[]) => void
 }) {
   const columnRef = useRef<HTMLDivElement>(null)
+  const oneStop = useOneTabStopBlock(columnRef)
   const only = chosen.length === 1 ? chosen[0] : null
   useEffect(() => {
     columnRef.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' })
@@ -35,7 +43,7 @@ export function RssReadingSourcesBlock({ sources, chosen, onChange }: {
       title={error ? `${title}: not loading (${error})` : title}
       onClick={pick}
       className={cn(
-        'flex h-[34px] w-full shrink-0 items-center gap-2 rounded-lg px-2.5 text-left text-body',
+        'flex min-h-[34px] w-full shrink-0 items-center gap-2 rounded-control px-2.5 text-left text-body [@media(pointer:coarse)]:min-h-11',
         FOCUS_RING_CLASS_BLOCK,
         on ? SELECTED_ROW_CLASS_BLOCK : 'text-foreground hover:bg-border/50',
       )}
@@ -46,21 +54,43 @@ export function RssReadingSourcesBlock({ sources, chosen, onChange }: {
     </button>
   )
   return (
-    <div ref={columnRef} role="group" aria-label="Sources" className="flex min-h-0 flex-col gap-0.5 overflow-y-auto border-r border-border bg-ground px-2 py-3 [@container(max-width:700px)]:hidden">
+    <div ref={columnRef} {...oneStop} role="group" aria-label="Sources" className="flex min-h-0 flex-col gap-0.5 overflow-y-auto border-r border-border bg-ground px-2 py-3 [@container(max-width:700px)]:hidden">
       {row('all', 'All', 'All sources', sources.reduce((n, s) => n + s.unread, 0), null, chosen.length === 0, () => onChange([]))}
       {sources.map(s => row(s.feedId, s.name, s.title, s.unread, s.error, chosen.includes(s.feedId), () => onChange(only === s.feedId ? [] : [s.feedId])))}
     </div>
   )
 }
 
+/** A day's line over its stories, which folds them; `going` while read articles are being removed. */
+function DayHeading({ day, folded, stories, unread, going, onToggle }: { day: string; folded: boolean; stories: number; unread: number; going: number | null; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-expanded={!folded}
+      onClick={onToggle}
+      className="sticky top-0 z-10 flex h-10 w-full items-center gap-1.5 bg-paper pl-3 pr-4 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+    >
+      <ChevronRight className={cn('h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform', !folded && 'rotate-90')} />
+      <span className="min-w-0 flex-1 truncate text-title font-bold">{rssDayLabelBlock(day)}</span>
+      <span className="shrink-0 text-label tabular-nums text-muted-foreground">
+        {going !== null ? <span className="text-destructive">{going} will go, </span> : unread > 0 && `${unread} unread, `}{countBlock(stories, 'story', 'stories')}
+      </span>
+    </button>
+  )
+}
+
 const countBlock = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
 export function RssReadingListBlock({
-  days, dayTotals, byTheme, empty, foldedDays, toggleDayFolded, foldedSources, toggleSourceFolded, onSourceFilter,
+  days, inView, onNearEnd, dayTotals, byTheme, empty, foldedDays, toggleDayFolded, foldedSources, toggleSourceFolded, onSourceFilter,
   selectedItemId, pendingDeleteIds, handleItemClick, onItemKeyDown, registerItemButton, tagColors,
-  onOpenDigest, onDigestKeyDown, activeDigestKey, scrollKey,
+  onOpenDigest, onDigestKeyDown, activeDigestKey, scrollKey, articleOpen,
 }: {
   days: RssDayInboxBlock[]
+  /** The page's title says the day at the top: each then stands on a ground of its own. */
+  inView?: DaysInViewBlock | null
+  /** There are older days, drawn when the end is near. */
+  onNearEnd?: () => void
   /** The day's whole counts when Unread hides some rows */
   dayTotals: Map<string, { stories: number; unread: number }> | null
   /** Grouped by theme, so each row names its source */
@@ -85,19 +115,22 @@ export function RssReadingListBlock({
   activeDigestKey: string | null
   /** A change starts the list from its top: another source is another list */
   scrollKey: string
+  /** The arrow keys are the open article's: they scroll it and go to the next. Escape gives them back. */
+  articleOpen: boolean
 }) {
   const scrollRef = useRef<HTMLDivElement>(null)
+  useHeldDaysBlock(inView, scrollRef)
+  const oneStop = useOneTabStopBlock(scrollRef, { paused: articleOpen })
   const shownKeyRef = useRef(scrollKey)
   useEffect(() => {
     if (shownKeyRef.current === scrollKey) return
     shownKeyRef.current = scrollKey
     scrollRef.current?.scrollTo({ top: 0 })
   }, [scrollKey])
-  const now = new Date()
   const removing = pendingDeleteIds !== null
   return (
-    <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto pb-3">
-      {days.length === 0 && <p className="mx-6 mt-14 text-balance text-center text-reading text-muted-foreground">{empty}</p>}
+    <div ref={scrollRef} {...oneStop} role="group" aria-label="Stories by day" className="min-h-0 flex-1 overflow-y-auto pb-3">
+      {days.length === 0 && <p role="status" className="mx-6 mt-14 text-balance text-center text-reading text-muted-foreground">{empty}</p>}
       {days.map(day => {
         const folded = foldedDays.has(day.day)
         const stories = dayTotals?.get(day.day)?.stories ?? day.storyCount
@@ -105,19 +138,8 @@ export function RssReadingListBlock({
         let idx = 0
         const goingToday = removing ? day.sources.reduce((n, source) => n + rssStoriesGoingBlock(source.stories, pendingDeleteIds), 0) : 0
         return (
-          <section key={day.day}>
-            <button
-              type="button"
-              aria-expanded={!folded}
-              onClick={() => toggleDayFolded(day.day)}
-              className="sticky top-0 z-10 flex h-10 w-full items-center gap-1.5 bg-card pl-3 pr-4 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-            >
-              <ChevronRight className={cn('h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform', !folded && 'rotate-90')} />
-              <span className="min-w-0 flex-1 truncate text-title font-bold">{rssDayLabelBlock(day.day, now)}</span>
-              <span className="shrink-0 text-label tabular-nums text-muted-foreground">
-                {removing ? <span className="text-destructive">{goingToday} will go, </span> : unread > 0 && `${unread} unread, `}{countBlock(stories, 'story', 'stories')}
-              </span>
-            </button>
+          <section key={day.day} data-day-part={day.day === 'undated' ? undefined : day.day} className={inView ? 'mx-2 mb-2 overflow-clip rounded-xl bg-paper [--paper:var(--muted)]' : undefined}>
+            <DayHeading day={day.day} folded={folded} stories={stories} unread={unread} going={removing ? goingToday : null} onToggle={() => toggleDayFolded(day.day)} />
             {!folded && day.sources.map(source => {
               const key = `${day.day}|${source.feedId}`
               const sourceFolded = foldedSources.has(key)
@@ -128,7 +150,7 @@ export function RssReadingListBlock({
                 <div key={source.feedId}>
                   {/* Sticky inside its own block: it stays under the day while its stories
                       scroll, until the next group takes its place */}
-                  <div className="group sticky top-10 z-[9] flex h-8 items-center gap-2 bg-card pl-3 pr-4">
+                  <div className="group sticky top-10 z-[9] flex h-8 items-center gap-2 bg-paper pl-3 pr-4">
                     <button
                       type="button"
                       aria-expanded={!sourceFolded}
@@ -149,14 +171,15 @@ export function RssReadingListBlock({
                     </button>
                     {/* A theme is not a source: "only this" filters by outlet */}
                     {onSourceFilter && !source.feedId.startsWith('theme:') && (
-                      <button
-                        type="button"
+                      <Button
+                        variant="link"
+                        size="sm"
                         onClick={() => onSourceFilter([source.feedId])}
-                        className={cn('shrink-0 rounded-md px-1 text-label text-link opacity-0 hover:text-info-strong focus-visible:opacity-100 group-hover:opacity-100', FOCUS_RING_CLASS_BLOCK)}
-                        title="Show only this source, on every day"
+                        className="opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
+                        aria-label={`Only this: ${source.feedTitle}`} title="Show only this source, on every day"
                       >
                         only this
-                      </button>
+                      </Button>
                     )}
                   </div>
                   {!sourceFolded && source.stories.map(story => {
@@ -199,11 +222,13 @@ export function RssReadingListBlock({
           </section>
         )
       })}
+      {onNearEnd && <NearEndBlock onNear={onNearEnd} />}
     </div>
   )
 }
 
-const ROW_CLASS = 'mx-1.5 flex w-[calc(100%-0.75rem)] items-start gap-2 rounded-xl px-2 pb-2.5 pt-2 text-left'
+// The day and its group stay in sight over the rows: one that is gone to comes to stand under them.
+const ROW_CLASS = 'mx-1.5 scroll-mt-[4.5rem] flex w-[calc(100%-0.75rem)] items-start gap-2 rounded-control px-2 pb-2.5 pt-2 text-left'
 
 /** What the other sources had on a theme, read last in it like one more story. */
 function DigestRowBlock({ entry, active, onOpen, onKeyDown }: {
@@ -222,7 +247,7 @@ function DigestRowBlock({ entry, active, onOpen, onKeyDown }: {
       aria-current={active || undefined}
       onClick={() => onOpen(entry)}
       onKeyDown={onKeyDown}
-      className={cn(ROW_CLASS, active ? 'bg-selected-quiet outline-none' : cn('hover:bg-muted/60', FOCUS_RING_CLASS_BLOCK))}
+      className={cn(ROW_CLASS, active ? SELECTED_ITEM_CLASS_BLOCK : cn('hover:bg-muted/60', FOCUS_RING_CLASS_BLOCK))}
     >
       <span className="flex w-[18px] shrink-0 justify-center pt-0.5"><Layers className="h-3.5 w-3.5 text-tone-violet-vivid" aria-hidden /></span>
       <span className="min-w-0 flex-1">
@@ -278,14 +303,14 @@ const RssReadingRowBlock = memo(function RssReadingRowBlock({
       className={cn(
         // No colour transition: the selection must land the moment a key is pressed
         ROW_CLASS,
-        isSelected ? 'bg-selected-quiet outline-none' : FOCUS_RING_CLASS_BLOCK,
+        isSelected ? SELECTED_ITEM_CLASS_BLOCK : FOCUS_RING_CLASS_BLOCK,
         !isSelected && removal !== 'picked' && 'hover:bg-muted/60',
         removal === 'picked' && 'bg-destructive-vivid/10 hover:bg-destructive-vivid/15',
       )}
     >
       <span className={cn('flex w-[18px] shrink-0 flex-col items-center gap-1 pt-0.5 text-caption leading-tight tabular-nums', soft)}>
         {removal
-          ? removal === 'picked' ? <Trash2 className="mt-px h-3.5 w-3.5 text-destructive" aria-label="Will be removed" /> : <Circle className="mt-px h-3.5 w-3.5" aria-label="Stays" />
+          ? removal === 'picked' ? <APP_ICONS.delete className="mt-px h-3.5 w-3.5 text-destructive" aria-label="Will be removed" /> : <Circle className="mt-px h-3.5 w-3.5" aria-label="Stays" />
           : <>
               {place}
               {read ? <Check className="h-3 w-3" aria-label="Read" /> : <span role="img" aria-label="Unread" className="mt-0.5 h-2 w-2 rounded-full bg-info-vivid" />}
@@ -297,29 +322,23 @@ const RssReadingRowBlock = memo(function RssReadingRowBlock({
           <span data-title={title} className="grid min-w-0 flex-1 text-reading leading-snug after:invisible after:col-start-1 after:row-start-1 after:line-clamp-3 after:font-semibold after:content-[attr(data-title)]">
             <span className={cn('col-start-1 row-start-1 line-clamp-3', quiet ? 'text-muted-foreground' : 'font-semibold text-foreground', removal === 'picked' && 'line-through decoration-destructive')}>{title}</span>
           </span>
-          <span className={cn('shrink-0 whitespace-nowrap pt-px text-label tabular-nums', soft)}>{rssAgeTextBlock(item.pubDate)}</span>
+          <span className={cn('shrink-0 whitespace-nowrap pt-px text-label tabular-nums', soft)} title={at}>{rssAgeTextBlock(item.pubDate)}</span>
         </span>
         {/* The AI's summary when it has read the article; otherwise the feed's own teaser */}
         {summary && (
           <span className={cn('mt-0.5 line-clamp-2 text-body leading-snug', soft)}>
-            {item.aiSummary && <span className="mr-1 rounded bg-tone-violet-vivid/15 px-1 py-px text-micro font-bold text-tone-violet-strong" title={`Summary by ${item.aiSummary.model || 'AI'}`}>AI</span>}
+            {item.aiSummary && <span className="rounded bg-tone-violet-vivid/15 px-1 py-px text-micro font-bold text-tone-violet-strong" title={`Summary by ${item.aiSummary.model || 'AI'}`}>AI</span>}{item.aiSummary && ' '}
             {summary}
           </span>
         )}
-        <span className={cn('mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-label leading-tight', soft)}>
-          {(sourceName || at) && <span className="min-w-0 truncate tabular-nums">{[sourceName, at].filter(Boolean).join(', ')}</span>}
+        <span className={cn('mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-label leading-tight empty:hidden', soft)}>
+          {sourceName && <span className="min-w-0 truncate">{sourceName}</span>}
           {alsoInLabel && <span className="min-w-0 truncate" title={alsoInTitle}>{alsoInLabel}</span>}
           {copiesGoing > 0 && <span className="shrink-0 text-destructive">{countBlock(copiesGoing, 'copy goes', 'copies go')}</span>}
           {item.keep && <Bookmark className="h-3 w-3 shrink-0 fill-warning-vivid text-warning-vivid" aria-label="Kept" />}
           {item.important && <Star className="h-3 w-3 shrink-0 fill-tone-rose-vivid text-tone-rose-vivid" aria-label="Important" />}
           {item.tags?.map(tag => (
-            <span
-              key={tag}
-              className={cn('inline-flex items-center rounded-full border px-1.5 py-px text-micro font-medium', tagColorClassBlock(tag, 'solid'))}
-              style={tagColorStyleBlock(tag, 'solid', tagColors[tagLookupKeyBlock(tag)])}
-            >
-              {tag}
-            </span>
+            <TagLabelBlock key={tag} tag={tag} color={tagColors[tagLookupKeyBlock(tag)]} />
           ))}
           <RssItemAnnotationMarksBlock itemId={item.id} />
         </span>

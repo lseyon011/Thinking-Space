@@ -10,7 +10,9 @@ import { drawingFramesBlock, drawingFullScreenBlock, drawingStylesBlock, drawing
 import { placeModelDiagramLabelsBlock } from '../units/modelDiagramLabelsBlock'
 import type { DrawingModelPart } from './drawingModelEntryBlock'
 import { createDrawingAnswersBlock } from '../units/drawingAnswersBlock'
+import { createDrawingDetailsPanelBlock, type DrawingDetailsHandshake } from '../units/drawingKitDetailsBlock'
 import type { DrawingTransformerPart } from './drawingTransformerEntryBlock'
+import { createDrawingComponentRegistryBlock, type DrawingComponentFn } from '../units/drawingKitComponentsBlock'
 
 const transformerPart = (): DrawingTransformerPart => {
   const part = (window as unknown as { __thinkspcDrawingTransformer?: DrawingTransformerPart }).__thinkspcDrawingTransformer
@@ -38,6 +40,17 @@ const kit = {
   rods: drawingRodsBlock,
   tube: drawingTubeBlock,
   boxOf: drawingLocalBoxBlock,
+  /**
+   * The details panel for a page that writes its own window.drawing (with
+   * `details`, and `detail` on its moments): drawn in the page unless the app
+   * shows them, and it answers `hostDetails` if the page has not.
+   */
+  panel: (h?: DrawingDetailsHandshake, o?: { onRoom?: (width: number) => void }) => {
+    const w = window as unknown as { drawing?: DrawingDetailsHandshake }, at = h ?? (w.drawing ??= {})
+    const p = createDrawingDetailsPanelBlock(at, o)
+    at.hostDetails ??= (yes: boolean) => p.host(yes)
+    return p
+  },
   /** The bare placement, in pixels: boxes in, a fate and an offset for each out. */
   placeLabels: placeModelDiagramLabelsBlock,
   /** A model from the vault as a part of the drawing, made with the page's THREE: `await kit.model('gpt-2', { THREE, input: 'grass' })`. */
@@ -48,7 +61,13 @@ const kit = {
   transformer: (...a: Parameters<DrawingTransformerPart['open']>) => transformerPart().open(...a),
   /** A model's numbers for one input, as plain data: no three.js needed. */
   modelNumbers: (...a: Parameters<DrawingModelPart['numbers']>) => modelPart().numbers(...a),
+  /** Called by a component's own script: `kit.component('gpt-block', (options, kit) => ...)`. The page then calls `kit.gptBlock(options)`. */
+  component: (name: string, fn: DrawingComponentFn) => registry.component(name, fn),
+  /** The components this page holds, as name@version. */
+  components: () => registry.components(),
 }
+// made after the kit, so its list of core calls is the kit's own
+const registry = createDrawingComponentRegistryBlock(kit)
 
 export type DrawingKit = typeof kit
 ;(window as unknown as { kit: DrawingKit }).kit = kit

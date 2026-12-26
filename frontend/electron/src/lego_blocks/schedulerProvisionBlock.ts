@@ -13,6 +13,7 @@
 import { app } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
+import { atomicWriteFileSyncBlock } from './atomicWriteBlock';
 import {
   buildBuiltinPlistBlock,
   buildWindowStopPlistBlock,
@@ -25,6 +26,7 @@ import {
   bootstrapByLabelBlock,
   bootoutPlistBlock,
   getLaunchctlStatusBlock,
+  loadPlistBlock,
   removePlistBlock,
   writePlistBlock,
   writeRawPlistBlock,
@@ -36,6 +38,7 @@ import {
 } from './schedulerBuiltinNeedBlock';
 import {
   listSchedulesBlock,
+  readScheduleBlock,
   type ScheduleSpecBlock,
 } from './scheduleStorageBlock';
 
@@ -54,11 +57,12 @@ const TELEGRAM_POLL_INTERVAL_SECONDS = 30;
 const RUNNER_RELATIVE_PATH = path.join('scheduler', 'runner.mjs');
 // Sibling ESM modules that runner.mjs imports at load time. Must be copied
 // into the install dir alongside runner.mjs, otherwise the launchd-spawned
-// runner can't resolve them. Any change to any of these files counts as a
-// runner change for the "force bootstrap" decision below — the same reason
-// runner.mjs itself does.
+// runner can't resolve them.
 const RUNNER_SIBLING_MODULES = [
   path.join('scheduler', 'claudeSessionCleanupBlock.mjs'),
+  path.join('scheduler', 'schedulerStateBlock.mjs'),
+  path.join('scheduler', 'scheduleTimesBlock.mjs'),
+  path.join('scheduler', 'schedulerNotifyBlock.mjs'),
 ] as const;
 
 function getInstallDirBlock(): string {
@@ -111,21 +115,21 @@ function copyIfChanged(
   let dstContent: string | null = null;
   try { dstContent = fs.readFileSync(dst, 'utf-8'); } catch { /* missing */ }
   if (dstContent === srcContent) return { path: dst, changed: false };
-  const tmp = `${dst}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, srcContent, { encoding: 'utf-8', mode: 0o755 });
-  fs.renameSync(tmp, dst);
+  atomicWriteFileSyncBlock(dst, srcContent, 0o755);
   return { path: dst, changed: true };
 }
 
 function copyRunnerAndSiblingsIfChanged(): { path: string; changed: boolean } {
   const installDir = getInstallDirBlock();
   fs.mkdirSync(installDir, { recursive: true });
-  const runner = copyIfChanged(RUNNER_RELATIVE_PATH, installDir);
+  // The runner last: launchd may start it at any moment, and a new runner
+  // beside old or missing siblings does not start.
   let anySiblingChanged = false;
   for (const rel of RUNNER_SIBLING_MODULES) {
     const res = copyIfChanged(rel, installDir);
     if (res.changed) anySiblingChanged = true;
   }
+  const runner = copyIfChanged(RUNNER_RELATIVE_PATH, installDir);
   return { path: runner.path, changed: runner.changed || anySiblingChanged };
 }
 
@@ -146,10 +150,19 @@ export interface ProvisionResultBlock {
   telegramPoll: { changed: boolean; bootstrapped: boolean; error?: string };
 }
 
+// A plist that is right on disk says nothing about launchd: a load that failed
+// once would otherwise leave the schedule dead for good. Loaded without a
+// bootout first, which would end a run that is going on.
+async function loadIfMissingBlock(label: string): Promise<boolean> {
+  const { loaded } = await getLaunchctlStatusBlock(label);
+  if (loaded) return false;
+  await loadPlistBlock(label);
+  return true;
+}
+
 async function provisionScheduleBlock(
   spec: ScheduleSpecBlock,
   ctx: PlistBuildContextBlock,
-  forceBootstrap: boolean = false,
 ): Promise<{ label: string; changed: boolean; bootstrapped: boolean; error?: string }> {
   try {
     const { changed } = await writePlistBlock(spec, ctx);
@@ -164,9 +177,14 @@ async function provisionScheduleBlock(
       stopChanged = result.changed;
       if (!spec.enabled) {
         await bootoutPlistBlock(stopLabel);
-      } else if (stopChanged || forceBootstrap) {
+      } else if (stopChanged) {
         await bootstrapByLabelBlock(stopLabel);
+      } else {
+        await loadIfMissingBlock(stopLabel);
       }
+    } else if (fs.existsSync(getPlistPathBlock(getStopLabelBlock(spec)))) {
+      // It was a window schedule before: nothing else would ever remove its end.
+      await removePlistBlock(getStopLabelBlock(spec));
     }
 
     if (!spec.enabled) {
@@ -174,15 +192,12 @@ async function provisionScheduleBlock(
       await bootoutPlistBlock(spec.label);
       return { label: spec.label, changed: changed || stopChanged, bootstrapped: false };
     }
-    if (changed || forceBootstrap) {
-      // forceBootstrap covers the runner-rewrite case: the plist content is
-      // unchanged, but we just booted the schedule out so launchd would pick
-      // up the new runner path on re-bootstrap. Without this, the schedule
-      // stays booted out and shows "Not loaded" until manually re-enabled.
+    if (changed) {
       await bootstrapPlistBlock(spec);
       return { label: spec.label, changed: changed, bootstrapped: true };
     }
-    return { label: spec.label, changed: stopChanged, bootstrapped: stopChanged };
+    const loadedAgain = await loadIfMissingBlock(spec.label);
+    return { label: spec.label, changed: stopChanged, bootstrapped: stopChanged || loadedAgain };
   } catch (err) {
     return {
       label: spec.label,
@@ -234,7 +249,19 @@ async function provisionBuiltinAgent(
   }
 }
 
-export async function provisionSchedulerBlock(): Promise<ProvisionResultBlock> {
+let lastProvision: Promise<unknown> = Promise.resolve();
+
+/** One at a time: the one of the start runs with the window already open, so a schedule can be saved during it. */
+export function provisionSchedulerBlock(): Promise<ProvisionResultBlock> {
+  const run = lastProvision.then(provisionOnceBlock);
+  lastProvision = run.catch(() => undefined);
+  return run;
+}
+
+/** Resolves when no provisioning runs: a schedule removed in the middle of one would be installed again by it. */
+export async function provisionSettledBlock(): Promise<void> { await lastProvision; }
+
+async function provisionOnceBlock(): Promise<ProvisionResultBlock> {
   const runner = copyRunnerAndSiblingsIfChanged();
   const ctx = buildContextBlock();
 
@@ -255,16 +282,14 @@ export async function provisionSchedulerBlock(): Promise<ProvisionResultBlock> {
 
   const specs = allSpecs.filter((s) => s.managedBy === 'thinking-space');
   const scheduleResults: ProvisionResultBlock['scheduleResults'] = [];
-  for (const spec of specs) {
-    // If runner location changed, force-rewrite by booting out so the next
-    // bootstrap picks up the new ProgramArguments.
-    if (runner.changed) {
-      try { await bootoutPlistBlock(spec.label); } catch { /* not loaded */ }
-      if (spec.schedule.kind === 'window') {
-        try { await bootoutPlistBlock(getStopLabelBlock(spec)); } catch { /* not loaded */ }
-      }
-    }
-    scheduleResults.push(await provisionScheduleBlock(spec, ctx, runner.changed));
+  for (const listed of specs) {
+    // As it is now: it may have been changed or deleted since the list was read.
+    const spec = readScheduleBlock(listed.key);
+    if (!spec) continue;
+    // A new runner needs no reload: launchd starts the file afresh for every
+    // run, at the same path. A reload would end the runs going on now, at every
+    // update of the app.
+    scheduleResults.push(await provisionScheduleBlock(spec, ctx));
   }
 
   return {

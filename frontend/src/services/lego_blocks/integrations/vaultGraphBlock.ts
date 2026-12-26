@@ -6,6 +6,7 @@
 import type { VaultEntry } from '@/services/lego_blocks/integrations/fsBlock'
 import type { LinkRecord } from '@/services/lego_blocks/integrations/dbBlock'
 import type { ActivityChain, ParsedSession } from '@/services/lego_blocks/units/aiActivityParserBlock'
+import { NO_FOLDER_KEY_BLOCK } from '@/services/lego_blocks/units/projectRegistryBlock'
 
 /** The subset of the Dexie link record the graph needs — code-import edges
  *  supply the same shape without touching Dexie. */
@@ -54,6 +55,8 @@ export interface VaultGraphData {
   maxBirthMs: number
   /** Projects present, largest first — drives the legend. */
   projects: string[]
+  /** Set when the AI sessions could not be read: no note is marked as theirs, which is then not to be believed. */
+  sessionsUnread?: true
 }
 
 // Transcript archives and app internals would drown the real notes.
@@ -89,7 +92,7 @@ function isExcluded(path: string): boolean {
  */
 export function projectPrefixOfBlock(path: string, roots: readonly string[]): string {
   const segs = path.split('/')
-  if (segs.length === 1) return 'vault'
+  if (segs.length === 1) return NO_FOLDER_KEY_BLOCK
   let best = ''
   for (const root of roots) {
     if (root.length <= best.length) continue

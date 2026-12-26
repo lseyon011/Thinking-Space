@@ -1,14 +1,9 @@
-import { useMemo, useEffect, useState } from 'react'
-import {
-  Bar,
-  CartesianGrid,
-  ComposedChart,
-  ReferenceLine,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts'
+import { appLocaleBlock } from '@/services/lego_blocks/units/regionFormatBlock'
+import { memo, useMemo, useEffect, useState } from 'react'
+import { wakingDayBlock } from '@/services/lego_blocks/units/wakingDayBlock'
+import { scienceBarAddsUpBlock } from '@/services/lego_blocks/units/scienceBarsReadBlock'
+import { ScienceChartBlock } from '@/components/lego_blocks/units/ui/ScienceChartBlock'
+import type { ScienceBarRowBlock } from '@/components/lego_blocks/units/ui/scienceChartTypesBlock'
 import type {
   ActivityDay,
   ActivityProject,
@@ -18,7 +13,8 @@ import {
   fmtDurationMsBlock,
   mergedDurationMsBlock,
 } from '@/services/lego_blocks/units/aiActivityStatsBlock'
-import { CHART_GUTTER_PX, getProjectColor } from '@/components/lego_blocks/units/aiActivityColorsBlock'
+import ChartAsTableBlock from '@/components/lego_blocks/units/ChartAsTableBlock'
+import { CHART_ROOM_CLASS_BLOCK, getProjectColor, projectSurfaceBlock } from '@/components/lego_blocks/units/aiActivityColorsBlock'
 import { projectLabelBlock } from '@/services/lego_blocks/units/projectRegistryBlock'
 import { useDarkModeClassBlock } from '@/components/lego_blocks/hooks/shared/useDarkModeClassBlock'
 import {
@@ -26,6 +22,7 @@ import {
   getAiActivityRestDays,
 } from '@/services/lego_blocks/units/storageKeyBlock'
 import { isoDayLocalBlock } from '@/services/lego_blocks/units/localDateBlock'
+import { chartPartsBlock } from '@/services/lego_blocks/units/chartPaletteBlock'
 
 interface AiActivityTrendChartBlockProps {
   days: ActivityDay[]
@@ -47,16 +44,31 @@ interface AiActivityTrendChartBlockProps {
 }
 
 const HOUR_MS = 3_600_000
+const HOURS = { name: 'Hours', format: (value: number) => `${value}h`, isWhole: true }
+const sayHours = (hours: number) => fmtDurationMsBlock(hours * HOUR_MS)
 
 function formatTickDate(iso: string): string {
   const d = new Date(iso + 'T00:00:00')
-  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+  return d.toLocaleDateString(appLocaleBlock(), { month: 'short', day: 'numeric' })
 }
 
 function formatTooltipDate(iso: string): string {
   const d = new Date(iso + 'T00:00:00')
-  return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
+  return d.toLocaleDateString(appLocaleBlock(), { weekday: 'short', month: 'short', day: 'numeric' })
 }
+
+/** The hours of each day in words, the longest first. */
+const TrendInWordsBlock = memo(function TrendInWordsBlock({ days, projects, msByDay }: {
+  days: ReadonlyArray<{ date: string }>
+  projects: ReadonlyArray<{ name: string }>
+  msByDay: ReadonlyMap<string, ReadonlyMap<string, number>>
+}) {
+  const rows = days.map(({ date }) => {
+    const parts = projects.map(({ name }) => ({ name, ms: msByDay.get(date)?.get(name) ?? 0 })).filter(({ ms }) => ms > 0).sort((a, b) => b.ms - a.ms)
+    return { key: date, cells: [formatTooltipDate(date), parts.map(({ name, ms }) => `${projectLabelBlock(name)} ${fmtDurationMsBlock(ms)}`).join('; ') || 'Nothing'] }
+  })
+  return <ChartAsTableBlock caption="Time spent each day" head={['Day', 'On']} rows={rows} />
+})
 
 export default function AiActivityTrendChartBlock({
   days,
@@ -115,11 +127,11 @@ export default function AiActivityTrendChartBlock({
 
   // Per-day, per-project merged duration (ms). Days only carry msg counts, so
   // duration is computed here from the chains' [start, end] windows — bucketed
-  // by the chain's local start day, consistent with the heatmap/drill views.
+  // by the day the chain started in, consistent with the heatmap/drill views.
   const durMsByDateProject = useMemo(() => {
     const byDate = new Map<string, Map<string, ActivityChain[]>>()
     for (const c of chains) {
-      const localDay = isoDayLocalBlock(new Date(c.startedIso))
+      const localDay = wakingDayBlock(c.startedIso)
       let byProject = byDate.get(localDay)
       if (!byProject) {
         byProject = new Map()
@@ -138,202 +150,60 @@ export default function AiActivityTrendChartBlock({
     return out
   }, [chains])
 
-  const data = useMemo(() => {
-    return days.map(d => {
-      const durs = durMsByDateProject.get(d.date)
-      const row: Record<string, number | string> = { date: d.date }
-      for (const p of visibleProjects) {
-        // Plot hours so the y-axis reads naturally; ms kept for label/tooltip
-        // formatting via the `__durMs:<project>` sidecar keys.
-        const ms = durs?.get(p.name) ?? 0
-        row[p.name] = Math.round((ms / HOUR_MS) * 100) / 100
-        row[`__durMs:${p.name}`] = ms
-      }
-      return row
-    })
-  }, [days, visibleProjects, durMsByDateProject])
-
-  const yMax = useMemo(() => {
-    let max = 0
-    for (const row of data) {
-      let sum = 0
-      for (const p of visibleProjects) sum += (row[p.name] as number) ?? 0
-      if (sum > max) max = sum
+  // Hours, so that the axis reads naturally. Two projects at the same moment are one hour of the day, as in every other total.
+  const rows = useMemo(() => {
+    const names = new Set(visibleProjects.map(p => p.name))
+    const byDay = new Map<string, ActivityChain[]>()
+    for (const chain of chains) {
+      if (!names.has(chain.project)) continue
+      const day = wakingDayBlock(chain.startedIso)
+      const own = byDay.get(day)
+      if (own) own.push(chain); else byDay.set(day, [chain])
     }
-    return Math.max(1, Math.ceil(max * 1.15))
-  }, [data, visibleProjects])
-
-  // Anchor each duration label just above that day's stacked peak — following
-  // the curve so labels hover over the silhouette. The anchor is the stacked
-  // hours for the day; `__dayDurMs` carries the same total in ms for the pill.
-  const dataWithAnchor = useMemo(
-    () =>
-      data.map(row => {
-        let stackHours = 0
-        let stackMs = 0
-        for (const p of visibleProjects) {
-          stackHours += (row[p.name] as number) ?? 0
-          stackMs += (row[`__durMs:${p.name}`] as number) ?? 0
-        }
-        return { ...row, __topAnchor: stackHours, __dayDurMs: stackMs }
-      }),
-    [data, visibleProjects],
-  )
-
-  // Dark scope drives both the duration-pill text color and the dark palette
-  // variant for project series colors.
+    return days.map(({ date }): ScienceBarRowBlock => ({
+      key: date,
+      name: formatTickDate(date),
+      values: visibleProjects.map(p => (durMsByDateProject.get(date)?.get(p.name) ?? 0) / HOUR_MS),
+      total: mergedDurationMsBlock(byDay.get(date) ?? []) / HOUR_MS,
+    }))
+  }, [days, chains, visibleProjects, durMsByDateProject])
+  const series = useMemo(() => visibleProjects.map(p => ({ key: p.name, name: projectLabelBlock(p.name), color: projectSurfaceBlock(p.name) })), [visibleProjects])
+  const guides = useMemo(() => {
+    const colour = (part: 'period' | 'restDay') => ({ light: chartPartsBlock(false)[part], dark: chartPartsBlock(true)[part] })
+    return [
+      ...monthStartIsos.map(row => ({ row, color: colour('period') })),
+      ...restDayIsos.map(row => ({ row, color: colour('restDay'), isDashed: true })),
+    ]
+  }, [monthStartIsos, restDayIsos])
   const { hostRef, isDark } = useDarkModeClassBlock()
-  const [ready, setReady] = useState(false)
-  useEffect(() => {
-    const node = hostRef.current
-    if (!node) return
-    const tick = () => setReady(node.clientWidth > 0 && node.clientHeight > 0)
-    tick()
-    const obs = new ResizeObserver(tick)
-    obs.observe(node)
-    return () => obs.disconnect()
-  }, [hostRef])
 
   return (
-    <div ref={hostRef} className="h-44 min-w-0">
-      {ready && (
-        <ResponsiveContainer
-          width="100%"
-          height="100%"
-          minWidth={1}
-          minHeight={1}
-          initialDimension={{ width: 1, height: 1 }}
-        >
-          <ComposedChart
-            data={dataWithAnchor}
-            margin={{ top: 8, right: CHART_GUTTER_PX, bottom: 0, left: 0 }}
-            onClick={evt => {
-              if (!onSelectDate) return
-              // Recharts passes the active payload's row in `activeLabel`. Toggle:
-              // clicking the already-selected day clears it (matches heatmap UX).
-              const payload = evt as { activeLabel?: string } | null
-              const clicked = payload?.activeLabel
-              if (!clicked) return
-              onSelectDate(selectedDate === clicked ? null : clicked)
-            }}
-            style={{ cursor: onSelectDate ? 'pointer' : 'default' }}
-          >
-            <CartesianGrid stroke="rgba(148,163,184,0.08)" vertical={false} />
-            <XAxis
-              dataKey="date"
-              tick={{ fontSize: 10, fill: 'rgba(148,163,184,0.7)' }}
-              tickLine={false}
-              axisLine={false}
-              interval="preserveStartEnd"
-              tickFormatter={formatTickDate}
-              minTickGap={24}
-            />
-            <YAxis
-              domain={[0, yMax]}
-              tick={{ fontSize: 10, fill: 'rgba(148,163,184,0.7)' }}
-              tickLine={false}
-              axisLine={false}
-              width={CHART_GUTTER_PX}
-              tickFormatter={(v: number) => `${v}h`}
-            />
-            <Tooltip
-              cursor={{ fill: 'rgba(148,163,184,0.08)' }}
-              content={({ active, payload, label }) => {
-                if (!active || !payload || payload.length === 0) return null
-                // Only the project bars carry a numeric hours value; sidecar/
-                // anchor keys are strings-or-hidden so they fall out here.
-                const rows = payload
-                  .filter(
-                    p =>
-                      typeof p.value === 'number' &&
-                      (p.value as number) > 0 &&
-                      !String(p.dataKey).startsWith('__'),
-                  )
-                  .reverse()
-                const dateIso = String(label)
-                const totalMs = rows.reduce((n, r) => n + (r.value as number) * HOUR_MS, 0)
-                if (rows.length === 0) return null
-                return (
-                  <div className="rounded-lg border border-border/60 bg-background/95 px-3 py-2 text-xs shadow-lg backdrop-blur">
-                    <div className="flex items-baseline gap-2 text-foreground/70">
-                      <span>{formatTooltipDate(dateIso)}</span>
-                      <span className="ml-auto tabular-nums text-foreground/85">
-                        {fmtDurationMsBlock(totalMs)}
-                      </span>
-                    </div>
-                    <div className="mt-1 space-y-0.5">
-                      {rows.map(row => {
-                        const color = getProjectColor(String(row.dataKey), isDark)
-                        return (
-                          <div key={String(row.dataKey)} className="flex items-baseline gap-2">
-                            <span
-                              className="h-2 w-2 rounded-full"
-                              style={{ background: color.stroke }}
-                            />
-                            <span className="text-foreground/80">
-                              {projectLabelBlock(String(row.dataKey))}
-                            </span>
-                            <span
-                              className="ml-auto tabular-nums"
-                              style={{ color: color.stroke }}
-                            >
-                              {fmtDurationMsBlock((row.value as number) * HOUR_MS)}
-                            </span>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  </div>
-                )
-              }}
-            />
-            {selectedDate && (
-              <ReferenceLine
-                x={selectedDate}
-                stroke="rgba(148,163,184,0.9)"
-                strokeWidth={1.5}
-                strokeDasharray="3 3"
-                ifOverflow="extendDomain"
-              />
-            )}
-            {monthStartIsos.map(iso => (
-              <ReferenceLine
-                key={`month-${iso}`}
-                x={iso}
-                stroke="rgba(148,163,184,0.18)"
-                strokeWidth={1}
-                ifOverflow="extendDomain"
-              />
-            ))}
-            {restDayIsos.map(iso => (
-              <ReferenceLine
-                key={`rest-${iso}`}
-                x={iso}
-                stroke="rgba(251,191,36,0.45)"
-                strokeWidth={1}
-                strokeDasharray="3 3"
-                ifOverflow="extendDomain"
-              />
-            ))}
-            {visibleProjects.map(p => (
-              <Bar
-                key={p.name}
-                dataKey={p.name}
-                stackId="1"
-                // Soft palette tint (same token the heatmap cells + filled areas
-                // use) instead of the full-saturation stroke — reads as calm
-                // pastels over the cream canvas rather than bold blocks; the
-                // dark variant is richer so it doesn't muddy into the night bg.
-                fill={getProjectColor(p.name, isDark).fill}
-                fillOpacity={1}
-                isAnimationActive
-                animationDuration={550}
-                animationEasing="ease-out"
-              />
-            ))}
-          </ComposedChart>
-        </ResponsiveContainer>
-      )}
+    <div ref={hostRef} className="relative min-w-0">
+      <TrendInWordsBlock days={days} projects={visibleProjects} msByDay={durMsByDateProject} />
+      <ScienceChartBlock
+        bare
+        kind="bars"
+        layout="stack"
+        isTime
+        isQuiet
+        legend={false}
+        tall={150}
+        className={CHART_ROOM_CLASS_BLOCK}
+        title="AI activity by day"
+        measure={HOURS}
+        say={sayHours}
+        series={series}
+        rows={rows}
+        guides={guides}
+        picked={selectedDate}
+        tip={row => ({
+          title: formatTooltipDate(row.key),
+          side: `${sayHours(row.total ?? 0)}${scienceBarAddsUpBlock(row) ? '' : ' together'}`,
+          rows: visibleProjects.flatMap((p, at) => (row.values[at] ? [{ key: p.name, name: projectLabelBlock(p.name), value: sayHours(row.values[at]!), color: getProjectColor(p.name, isDark).stroke }] : [])).reverse(),
+        })}
+        // The picked day again lets it go, as on the calendar.
+        onPick={onSelectDate && (row => onSelectDate(selectedDate === row.key ? null : row.key))}
+      />
     </div>
   )
 }

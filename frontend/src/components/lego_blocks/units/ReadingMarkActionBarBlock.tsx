@@ -1,8 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Copy, Lightbulb, StickyNote, Trash2 } from 'lucide-react'
+import { Lightbulb, StickyNote } from 'lucide-react'
+import * as APP_ICONS from '@/components/lego_blocks/units/ui/appIconsBlock'
 import type { ReadingMarkColorChoiceBlock } from '@/components/lego_blocks/units/ReadingMarkSelectionBarBlock'
-import InlineEditorBlock, { preloadInlineEditorBlock, type InlineEditorBlockHandle } from '@/components/lego_blocks/units/ui/InlineEditorBlock'
+import { preloadInlineEditorBlock } from '@/components/lego_blocks/units/ui/InlineEditorBlock'
+import { ComposerBlock, type ComposerBlockHandle } from '@/components/lego_blocks/units/ui/ComposerBlock'
+import { IconButtonBlock } from '@/components/lego_blocks/units/ui/TabActionsBlock'
 
 /* What tapping a mark offers: recolour it, put a note on it, copy it, delete
    it. Before this a mark was paint — once made it could not be touched, so a
@@ -53,7 +56,7 @@ export default function ReadingMarkActionBarBlock({
   const rootRef = useRef<HTMLDivElement | null>(null)
   const [noteOpen, setNoteOpen] = useState(note.length > 0)
   const [draft, setDraft] = useState(note)
-  const noteEditorRef = useRef<InlineEditorBlockHandle | null>(null)
+  const noteEditorRef = useRef<ComposerBlockHandle | null>(null)
   useEffect(() => { preloadInlineEditorBlock() }, [])
   const [box, setBox] = useState<{ top: number; left: number } | null>(null)
 
@@ -101,7 +104,6 @@ export default function ReadingMarkActionBarBlock({
     }
   }, [onClose])
 
-  const iconButton = 'flex shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
 
   return createPortal(
     <div
@@ -113,7 +115,7 @@ export default function ReadingMarkActionBarBlock({
         top: box?.top ?? anchor.y,
         left: box?.left ?? anchor.x,
         visibility: box ? 'visible' : 'hidden',
-        maxWidth: 'min(22rem, calc(100vw - 16px))',
+        maxWidth: 'min(24rem, calc(100vw - 16px))',
       }}
     >
       <div className="flex items-center px-1" style={{ height: target + 8 }}>
@@ -142,80 +144,35 @@ export default function ReadingMarkActionBarBlock({
 
         <div className="mx-0.5 h-5 w-px shrink-0 bg-border/70" />
 
-        <button
-          type="button"
-          title="Note"
-          aria-label="Note"
-          aria-pressed={noteOpen}
-          onClick={() => setNoteOpen((open) => !open)}
-          className={`${iconButton} ${noteOpen ? 'bg-muted text-foreground' : ''}`}
-          style={{ width: target, height: target }}
-        >
-          <StickyNote className="h-4 w-4" strokeWidth={1.75} />
-        </button>
+        <IconButtonBlock icon={StickyNote} label="Note" on={noteOpen} onClick={() => setNoteOpen((open) => !open)} />
         {onCopy && (
-          <button
-            type="button"
-            title="Copy"
-            aria-label="Copy"
-            onClick={onCopy}
-            className={iconButton}
-            style={{ width: target, height: target }}
-          >
-            <Copy className="h-4 w-4" strokeWidth={1.75} />
-          </button>
+          <IconButtonBlock icon={APP_ICONS.copy} label="Copy" onClick={onCopy} />
         )}
         {onMakeThought && (
-          <button
-            type="button"
-            title="Make a thought"
-            aria-label="Make a thought"
-            onClick={onMakeThought}
-            className={iconButton}
-            style={{ width: target, height: target }}
-          >
-            <Lightbulb className="h-4 w-4" strokeWidth={1.75} />
-          </button>
+          <IconButtonBlock icon={Lightbulb} label="Make a thought" onClick={onMakeThought} />
         )}
-        <button
-          type="button"
-          title="Delete"
-          aria-label="Delete"
-          onClick={onDelete}
-          className={`${iconButton} hover:text-destructive`}
-          style={{ width: target, height: target }}
-        >
-          <Trash2 className="h-4 w-4" strokeWidth={1.75} />
-        </button>
+        <IconButtonBlock icon={APP_ICONS.delete} label="Delete" destructive onClick={onDelete} />
       </div>
 
       {noteOpen && (
         <div className="border-t border-border/60 p-2.5">
           {quote && (
-            <p className="mb-2 line-clamp-2 border-l-2 border-border pl-2 text-xs text-muted-foreground">
+            <p className="mb-2 line-clamp-2 border-l-2 border-border pl-2 text-label leading-4 text-muted-foreground">
               {quote}
             </p>
           )}
-          {/* 16px: anything smaller and iOS zooms the page to the field. */}
-          <div
-            onMouseDown={(e) => { if (e.target === e.currentTarget) { e.preventDefault(); noteEditorRef.current?.focus() } }}
-            className="block w-full cursor-text rounded-lg bg-muted/60 px-2.5 py-2 text-base leading-snug text-foreground focus-within:bg-muted sm:text-sm"
-          >
-            <InlineEditorBlock
-              ref={noteEditorRef}
-              autoFocus={note.length === 0}
-              value={draft}
-              placeholder="Note"
-              ariaLabel="Note"
-              onChange={(next) => {
-                setDraft(next)
-                onNoteChange(next)
-              }}
-              multiline
-              submitOn="mod-enter"
-              style={{ minHeight: `${3 * 1.375}em` }}
-            />
-          </div>
+          <ComposerBlock
+            ref={noteEditorRef}
+            autoFocus={note.length === 0}
+            value={draft}
+            placeholder="Note"
+            ariaLabel="Note"
+            onChange={(next) => {
+              setDraft(next)
+              onNoteChange(next)
+            }}
+            rows={3}
+          />
         </div>
       )}
     </div>,

@@ -17,8 +17,8 @@ Part of the [key blocks reference](README.md). **Open when:** touching highlight
     (vault files) → `readingMarksOrch.ts` (one session per open source:
     memory → `readingMarkJournalBlock` in the same tick → vault write).
   - `pdfMarkImportOrch.ts` hides the annotations embedded in a PDF (`noView` +
-    `AnnotationMode.ENABLE_STORAGE` in `PdfPageCanvasBlock`) and imports the
-    ones the store has not seen. `PdfPageCanvasBlock` awaits it before every
+    `AnnotationMode.ENABLE_STORAGE` in `usePdfPageRasterBlock`) and imports the
+    ones the store has not seen. `usePdfPageRasterBlock` awaits it before every
     raster; remove that await and embedded marks are drawn twice.
   - `usePdfReadingMarksBlock` is the viewer's hook; `ReadingMarkSelectionBarBlock`
     and `ReadingMarkActionBarBlock` are format-neutral and meant for every reader.
@@ -29,7 +29,12 @@ Part of the [key blocks reference](README.md). **Open when:** touching highlight
   - **Reading tab** (`/reading`, `ReadingOrch`): Review and Highlights, in the
     F9 / si-research sidebar layout. AI Textbooks is a view inside it but keeps
     its own address, `/textbooks`, because the private TextbooksOrch navigates
-    by that address; the route hands it to `ReadingOrch` as `children`. The
+    by that address; the route hands it to `ReadingOrch` as `children`. A private
+    folder adds a view with a file named `*.readingView.tsx` (`readingViewsFoundBlock.ts`
+    says what it holds): a row with its count, at `/reading?view=<id>`. On a
+    phone it opens on its rows with their counts, like every other place; an
+    address with a query (`?view=`, `?book=`) names a page, so it opens that
+    page (`opensOnPage` in `useWorkspaceShellBlock`). The
     native iOS rail row is `/reading` with `/textbooks` as an active path
     (`RailView.swift`) and is no longer an optional tab.
   - Selection on iOS: `useTextSelectionBlock` captures rects and text when the
@@ -42,7 +47,13 @@ Part of the [key blocks reference](README.md). **Open when:** touching highlight
     so nothing is added to React's DOM and nothing is written into the note.
     A feed article opens in the same viewer, so it is covered by the same
     block; its source kind is `rss`. Not yet done: Pencil ink on reflowing text.
-  - **EPUB** (`useEpubReadingMarksBlock`, used by `EpubDocumentBlock`): a mark's
+    The browser's registry is the window's, so a page registers its ranges only while it
+    is in front (`useShownHighlightsBlock`): of a note behind another tab, WebKit painted all
+    marks over the heading of the page in front (2026-12-25). Chrome does not.
+  - **EPUB** (`useEpubReadingMarksBlock`, used by `EpubDocumentBlock`; it puts
+    together `useEpubMarkSessionBlock`, the store and Undo,
+    `useEpubMarkDrawingBlock`, what foliate draws, `useEpubSelectionBlock`, the
+    selected words, and `epubPenBlock`, the Pencil): a mark's
     address is a CFI and foliate's overlayer draws it. The hook must be bound
     to the view *before* `view.open()`, or the first section's overlay is
     created unheard and its marks are not drawn until a page turn. Selection is
@@ -52,7 +63,8 @@ Part of the [key blocks reference](README.md). **Open when:** touching highlight
   - **EPUB Pencil (2026-12-16)**: the PDF reader's pen menu
     (`PdfMarkSettingsBlock`, Draw / Highlight / Erase, same stored choice) is
     in the EPUB toolbar, and the pen is heard inside each section iframe by
-    `useEpubReadingMarksBlock`. Stylus touches are cancelled at `touchstart`
+    `epubPenBlock`, which stores through `epubMarkWriterBlock`; a tap and the
+    eraser find their mark in `epubMarkHitBlock`. Stylus touches are cancelled at `touchstart`
     with `stopImmediatePropagation` so neither the page-turn swipe nor foliate
     sees them. Characters are found with `caretRangeFromPoint`, not by
     measuring runs (a book paragraph is one text node over many lines and
@@ -74,7 +86,8 @@ Part of the [key blocks reference](README.md). **Open when:** touching highlight
   - **Open at a mark** (`readingJumpBlock`): the Reading tab leaves a one-shot,
     in-memory note (path + page / CFI / mark id) and navigates to the file; the
     reader takes it once it has the document. It expires after 30s so a reader
-    opened later still opens where the reader left off. The PDF reader also
+    opened later still opens where the reader left off. A note takes one with
+    only words too (`openFile(path, { at })` in the kit). The PDF reader also
     listens for the event, for a document that is already open.
   - No list of marks beside the page: the PDF reader had one behind a toolbar
     button, removed 2026-12-13 as not needed. The Reading tab lists them.
@@ -132,3 +145,7 @@ measuring held first time. Two cheap tools did the work: `ffmpeg mpdecimate` ove
 a screen recording to count real stalls (filter to gaps with activity on *both*
 sides, or the reader pausing to read counts as a freeze), and a node harness
 against the real file for anything touching pdf.js payloads.
+
+## Ink in a note (the ruled notebook)
+
+- It is a fenced `ink` block, written at the end (`inkFencedBlock`). Every block in the note is read, wherever it stands, and the next save makes one of them; what stands between them is text. A block that cannot be read, or is of another version, is text too, and stays. Only a stroke rubbed out by hand leaves the file: one that is merely not on the pages was drawn elsewhere. A stroke still waiting follows a rename. Many steps at random hold this: `inkManySteps.test.tsx` (`INK_SEEDS=40` for more of them).

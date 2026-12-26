@@ -8,9 +8,12 @@
 }
 
 .dark .ltm-popover {
+  /* A label's fill lies on a lighter surface here, so there is less of it. */
+  --night-tint: 11%;
+  --control: var(--raised);
   --muted: var(--raised);
   --accent: var(--raised);
-  --selected-quiet: var(--raised);
+  --picked: var(--raised);
   /* Red has to read on the lifted row too, Ink's most of all. */
   --destructive: 0 94% 87%;
 }
@@ -35,7 +38,49 @@
   background-color: hsl(var(--muted));
 }
 
+/* A drop-down's list has one marked row, moved by the pointer or the arrows: not a second one where the pointer was left. */
+.context-menu-item[role='option']:not([data-marked]):hover { background-color: transparent; }
+.context-menu-item[role='option'][data-marked] { background-color: hsl(var(--muted)); }
+
 .context-menu-item:not(:disabled):active {
   transform: scale(0.985);
   opacity: 0.92;
+}
+
+/* iPhone: a menu is touched, not pointed at. Rows are 44pt and the type is the size an iOS
+   menu uses; ContextMenuBlock also leaves out what this device cannot do. */
+html[data-ltm-ios-phone='true'] .context-menu-surface {
+  min-width: 250px;
+  padding: 6px;
+}
+
+html[data-ltm-ios-phone='true'] .context-menu-item {
+  min-height: 2.75rem;
+  padding-inline: 0.875rem;
+  font-size: theme('fontSize.section');
+  line-height: 1.375rem;
+  border-radius: 8px;
+}
+
+/* The iPad, and any other screen that is touched: the same 44pt rows and type. The class stands twice
+   to win over the row's own small type (text-label), which kept the iPad's menus at the Mac's size. */
+@media (pointer: coarse) {
+  .context-menu-surface.context-menu-surface {
+    min-width: 250px;
+    padding: 6px;
+  }
+
+  .context-menu-item.context-menu-item {
+    min-height: 2.75rem;
+    padding-inline: 0.875rem;
+    font-size: theme('fontSize.section');
+    line-height: 1.375rem;
+    border-radius: 8px;
+  }
+
+  .context-menu-note.context-menu-note {
+    padding-inline: 0.875rem;
+    padding-bottom: 0.5rem;
+    font-size: theme('fontSize.body');
+  }
 }

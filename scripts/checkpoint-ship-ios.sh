@@ -26,7 +26,6 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 FRONTEND_DIR="$ROOT_DIR/frontend"
 IOS_PROJ="$FRONTEND_DIR/ios/App/App.xcodeproj"
-BUNDLE_ID="com.anurag.thinking-space"
 LOG_DIR="$HOME/.thinking-space/logs"
 TMP_DIR="$HOME/.thinking-space/tmp"
 # Persistent derived data → incremental native builds (~15s instead of ~2min).
@@ -120,6 +119,9 @@ done
 
 # ─── Preflight: tree state ────────────────────────────────────────────────────
 cd "$ROOT_DIR"
+# This copy's name and bundle id: HOME_SCREEN_NAME, BUNDLE_ID (docs/reference/APP-IDENTITY.md).
+IDENTITY="$(node "$FRONTEND_DIR/scripts/app-identity.cjs" --shell 2>&1)" || fail "$IDENTITY"
+eval "$IDENTITY"
 BRANCH="$(git rev-parse --abbrev-ref HEAD)"
 HEAD_SHA="$(git rev-parse --short HEAD)"
 TREE_LABEL="$BRANCH@$HEAD_SHA"
@@ -193,10 +195,47 @@ if [ $DRY = 1 ]; then
   exit 0
 fi
 
-# ─── Preflight: never sign on a locked Mac ───────────────────────────────────
-# It makes Xcode delete the Apple ID; ios-signing-guard.sh says why.
+# ─── Preflight: on a locked Mac, Xcode must not reach for the account ────────
+# It would delete the Apple ID; ios-signing-guard.sh says why. Only renewing a
+# profile needs the account. While every device's own profile still lasts a day,
+# the app is built with signing off and signed here with those (WITHOUT_ACCOUNT).
 GUARD_SCRIPT="$ROOT_DIR/scripts/ios-signing-guard.sh"
-GUARD_WHY="$("$GUARD_SCRIPT" 2>&1)" || fail "$GUARD_WHY — signing now would sign Xcode out. Unlock it and run this again"
+APP_PATH="$DERIVED_DIR/Build/Products/Release-iphoneos/App.app"
+. "$ROOT_DIR/scripts/ios-signing-lib.sh"
+WITHOUT_ACCOUNT=0
+# The renewal job looks after this device: what cannot be done now, it does when it can.
+job_covers() {  # <udid>
+  launchctl print "gui/$(id -u)/com.thinkingspace.ios-auto-renew" >/dev/null 2>&1 \
+    && $JQ -e --arg b "$BUNDLE_ID" --arg u "$1" 'any(.apps[]; .bundle == $b and (.devices | index($u)))' \
+      "$HOME/.thinking-space/ios-auto-renew.json" >/dev/null 2>&1
+}
+build_without_account() {  # <why the account is out of reach>
+  local u prof i any=""
+  # The renewal job builds to get new profiles, which nothing but the account can give.
+  [ $NO_INSTALL = 0 ] || fail "$1 — signing now would sign Xcode out. Unlock it and run this again"
+  # Entitlements of the app's own would be lost: sign_unsigned takes the profile's.
+  [ -z "$(find "$FRONTEND_DIR/ios/App/App" -name '*.entitlements' -print -quit)" ] \
+    || fail "$1, and the app has entitlements only Xcode can sign with. Unlock it and run this again"
+  for i in "${!DEVICE_UDIDS[@]}"; do
+    u="${DEVICE_UDIDS[$i]}"
+    prof="$(best_profile "$BUNDLE_ID" "$u" "$APP_PATH")"
+    any="$any$prof"
+    [ "$(good_until "$prof" "$u")" -gt "$(date +%s)" ] || job_covers "$u" \
+      || fail "$1, and the profile for ${DEVICE_NAMES[$i]} must be renewed, which needs it unlocked. Unlock it and run this again"
+    keep_profile "$BUNDLE_ID" "$u" "$APP_PATH" || true
+  done
+  [ -n "$any" ] || fail "$1, and no device has a profile to sign with. Unlock it and run this again"
+  say "$1 — building without Xcode's account, with the profile each device has"
+  WITHOUT_ACCOUNT=1
+  # A folder of its own, so that Xcode never takes this app for one that it signed.
+  local packages="$DERIVED_DIR/SourcePackages"
+  DERIVED_DIR="$TMP_DIR/ios-derived-unsigned"
+  APP_PATH="$DERIVED_DIR/Build/Products/Release-iphoneos/App.app"
+  if [ ! -d "$DERIVED_DIR/SourcePackages" ] && [ -d "$packages" ]; then
+    mkdir -p "$DERIVED_DIR" && cp -Rc "$packages" "$DERIVED_DIR/" 2>/dev/null || true
+  fi
+}
+GUARD_WHY="$("$GUARD_SCRIPT" 2>&1)" || build_without_account "$GUARD_WHY"
 
 # ─── Build: web bundle + cap sync ────────────────────────────────────────────
 say "building web bundle + cap sync (log: $LOG)"
@@ -251,10 +290,8 @@ WATCH_SCRIPT="$ROOT_DIR/scripts/ios-profile-watch.sh"
 PROFILE_BACKUP=""
 PROFILE_ORIGIN=""
 FORCED_MINT=0
-APP_PATH="$DERIVED_DIR/Build/Products/Release-iphoneos/App.app"
-. "$ROOT_DIR/scripts/ios-signing-lib.sh"
 
-if [ -x "$WATCH_SCRIPT" ]; then
+if [ $WITHOUT_ACCOUNT = 0 ] && [ -x "$WATCH_SCRIPT" ]; then
   # Tab-delimited: the cached profile path contains spaces, so plain word
   # splitting would truncate it and the restore-on-failure would miss.
   # Pass the devices that have no lasting profile of their own. Asking for one
@@ -285,9 +322,10 @@ if [ -x "$WATCH_SCRIPT" ]; then
 fi
 
 # Checked again: the web build above is long enough for the Mac to lock.
-GUARD_WHY="$("$GUARD_SCRIPT" 2>&1)" || {
+[ $WITHOUT_ACCOUNT = 1 ] || GUARD_WHY="$("$GUARD_SCRIPT" 2>&1)" || {
   [ -n "$PROFILE_BACKUP" ] && cp "$PROFILE_BACKUP" "$PROFILE_ORIGIN" 2>/dev/null || true
-  fail "$GUARD_WHY — signing now would sign Xcode out. Unlock it and run this again"
+  FORCED_MINT=0 UDID_CSV=""
+  build_without_account "$GUARD_WHY"
 }
 say "building native app (xcodebuild Release)"
 APP_VERSION="$($JQ -r '.version // empty' "$FRONTEND_DIR/package.json")"
@@ -300,13 +338,25 @@ APP_VERSION="$($JQ -r '.version // empty' "$FRONTEND_DIR/package.json")"
 # a ship can complete.
 BUILD_NUMBER="$(date +%Y%m%d.%H%M)"
 # caffeinate -d: the idle timer must not lock the screen while this signs.
+# Name the device that needs a profile. With a generic destination Xcode picks
+# which device the new profile covers itself, and it kept picking the iPhone
+# while the iPad's copy ran out (2026-12-20). A profile covers one device, so
+# when several are due the first is named and ios-auto-renew.sh, which builds
+# per device, renews the rest on its own runs.
+DESTINATION='generic/platform=iOS'
+if [ -n "${UDID_CSV:-}" ]; then
+  DESTINATION="id=${UDID_CSV%%,*}"
+  case "$UDID_CSV" in *,*) say "several devices need a profile — this build renews ${UDID_CSV%%,*}; the renewal job does the others" ;; esac
+fi
+SIGNING=(-allowProvisioningUpdates)
+[ $WITHOUT_ACCOUNT = 0 ] || SIGNING=(CODE_SIGNING_ALLOWED=NO)
 caffeinate -dis xcodebuild \
   -project "$IOS_PROJ" \
   -scheme App \
   -configuration Release \
-  -destination 'generic/platform=iOS' \
+  -destination "$DESTINATION" \
   -derivedDataPath "$DERIVED_DIR" \
-  -allowProvisioningUpdates \
+  "${SIGNING[@]}" \
   MARKETING_VERSION="$APP_VERSION" \
   CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
   build >>"$LOG" 2>&1 || {
@@ -321,6 +371,20 @@ caffeinate -dis xcodebuild \
   }
 
 [ -d "$APP_PATH" ] || fail "expected artifact missing: $APP_PATH"
+if [ $WITHOUT_ACCOUNT = 1 ]; then
+  # With one device's profile, run out or not; the others get their own copy below.
+  for U in "${DEVICE_UDIDS[@]}"; do
+    PROF="$(best_profile "$BUNDLE_ID" "$U" "$APP_PATH")"
+    [ -z "$PROF" ] || break
+  done
+  sign_unsigned "$APP_PATH" "$PROF" \
+    || fail "could not sign the app without Xcode's account. Unlock the Mac and run this again"
+fi
+# The app's data on the phone lives under its bundle id: another one would install a second, empty app.
+BUILT_ID="$(plutil -extract CFBundleIdentifier raw -o - "$APP_PATH/Info.plist")"
+[ "$BUILT_ID" = "$BUNDLE_ID" ] || fail "app identity: the built app is $BUILT_ID, not $BUNDLE_ID"
+BUILT_NAME="$(plutil -extract CFBundleDisplayName raw -o - "$APP_PATH/Info.plist")"
+[ "$BUILT_NAME" = "$HOME_SCREEN_NAME" ] || fail "app identity: the built app is called '$BUILT_NAME', not '$HOME_SCREEN_NAME'"
 
 # ─── Install + relaunch on each device ───────────────────────────────────────
 # Needs each device on USB or the same Wi-Fi as this Mac. The first wireless
@@ -333,6 +397,8 @@ BUILD_VERSION="$(defaults read "$APP_PATH/Info.plist" CFBundleVersion 2>/dev/nul
 ANY_INSTALLED=0
 RESULTS=()
 [ $NO_INSTALL = 1 ] && { ANY_INSTALLED=1; RESULTS+=("built only, not installed"); }
+[ $NO_INSTALL = 1 ] || keep_shipped "$BUNDLE_ID" "$APP_PATH" || fail "could not keep a copy of the app for its renewals"
+LEFT_TO_JOB=0
 for i in "${!DEVICE_IDS[@]}"; do
   [ $NO_INSTALL = 1 ] && break
   DEVICE_NAME="${DEVICE_NAMES[$i]}"
@@ -341,10 +407,15 @@ for i in "${!DEVICE_IDS[@]}"; do
   # The build carries one profile; a device it does not cover gets its own copy.
   keep_profile "$BUNDLE_ID" "$UDID" "$APP_PATH" || true
   DEVICE_APP="$APP_PATH"
-  if [ "$(good_until "$APP_PATH/embedded.mobileprovision" "$UDID")" = 0 ]; then
+  if [ "$(good_until "$APP_PATH/embedded.mobileprovision" "$UDID")" -le "$(date +%s)" ]; then
     PROF="$(best_profile "$BUNDLE_ID" "$UDID" "$APP_PATH")"
     DEVICE_APP="$TMP_DIR/ios-ship/$UDID/App.app"
     if [ -z "$PROF" ] || [ "$(good_until "$PROF" "$UDID")" -le "$(date +%s)" ]; then
+      if job_covers "$UDID"; then
+        LEFT_TO_JOB=1
+        RESULTS+=("$DEVICE_NAME: WAITS for a new profile — the renewal job gets one and installs this when the Mac is in use")
+        continue
+      fi
       RESULTS+=("$DEVICE_NAME: NOT INSTALLED (Apple's profile does not cover it, and none is kept for it)")
       continue
     elif ! sign_for_device "$APP_PATH" "$PROF" "$DEVICE_APP"; then
@@ -391,11 +462,7 @@ for i in "${!DEVICE_IDS[@]}"; do
     # Tell ios-auto-renew.sh what this device holds now, and drop any older copy
     # it was waiting to install, which would otherwise replace this build.
     EXP_EPOCH="$(good_until "$DEVICE_APP/embedded.mobileprovision" "$UDID")"
-    RENEW_STATE="$HOME/.thinking-space/ios-auto-renew-state.json"
-    RENEW_PREV="$(cat "$RENEW_STATE" 2>/dev/null || echo '{}')"
-    echo "$RENEW_PREV" | $JQ -c --arg b "$BUNDLE_ID" --arg k "device:${DEVICE_UDIDS[$i]}" --arg v "$EXP_EPOCH" \
-      '.[$b] = ((.[$b] // {}) + {($k): $v})' > "$RENEW_STATE.tmp" && mv "$RENEW_STATE.tmp" "$RENEW_STATE"
-    rm -rf "$HOME/.thinking-space/ios-ready/$BUNDLE_ID/${DEVICE_UDIDS[$i]}"
+    record_installed "$BUNDLE_ID" "$UDID" "$DEVICE_APP" || true
     # Best-effort relaunch so the new build is what's on screen. Fails
     # quietly if the device is locked — the install already succeeded.
     if xcrun devicectl device process launch --terminate-existing \
@@ -404,12 +471,18 @@ for i in "${!DEVICE_IDS[@]}"; do
     else
       RESULTS+=("$DEVICE_NAME: installed, good until $(date -r "$EXP_EPOCH" "+%a %b %e") (launch it manually — device likely locked)")
     fi
+  elif ! is_profile_refusal "$INSTALL_OUT" && job_covers "$UDID" \
+    && rm -rf "$READY_DIR/$BUNDLE_ID/$UDID" && mkdir -p "$READY_DIR/$BUNDLE_ID/$UDID" \
+    && ditto "$DEVICE_APP" "$READY_DIR/$BUNDLE_ID/$UDID/App.app"; then
+    LEFT_TO_JOB=1
+    RESULTS+=("$DEVICE_NAME: WAITS — the renewal job installs it when the device can take it. Now: $(classify_install_failure "$INSTALL_OUT")")
   else
     RESULTS+=("$DEVICE_NAME: $(classify_install_failure "$INSTALL_OUT")")
   fi
 done
 
-[ $ANY_INSTALLED = 1 ] || fail "install failed on every device — ${RESULTS[*]}"
+node "$FRONTEND_DIR/scripts/app-identity.cjs" --record >>"$LOG" 2>&1 || true
+[ $ANY_INSTALLED = 1 ] || [ $LEFT_TO_JOB = 1 ] || fail "install failed on every device — ${RESULTS[*]}"
 
 # Profile expiry belongs in the summary. It was invisible until the day it
 # bit, so record what actually got embedded and how long it has left.
@@ -424,7 +497,7 @@ if [ $FORCED_MINT = 1 ]; then
   rm -f "$PROFILE_BACKUP"
 fi
 
-say "✓ shipped v$MARKETING_VERSION build $BUILD_VERSION ($TREE_LABEL)"
+say "✓ $([ $ANY_INSTALLED = 1 ] && echo shipped || echo 'built, not installed yet:') v$MARKETING_VERSION build $BUILD_VERSION ($TREE_LABEL)"
 for r in "${RESULTS[@]}"; do say "  $r"; done
 if [ "$NEW_DAYS" = none ]; then
   say "  profile: expiry unknown"

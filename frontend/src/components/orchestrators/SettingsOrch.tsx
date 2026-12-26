@@ -1,88 +1,67 @@
-import { tellFailureBlock } from '@/services/lego_blocks/units/debugLogBlock'
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { useSelectionColorBlock } from '@/components/lego_blocks/hooks/shared/useSelectionColorBlock'
-import { PrivateSiResearchSettingsBlock } from '@/personal_extension/components/lego_blocks/units/privatePersonalBlock'
+import { useNamedPersonalTabsBlock } from '@/components/lego_blocks/hooks/shared/usePersonalTabNamesBlock'
 import { isSettingsTabHiddenBlock } from '@/services/lego_blocks/units/hiddenSurfacesBlock'
-import { PERSONAL_TABS_BLOCK } from '@/components/lego_blocks/units/personalTabsBlock'
+import { EXAMPLE_TABS_BLOCK, PERSONAL_TABS_BLOCK } from '@/components/lego_blocks/units/personalTabsBlock'
 import { PersonalTabSettingsBlock } from '@/components/lego_blocks/integrations/PersonalTabSettingsBlock'
+import { SettingsExampleTabsSectionBlock } from '@/components/lego_blocks/integrations/SettingsExampleTabsSectionBlock'
 import { cn } from '@/lib/utils'
-import { preloadInlineEditorBlock } from '@/components/lego_blocks/units/ui/InlineEditorBlock'
+import { isElectron } from '@/services/lego_blocks/integrations/fsBlock'
+import { thisDeviceLabelBlock } from '@/services/lego_blocks/units/thisDeviceLabelBlock'
 import { settingsSidebarChromeBlock } from '@/services/lego_blocks/units/settingsSidebarChromeBlock'
-import { useWorkspaceShellBlock } from '@/components/lego_blocks/hooks/useWorkspaceShellBlock'
-import {
-  SETTINGS_PANE_WIDTH_BLOCK,
-  SettingsGroupBlock,
-  SettingsRowBlock,
-  SettingsSectionHeaderBlock,
-} from '@/components/lego_blocks/units/SettingsGroupBlock'
+import { useWorkspaceShellBlock, type WorkspaceShellStateBlock } from '@/components/lego_blocks/hooks/useWorkspaceShellBlock'
+import { PageBarBlock } from '@/components/lego_blocks/units/ui/PageBarBlock'
+import { SettingsSectionHeaderBlock } from '@/components/lego_blocks/units/SettingsGroupBlock'
+import { TabNoticeHostBlock } from '@/components/lego_blocks/units/ui/TabPageBlock'
 import { WorkspaceShellBlock } from '@/components/lego_blocks/integrations/WorkspaceShellBlock'
 import { WorkspaceSidebarBlock } from '@/components/lego_blocks/units/ui/WorkspaceSidebarBlock'
-import { useConfirmDialogBlock } from '@/components/lego_blocks/hooks/useConfirmDialogBlock'
 import { WorkspaceProfilesSettingsBlock } from '@/components/lego_blocks/integrations/WorkspaceProfilesSettingsBlock'
 import { NavRailSettingsBlock } from '@/components/lego_blocks/integrations/NavRailSettingsBlock'
-import { Switch } from '@/components/lego_blocks/units/ui/switch'
-import AiSettingsOrch from '@/components/orchestrators/AiSettingsOrch'
-import { useUserProfileBlock } from '@/components/lego_blocks/hooks/shared/useUserProfileBlock'
+import SettingsAiSectionBlock from '@/components/lego_blocks/integrations/SettingsAiSectionBlock'
+import SettingsAccountsSectionBlock from '@/components/lego_blocks/integrations/SettingsAccountsSectionBlock'
 import { useUIThemeBlock } from '@/components/lego_blocks/units/UIThemeBlock'
-import {
-  readMarkdownEditorSettingsBlock,
-  writeMarkdownEditorSettingsBlock,
-  type MarkdownEditorSettingsBlock,
-} from '@/services/lego_blocks/integrations/markdownEditorSettingsBlock'
+import { readMarkdownEditorSettingsBlock } from '@/services/lego_blocks/integrations/markdownEditorSettingsBlock'
 import {
   type SchedulerSettingsBlock,
 } from '@/services/orchestrators/schedulerSettingsOrch'
-import { isCapacitorNative, isElectron } from '@/services/orchestrators/runtimeOrch'
-import {
-  readVaultUiPreferencesOrch,
-  setShowDailyHighlightsPreferenceOrch,
-  setWebullSimTabEnabledPreferenceOrch,
-  type ExplorerFolderColorPreferenceBlock,
-  type ExplorerIconStyleBlock,
-} from '@/services/orchestrators/vaultUiPreferencesOrch'
-import DeveloperSetupBlock from '@/components/lego_blocks/integrations/DeveloperSetupBlock'
-import { areSampleTabsShownBlock, setSampleTabsShownBlock } from '@/services/lego_blocks/units/sampleTabsSettingBlock'
-import { PERSONAL_TAB_PROBLEMS_BLOCK } from '@/components/lego_blocks/units/personalTabsBlock'
+import { type ExplorerFolderColorPreferenceBlock, type ExplorerIconStyleBlock } from '@/services/orchestrators/vaultUiPreferencesOrch'
 import ProjectsSettingsBlock from '@/components/lego_blocks/integrations/ProjectsSettingsBlock'
-import {
-  getReadingKeepScreenAwake,
-} from '@/services/lego_blocks/units/storageKeyBlock'
-import { readFileActivityIgnoredPaths, writeFileActivityIgnoredPaths } from '@/services/orchestrators/fileActivityOrch'
-import { setFileActivityIgnoredPathsOrch } from '@/services/orchestrators/vaultUiPreferencesOrch'
-import {
-  getCapabilityFeatureFlags,
-  setCapabilityFeatureFlag,
-} from '@/services/lego_blocks/integrations/capabilityFeatureFlagsBlock'
-import {
-  isConsoleWarningsVisible,
-  setConsoleWarningsVisible,
-} from '@/services/lego_blocks/units/consoleNoiseFilterBlock'
-import { SettingsWebSectionBlock } from '@/components/lego_blocks/integrations/SettingsWebSectionBlock'
 import { SettingsRssSectionBlock } from '@/components/lego_blocks/integrations/SettingsRssSectionBlock'
 import { SettingsAboutSectionBlock } from '@/components/lego_blocks/integrations/SettingsAboutSectionBlock'
-import SettingsThemeSectionBlock from '@/components/lego_blocks/integrations/SettingsThemeSectionBlock'
+import type { ComponentType } from 'react'
+import { SettingsFindResultsBlock, SettingsListHeaderBlock } from '@/components/lego_blocks/integrations/SettingsFindBlock'
+import { SETTINGS_CHANGED_OUTSIDE_EVENT_BLOCK } from '@/services/lego_blocks/units/settingsQueueApiBlock'
+import { SettingsTileBlock } from '@/components/lego_blocks/units/SettingsTileBlock'
+import { UI_COLOR_MODE_OPTIONS_BLOCK } from '@/components/lego_blocks/units/UIThemeBlock'
+import { HOME_PAGE_CHOICES_BLOCK } from '@/services/lego_blocks/integrations/homePageSettingBlock'
+import { useHomePageChoiceBlock } from '@/components/lego_blocks/hooks/shared/useHomePageChoiceBlock'
+import {
+  DEFAULT_SETTINGS_PAGE_BLOCK,
+  EXAMPLE_TABS_PAGE_BLOCK,
+  SETTINGS_PAGE_GROUPS_BLOCK,
+  findSettingsPageBlock,
+  lightSettingsRowBlock,
+  searchSettingsBlock,
+  tabAccountsSearchEntryBlock,
+  type SettingsPageGroupBlock,
+  type SettingsPageRefBlock,
+  type SettingsSearchEntryBlock,
+  type SettingsToneBlock,
+} from '@/components/lego_blocks/units/settingsPagesBlock'
+import AiActivityProjectMappingSettingsBlock from '@/components/lego_blocks/integrations/AiActivityProjectMappingSettingsBlock'
+import SettingsAppearanceSectionBlock from '@/components/lego_blocks/integrations/SettingsAppearanceSectionBlock'
+import SettingsWritingSectionBlock from '@/components/lego_blocks/integrations/SettingsWritingSectionBlock'
+import SettingsHomeSectionBlock from '@/components/lego_blocks/integrations/SettingsHomeSectionBlock'
 import SettingsExplorerSectionBlock from '@/components/lego_blocks/integrations/SettingsExplorerSectionBlock'
-import SettingsMoonSceneSectionBlock from '@/components/lego_blocks/integrations/SettingsMoonSceneSectionBlock'
 import SettingsAiActivitySectionBlock from '@/components/lego_blocks/integrations/SettingsAiActivitySectionBlock'
-import SettingsSchedulerSectionBlock from '@/components/lego_blocks/integrations/SettingsSchedulerSectionBlock'
 import SettingsProfileSectionBlock from '@/components/lego_blocks/integrations/SettingsProfileSectionBlock'
-import SettingsGoogleDocsSectionBlock from '@/components/lego_blocks/integrations/SettingsGoogleDocsSectionBlock'
-import SettingsWebullSectionBlock from '@/components/lego_blocks/integrations/SettingsWebullSectionBlock'
-import SettingsCacheSectionBlock from '@/components/lego_blocks/integrations/SettingsCacheSectionBlock'
+import { useAppReportsBlock } from '@/services/lego_blocks/units/appReportsBlock'
+import SettingsAdvancedSectionBlock from '@/components/lego_blocks/integrations/SettingsAdvancedSectionBlock'
 import SettingsVaultSectionBlock from '@/components/lego_blocks/integrations/SettingsVaultSectionBlock'
-import { useWebullSettingsBlock } from '@/components/lego_blocks/hooks/shared/useWebullSettingsBlock'
-import { useGoogleDocsSettingsBlock } from '@/components/lego_blocks/hooks/shared/useGoogleDocsSettingsBlock'
-import { useMoonSceneSettingsBlock } from '@/components/lego_blocks/hooks/shared/useMoonSceneSettingsBlock'
-import { useProfileSettingsBlock } from '@/components/lego_blocks/hooks/shared/useProfileSettingsBlock'
-import { useCacheSettingsBlock } from '@/components/lego_blocks/hooks/shared/useCacheSettingsBlock'
-import { useExplorerColorSettingsBlock } from '@/components/lego_blocks/hooks/shared/useExplorerColorSettingsBlock'
-import { useSchedulerSettingsBlock } from '@/components/lego_blocks/hooks/shared/useSchedulerSettingsBlock'
 
-// 'activity' is no longer a tab — it folded into 'ai_activity' — but it stays
-// here as the busyAction key for saving the file-activity paths.
-export type SettingsTabId = 'si_research' | 'workspace_profiles' | 'navigation' | 'theme' | 'explorer' | 'moon_scene' | 'activity' | 'ai_activity' | 'scheduler' | 'ai' | 'web_bookmarks' | 'google_docs_sheets' | 'webull' | 'rss' | 'cache' | 'vault' | 'about' | 'developer' | 'projects'
-export type SettingsTabWithProfileId = SettingsTabId | 'profile' | `tab:${string}`
-
+// Which page's work is busy (a save in flight). Not page ids: the keys predate the
+// 2026-12-22 regrouping and are only compared with each other.
 interface SettingsOrchProps {
   explorerIconStyle: ExplorerIconStyleBlock
   onExplorerIconStyleChange: (nextStyle: ExplorerIconStyleBlock) => void
@@ -93,92 +72,88 @@ interface SettingsOrchProps {
   schedulerSettings: SchedulerSettingsBlock
   onSchedulerSettingsChange: (nextSettings: SchedulerSettingsBlock) => Promise<void> | void
   onRequestVaultSwitch: () => void
-  initialTab?: SettingsTabWithProfileId
-  webullTabLabel?: string
-  webullTabIconText?: string
-  onWebullTabPreferencesChange?: (label: string, iconText: string) => Promise<void> | void
+  initialTab?: SettingsPageRefBlock
+  /** The link named a page (`?tab=`): on the iPhone it opens that page instead of the list. */
+  openInitialTab?: boolean
 }
 
+interface SidebarGroup { heading: string; items: Array<{ id: SettingsPageRefBlock; label: string; icon?: ComponentType<{ className?: string }>; tone?: SettingsToneBlock }> }
 
-
-
-
-
-const TAB_GROUPS: Array<{ heading: string; items: Array<{ id: SettingsTabWithProfileId; label: string }> }> = [
-  {
-    heading: 'Workspace',
-    items: [
-      { id: 'profile', label: 'Profile' },
-      { id: 'projects', label: 'Projects' },
-      { id: 'vault', label: 'Select Thinking Space' },
-      { id: 'workspace_profiles', label: 'Thinking Space Profiles' },
-    ],
-  },
-  {
-    heading: 'Appearance',
-    items: [
-      { id: 'theme', label: 'Theme' },
-      { id: 'navigation', label: 'Navigation' },
-      { id: 'explorer', label: 'Explorer' },
-      { id: 'moon_scene', label: 'Moon Scene' },
-    ],
-  },
-  {
-    heading: 'Productivity',
-    items: [
-      { id: 'ai_activity', label: 'Activity' },
-      { id: 'scheduler', label: 'Scheduler' },
-    ],
-  },
-  {
-    heading: 'AI',
-    items: [
-      { id: 'ai', label: 'AI' },
-    ],
-  },
-  {
-    heading: 'Content',
-    items: [
-      { id: 'web_bookmarks', label: 'Web' },
-      { id: 'google_docs_sheets', label: 'Google Docs and Sheets' },
-      { id: 'rss', label: 'RSS Feeds' },
-    ],
-  },
-  {
-    heading: 'Integrations',
-    items: [
-      { id: 'webull', label: 'Webull' },
-      ...(PrivateSiResearchSettingsBlock ? [{ id: 'si_research' as const, label: 'si-research' }] : []),
-    ],
-  },
-  // A personal tab's own page, when its tab.tsx gives `settings` (personalTabManifestBlock)
+// The look, the work and AI, then every tab of one's own (each personal tab: its folders, and its
+// own page when its tab.tsx gives `settings`), then this device.
+const TAB_GROUPS: SidebarGroup[] = [
+  ...SETTINGS_PAGE_GROUPS_BLOCK.slice(0, -1).map(toSidebarGroup),
   {
     heading: 'Your tabs',
-    items: PERSONAL_TABS_BLOCK.filter(tab => tab.settings).map(tab => ({ id: `tab:${tab.id}` as const, label: tab.label })),
-  },
-  {
-    heading: 'System',
     items: [
-      { id: 'cache', label: 'Index & Cache' },
-      { id: 'about', label: 'About' },
-      { id: 'developer', label: 'Developer' },
+      ...PERSONAL_TABS_BLOCK.map(tab => ({ id: `tab:${tab.id}` as const, label: tab.label, icon: tab.icon, tone: 'teal' as const })),
+      ...(EXAMPLE_TABS_BLOCK.length ? [EXAMPLE_TABS_PAGE_BLOCK] : []),
     ],
   },
+  toSidebarGroup(SETTINGS_PAGE_GROUPS_BLOCK[SETTINGS_PAGE_GROUPS_BLOCK.length - 1]),
 ]
 
-// The static web build leaves out tabs for features it cannot run (see
-// staticWebBuildBlock); a heading with nothing left goes too.
-const VISIBLE_TAB_GROUPS = TAB_GROUPS
-  .map(group => ({ ...group, items: group.items.filter(item => !isSettingsTabHiddenBlock(item.id)) }))
-  .filter(group => group.items.length > 0)
-
-/** A tab the static web build leaves out falls back to the default one. */
-function visibleSettingsTab(tabId: SettingsTabWithProfileId): SettingsTabWithProfileId {
-  if (tabId.startsWith('tab:')) return PERSONAL_TABS_BLOCK.some(tab => `tab:${tab.id}` === tabId && tab.settings) ? tabId : 'theme'
-  return isSettingsTabHiddenBlock(tabId) ? 'theme' : tabId
+function toSidebarGroup(group: SettingsPageGroupBlock): SidebarGroup {
+  // "This Mac", "This iPhone": the last group is about the device in your hands.
+  return { heading: group.heading === 'This device' ? thisDeviceLabelBlock() : group.heading, items: group.pages.map(page => ({ id: page.id, label: page.label, icon: page.icon, tone: page.tone })) }
 }
 
+// The static web build leaves out pages for features it cannot run (see
+// staticWebBuildBlock); a heading with nothing left goes too.
+const VISIBLE_TAB_GROUPS = TAB_GROUPS
+  .map(group => ({ ...group, items: group.items.filter(item => !isSettingsTabHiddenBlock(item.id) && (item.id !== 'space_profiles' || isElectron())) }))
+  .filter(group => group.items.length > 0)
 
+/** Each personal tab's page is found by its name and what it is for. */
+const TAB_SEARCH_ENTRIES: SettingsSearchEntryBlock[] = [
+  ...PERSONAL_TABS_BLOCK.flatMap(tab => [
+    { page: `tab:${tab.id}` as const, label: tab.label, words: `${tab.description ?? ''} name icon rename folders fetch sync background closed` },
+    ...(tab.settingsRows ?? []).map(row => ({ page: `tab:${tab.id}` as const, ...row })),
+  ]),
+  ...tabAccountsSearchEntryBlock(PERSONAL_TABS_BLOCK),
+  ...EXAMPLE_TABS_BLOCK.map(tab => ({ page: 'example_tabs' as const, label: tab.label, words: `example sample try tab ${tab.example?.who ?? ''}` })),
+]
+
+const PAGE_LABELS = new Map<string, string>([['profile', 'About you'], ...VISIBLE_TAB_GROUPS.flatMap(group => group.items.map(item => [item.id, item.label] as [string, string]))])
+
+/** A page this build leaves out, or a tab that is not here, falls back to the default page. */
+function visibleSettingsTab(tabId: SettingsPageRefBlock): SettingsPageRefBlock {
+  if (tabId.startsWith('tab:')) return PERSONAL_TABS_BLOCK.some(tab => `tab:${tab.id}` === tabId) ? tabId : DEFAULT_SETTINGS_PAGE_BLOCK
+  return isSettingsTabHiddenBlock(tabId) ? DEFAULT_SETTINGS_PAGE_BLOCK : tabId
+}
+
+/** What a page is set to, beside it on the phone's list, so the list says something before it is opened. */
+function pageValue(page: SettingsPageRefBlock, now: { colorModeId: string; homePageChoice: string; explorerIconStyle: string; unread: number }): string | undefined {
+  if (page === 'appearance') return UI_COLOR_MODE_OPTIONS_BLOCK.find(option => option.id === now.colorModeId)?.label
+  if (page === 'writing') return ({ sans: 'Sans', serif: 'Serif', mono: 'Mono' } as const)[readMarkdownEditorSettingsBlock().documentFontFamily]
+  if (page === 'home') return HOME_PAGE_CHOICES_BLOCK.find(option => option.id === now.homePageChoice)?.label
+  if (page === 'folder' && now.unread > 0) return `${now.unread} not read`
+  if (page === 'explorer') return now.explorerIconStyle === 'filled' ? 'Filled' : 'Outline'
+  return undefined
+}
+
+/** A link that names a page (Open Connections, a Feed's settings button) opens it; on the iPhone that pushes the page rather than leaving the list on screen. */
+function useLinkedPageBlock({ initialTab, openInitialTab, shell, activeTab, setActiveTab }: {
+  initialTab: SettingsPageRefBlock
+  openInitialTab: boolean
+  shell: WorkspaceShellStateBlock
+  activeTab: SettingsPageRefBlock
+  setActiveTab: (page: SettingsPageRefBlock) => void
+}) {
+  const navigate = useNavigate()
+  useEffect(() => {
+    const page = visibleSettingsTab(initialTab)
+    if (!openInitialTab) return setActiveTab(page)
+    // Come back to by the step below: the page is there already
+    if (page === activeTab && !shell.phoneListMode) return
+    // From a link in another page: Back leads to that one, and its address with it, so the link works again
+    shell.select(() => setActiveTab(page), () => {
+      setActiveTab(activeTab)
+      navigate(`/settings?tab=${encodeURIComponent(activeTab)}`)
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the link changes, not when the shell does
+  }, [initialTab, openInitialTab])
+}
 
 export default function SettingsOrch({
   explorerIconStyle,
@@ -190,47 +165,12 @@ export default function SettingsOrch({
   schedulerSettings,
   onSchedulerSettingsChange,
   onRequestVaultSwitch,
-  initialTab = 'theme',
-  webullTabLabel: webullTabLabelProp = 'Webull',
-  webullTabIconText: webullTabIconTextProp = '',
-  onWebullTabPreferencesChange,
+  initialTab = DEFAULT_SETTINGS_PAGE_BLOCK,
+  openInitialTab = false,
 }: SettingsOrchProps) {
   const selectionColor = useSelectionColorBlock(explorerSelectedColor)
-  const { profile, loading: profileLoading, saveProfile, reloadProfile } = useUserProfileBlock()
   const { colorModeId, setColorModeId, themeId, setThemeId } = useUIThemeBlock()
-  const [activeTab, setActiveTab] = useState<SettingsTabWithProfileId>(() => visibleSettingsTab(initialTab))
-  const [markdownEditorSettings, setMarkdownEditorSettings] = useState<MarkdownEditorSettingsBlock>(
-    () => readMarkdownEditorSettingsBlock(),
-  )
-  const [readingKeepScreenAwake, setReadingKeepScreenAwakeState] = useState(getReadingKeepScreenAwake)
-  const [showDailyHighlights, setShowDailyHighlights] = useState(false)
-  const [webullSimTabEnabled, setWebullSimTabEnabled] = useState(false)
-  const updateShowDailyHighlights = (next: boolean) => {
-    setShowDailyHighlights(next)
-    void setShowDailyHighlightsPreferenceOrch(next).catch(err => tellFailureBlock('The daily tiles setting could not be saved. It may be back to the old choice after a restart.', err, 'Settings'))
-  }
-  const updateWebullSimTabEnabled = (next: boolean) => {
-    setWebullSimTabEnabled(next)
-    void setWebullSimTabEnabledPreferenceOrch(next).catch(err => tellFailureBlock('The simulator tab setting could not be saved. It may be back to the old choice after a restart.', err, 'Settings'))
-  }
-
-  const [busyAction, setBusyAction] = useState<SettingsTabId | null>(null)
-  useEffect(() => { if (activeTab === 'profile') preloadInlineEditorBlock() }, [activeTab])
-  const [message, setMessage] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [activityIgnoredPaths, setActivityIgnoredPaths] = useState<string[]>(() => readFileActivityIgnoredPaths())
-  const [activityNewPathInput, setActivityNewPathInput] = useState('')
-  const [activityDirty, setActivityDirty] = useState(false)
-  const [yamlFieldsAutoHealEnabled, setYamlFieldsAutoHealEnabled] = useState(
-    () => getCapabilityFeatureFlags().yaml_fields_auto_heal_enabled,
-  )
-  // What the rail shows now was decided when the app loaded; a change waits for a reload.
-  const [sampleTabsShown, setSampleTabsShownState] = useState(() => areSampleTabsShownBlock())
-  const [sampleTabsShownAtLoad] = useState(sampleTabsShown)
-  const [consoleWarningsVisible, setConsoleWarningsVisibleState] = useState(
-    () => isConsoleWarningsVisible(),
-  )
-  const { confirm, confirmDialog } = useConfirmDialogBlock()
+  const [activeTab, setActiveTab] = useState<SettingsPageRefBlock>(() => visibleSettingsTab(initialTab))
   // The page's frame (the folded sidebar, the top bar's button, the iPad's
   // edge swipe, and the iPhone's list-then-section push) is the shared one.
   // The section list is the page on an iPhone; tapping a section pushes into it.
@@ -241,97 +181,58 @@ export default function SettingsOrch({
     collapsedStorageKey: 'settings_sidebar_collapsed',
   })
   const { phoneListMode, phoneDetailMode } = shell
-  const selectTab = useCallback((tabId: SettingsTabWithProfileId) => {
+  // Search: what is typed, what it finds, and the row a chosen result lights on its page.
+  const [query, setQuery] = useState('')
+  const [rowToLight, setRowToLight] = useState<string | null>(null)
+  const results = useMemo(
+    () => searchSettingsBlock(query, TAB_SEARCH_ENTRIES).filter(entry => PAGE_LABELS.has(entry.page)),
+    [query],
+  )
+  const searching = query.trim().length > 0
+  const [outsideChanges, setOutsideChanges] = useState(0)
+  useEffect(() => {
+    const again = () => setOutsideChanges(count => count + 1)
+    window.addEventListener(SETTINGS_CHANGED_OUTSIDE_EVENT_BLOCK, again)
+    return () => window.removeEventListener(SETTINGS_CHANGED_OUTSIDE_EVENT_BLOCK, again)
+  }, [])
+  const resultCountByPage = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const entry of results) counts.set(entry.page, (counts.get(entry.page) ?? 0) + 1)
+    return counts
+  }, [results])
+  const homePageChoice = useHomePageChoiceBlock()
+  // A personal tab can be renamed by its owner; the sidebar shows the name it has now.
+  const namedTabs = useNamedPersonalTabsBlock()
+  const tabNames = new Map<string, string>(namedTabs.map(tab => [`tab:${tab.id}`, tab.label]))
+  const selectTab = useCallback((tabId: SettingsPageRefBlock) => {
     shell.select(() => setActiveTab(tabId))
   }, [shell])
-
-  const handleActivityAddPath = useCallback(() => {
-    const trimmed = activityNewPathInput.trim()
-    if (!trimmed || activityIgnoredPaths.includes(trimmed)) return
-    setActivityIgnoredPaths(prev => [...prev, trimmed])
-    setActivityNewPathInput('')
-    setActivityDirty(true)
-  }, [activityNewPathInput, activityIgnoredPaths])
-
-  const handleActivityRemovePath = useCallback((path: string) => {
-    setActivityIgnoredPaths(prev => prev.filter(p => p !== path))
-    setActivityDirty(true)
-  }, [])
-
-  const handleActivitySave = useCallback(async () => {
-    setBusyAction('activity')
-    writeFileActivityIgnoredPaths(activityIgnoredPaths)
-    // Persist to vault for cross-device sync
-    await setFileActivityIgnoredPathsOrch(activityIgnoredPaths)
-    setActivityDirty(false)
-    setBusyAction(null)
-  }, [activityIgnoredPaths])
-
-  const runtimeLabel = useMemo(() => {
-    if (isElectron()) return 'desktop'
-    if (isCapacitorNative()) return 'mobile'
-    return 'web'
-  }, [])
-  const { schedulerSettingsDraft, schedulerDirty, schedulerNewTimeByTaskId, setSchedulerNewTimeByTaskId, schedulerActionOptionById, schedulerNextRunByTaskId, onUpdateScheduledTask, onAddScheduledTime, onRemoveScheduledTime, onResetSchedulerSettings, onSaveSchedulerSettings } = useSchedulerSettingsBlock({ onSchedulerSettingsChange, schedulerSettings, setBusyAction, setError, setMessage })
-  const { explorerFolderColorRulesDraft, explorerRulesDirty, onAddExplorerColorRule, onUpdateExplorerColorRule, onRemoveExplorerColorRule, onResetExplorerColorRules, onLoadLegacyExplorerColorRules, onSaveExplorerColorRules } = useExplorerColorSettingsBlock({ explorerFolderColorRules, onExplorerFolderColorRulesChange, setBusyAction, setError, setMessage })
-  const { busyGpuCache, busyUuidBackfill, onClearCache, onClearGpuCache, onBackfillUuids } = useCacheSettingsBlock({ confirm, setBusyAction, setError, setMessage })
-  const { profileNameInput, setProfileNameInput, profileSymbolInput, setProfileSymbolInput, profileMemoriesInput, setProfileMemoriesInput, profileMemoriesEditorRef, profileDirty, setProfileDirty, busyProfileSave, onSaveProfile, onReloadProfile } = useProfileSettingsBlock({ profile, reloadProfile, saveProfile, setError, setMessage })
-  const { setMoonSceneMessagesSaved, moonSceneMessagesDraft, setMoonSceneMessagesDraft, moonSceneMessagesDirty, moonSceneIdleAnimationsEnabled, setMoonSceneIdleAnimationsEnabled, updateMoonSceneIdleAnimationsEnabled, onAddMoonSceneMessage, onUpdateMoonSceneMessage, onRemoveMoonSceneMessage, onResetMoonSceneMessages, onSaveMoonSceneMessages } = useMoonSceneSettingsBlock({ setBusyAction, setError, setMessage })
+  const openResult = useCallback((entry: SettingsSearchEntryBlock) => {
+    setQuery('')
+    setRowToLight(entry.label)
+    selectTab(entry.page)
+  }, [selectTab])
+  // On the phone the list is the search's answer: a page opened from it lights its first match.
+  const firstResultOn = (page: string) => results.find(entry => entry.page === page)
   useEffect(() => {
-    let cancelled = false
-    void readVaultUiPreferencesOrch()
-      .then(prefs => {
-        if (cancelled) return
-        setShowDailyHighlights(prefs.showDailyHighlights)
-        setMoonSceneMessagesSaved(prefs.moonSceneMessages)
-        setMoonSceneMessagesDraft(prefs.moonSceneMessages)
-        setMoonSceneIdleAnimationsEnabled(prefs.moonSceneIdleAnimationsEnabled)
-        setWebullSimTabEnabled(prefs.webullSimTabEnabled)
-      })
-      .catch(() => {
-        /* leave default */
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [setMoonSceneIdleAnimationsEnabled, setMoonSceneMessagesDraft, setMoonSceneMessagesSaved])
-  const { googleOauthClientIdInput, setGoogleOauthClientIdInput, googleDriveConnected, googleDriveAuthBusy, onSaveGoogleOauthClientId, onConnectGoogleDrive, onDisconnectGoogleDrive } = useGoogleDocsSettingsBlock({ setError, setMessage })
-  const { webullExecutionFolderPathInput, setWebullExecutionFolderPathInput, webullSavedExecutionFolderPath, webullAppKeyInput, setWebullAppKeyInput, webullAppSecretInput, setWebullAppSecretInput, webullCredentialsConfigured, webullAppKeyHint, webullSecureStorageAvailable, webullTabLabelInput, setWebullTabLabelInput, webullTabIconTextInput, setWebullTabIconTextInput, webullCredentialEditingSupported, onSaveWebullTabPreferences, onSaveWebullSettings, onSaveWebullCredentials, onClearWebullCredentials } = useWebullSettingsBlock({ activeTab, onWebullTabPreferencesChange, setBusyAction, setError, setMessage, webullTabIconTextProp, webullTabLabelProp })
+    if (!rowToLight) return
+    // The page draws its rows after it opens (some load first): look a moment later.
+    const timer = window.setTimeout(() => {
+      lightSettingsRowBlock(document, rowToLight)
+      setRowToLight(null)
+    }, 350)
+    return () => window.clearTimeout(timer)
+  }, [rowToLight, activeTab])
 
-  useEffect(() => {
-    setActiveTab(visibleSettingsTab(initialTab))
-  }, [initialTab])
+  useLinkedPageBlock({ initialTab, openInitialTab, shell, activeTab, setActiveTab })
 
 
 
+  const { unreadFiles } = useAppReportsBlock()
+  const phoneValueOf = (page: SettingsPageRefBlock) => (phoneListMode ? pageValue(page, { colorModeId, homePageChoice, explorerIconStyle, unread: unreadFiles.length }) : undefined)
 
-
-
-
-
-
-  const onSwitchVault = async () => {
-    const confirmed = await confirm({
-      title: 'Choose another Thinking Space folder?',
-      description: 'The app reloads after you pick one.',
-      confirmLabel: 'Choose folder',
-    })
-    if (!confirmed) return
-    setError(null)
-    setMessage('Opening Thinking Space selector...')
-    onRequestVaultSwitch()
-  }
-
-  const updateMarkdownEditorSettings = (nextSettings: MarkdownEditorSettingsBlock) => {
-    setMarkdownEditorSettings(nextSettings)
-    writeMarkdownEditorSettingsBlock(nextSettings)
-  }
-
-
-
-
-
-
+  // Tabs draw their own title; every other page's comes from the page list.
+  const header = findSettingsPageBlock(activeTab)
 
   return (
     <WorkspaceShellBlock
@@ -340,293 +241,103 @@ export default function SettingsOrch({
         <WorkspaceSidebarBlock
           title="Settings"
           phoneListMode={phoneListMode}
-          sections={VISIBLE_TAB_GROUPS.map(group => ({
-            id: group.heading,
-            label: group.heading,
-            items: group.items.map(tab => ({
-              id: tab.id,
-              label: tab.label,
-              active: activeTab === tab.id,
-              onSelect: () => selectTab(tab.id),
-            })),
-          }))}
+          header={(
+            <SettingsListHeaderBlock
+              query={query}
+              onQueryChange={setQuery}
+              profileActive={activeTab === 'profile' && !searching}
+              onOpenProfile={() => selectTab('profile')}
+              phone={phoneListMode}
+            />
+          )}
+          sections={VISIBLE_TAB_GROUPS
+            .map(group => ({ ...group, items: searching ? group.items.filter(item => resultCountByPage.has(item.id)) : group.items }))
+            .filter(group => group.items.length > 0)
+            .map(group => ({
+              id: group.heading,
+              label: group.heading,
+              items: group.items.map(tab => {
+                const count = resultCountByPage.get(tab.id)
+                const value = searching ? undefined : phoneValueOf(tab.id)
+                return {
+                  id: tab.id,
+                  label: tab.id.startsWith('tab:') ? tabNames.get(tab.id) ?? tab.label : tab.label,
+                  icon: tab.icon,
+                  phoneLeading: tab.icon && tab.tone ? <SettingsTileBlock icon={tab.icon} tone={tab.tone} /> : undefined,
+                  trailing: count ? <span className="tabular-nums">{count}</span> : undefined,
+                  phoneTrailing: count ? <span className="tabular-nums">{count}</span> : value,
+                  active: !searching && activeTab === tab.id,
+                  onSelect: () => {
+                    const first = searching ? firstResultOn(tab.id) : undefined
+                    if (first) openResult(first)
+                    else selectTab(tab.id)
+                  },
+                }
+              }),
+            }))}
         />
       )}
+      paneGround=""
       paneClassName={cn(
-        'space-y-4 px-4 py-6 lg:px-6 overscroll-contain',
+        'px-4 py-6 lg:px-6 overscroll-contain',
         // The native dock floats over the web view; the last row needs room to scroll clear of it.
         phoneDetailMode && 'pb-[calc(var(--ltm-safe-bottom,0px)+5.5rem)]',
       )}
     >
-      {confirmDialog}
-      {activeTab === 'theme' && (
-        <SettingsThemeSectionBlock
+      {/* Where a list's "saved, Undo" notice shows. */}
+      <TabNoticeHostBlock />
+      {searching && (
+        <SettingsFindResultsBlock query={query} results={results} pageLabelOf={page => PAGE_LABELS.get(page) ?? page} onOpen={openResult} />
+      )}
+      {!searching && (
+      // Drawn anew when an agent changed a setting: a page holds what it read, and would save it back.
+      <PageBarBlock key={outsideChanges} title={header?.label ?? 'Settings'} ground={phoneDetailMode ? 'bg-background' : 'bg-ground'}>
+      <div className="space-y-6">
+      {header && <SettingsSectionHeaderBlock title={header.label} description={header.description} scope={header.device ? 'device' : undefined} />}
+      {activeTab === 'appearance' && (
+        <SettingsAppearanceSectionBlock
           colorModeId={colorModeId}
-          markdownEditorSettings={markdownEditorSettings}
-          readingKeepScreenAwake={readingKeepScreenAwake}
+          explorerSelectedColor={explorerSelectedColor}
+          onExplorerSelectedColorChange={onExplorerSelectedColorChange}
+          selectionColor={selectionColor}
           setColorModeId={setColorModeId}
-          setReadingKeepScreenAwakeState={setReadingKeepScreenAwakeState}
           setThemeId={setThemeId}
-                  showDailyHighlights={showDailyHighlights}
           themeId={themeId}
-          updateMarkdownEditorSettings={updateMarkdownEditorSettings}
-          updateShowDailyHighlights={updateShowDailyHighlights}
         />
       )}
-
+      {activeTab === 'writing' && <SettingsWritingSectionBlock />}
+      {activeTab === 'home' && <SettingsHomeSectionBlock />}
       {activeTab === 'explorer' && (
         <SettingsExplorerSectionBlock
-          busyAction={busyAction}
-          explorerFolderColorRulesDraft={explorerFolderColorRulesDraft}
+          explorerFolderColorRules={explorerFolderColorRules}
           explorerIconStyle={explorerIconStyle}
-          explorerRulesDirty={explorerRulesDirty}
-          explorerSelectedColor={explorerSelectedColor}
-          onAddExplorerColorRule={onAddExplorerColorRule}
+          onExplorerFolderColorRulesChange={onExplorerFolderColorRulesChange}
           onExplorerIconStyleChange={onExplorerIconStyleChange}
-          onExplorerSelectedColorChange={onExplorerSelectedColorChange}
-          onLoadLegacyExplorerColorRules={onLoadLegacyExplorerColorRules}
-          onRemoveExplorerColorRule={onRemoveExplorerColorRule}
-          onResetExplorerColorRules={onResetExplorerColorRules}
-          onSaveExplorerColorRules={onSaveExplorerColorRules}
-          onUpdateExplorerColorRule={onUpdateExplorerColorRule}
-          selectionColor={selectionColor}
         />
       )}
-
-      {activeTab === 'moon_scene' && (
-        <SettingsMoonSceneSectionBlock
-          busyAction={busyAction}
-                  moonSceneIdleAnimationsEnabled={moonSceneIdleAnimationsEnabled}
-          moonSceneMessagesDirty={moonSceneMessagesDirty}
-          moonSceneMessagesDraft={moonSceneMessagesDraft}
-          onAddMoonSceneMessage={onAddMoonSceneMessage}
-          onRemoveMoonSceneMessage={onRemoveMoonSceneMessage}
-          onResetMoonSceneMessages={onResetMoonSceneMessages}
-          onSaveMoonSceneMessages={onSaveMoonSceneMessages}
-          onUpdateMoonSceneMessage={onUpdateMoonSceneMessage}
-          updateMoonSceneIdleAnimationsEnabled={updateMoonSceneIdleAnimationsEnabled}
-        />
-      )}
-
-      {activeTab === 'ai_activity' && (
-        <SettingsAiActivitySectionBlock
-          activityDirty={activityDirty}
-          activityIgnoredPaths={activityIgnoredPaths}
-          activityNewPathInput={activityNewPathInput}
-          busyAction={busyAction}
-          handleActivityAddPath={handleActivityAddPath}
-          handleActivityRemovePath={handleActivityRemovePath}
-          handleActivitySave={handleActivitySave}
-          setActivityNewPathInput={setActivityNewPathInput}
-        />
-      )}
-
-      {activeTab === 'scheduler' && (
-        <SettingsSchedulerSectionBlock
-          busyAction={busyAction}
-          onAddScheduledTime={onAddScheduledTime}
-          onRemoveScheduledTime={onRemoveScheduledTime}
-          onResetSchedulerSettings={onResetSchedulerSettings}
-          onSaveSchedulerSettings={onSaveSchedulerSettings}
-          onUpdateScheduledTask={onUpdateScheduledTask}
-          runtimeLabel={runtimeLabel}
-          schedulerActionOptionById={schedulerActionOptionById}
-          schedulerDirty={schedulerDirty}
-          schedulerNewTimeByTaskId={schedulerNewTimeByTaskId}
-          schedulerNextRunByTaskId={schedulerNextRunByTaskId}
-          schedulerSettingsDraft={schedulerSettingsDraft}
-          setSchedulerNewTimeByTaskId={setSchedulerNewTimeByTaskId}
-        />
-      )}
-
-      {activeTab === 'profile' && (
-        <SettingsProfileSectionBlock
-          busyProfileSave={busyProfileSave}
-          onReloadProfile={onReloadProfile}
-          onSaveProfile={onSaveProfile}
-                  profileDirty={profileDirty}
-          profileLoading={profileLoading}
-          profileMemoriesEditorRef={profileMemoriesEditorRef}
-          profileMemoriesInput={profileMemoriesInput}
-          profileNameInput={profileNameInput}
-          profileSymbolInput={profileSymbolInput}
-          setProfileDirty={setProfileDirty}
-          setProfileMemoriesInput={setProfileMemoriesInput}
-          setProfileNameInput={setProfileNameInput}
-          setProfileSymbolInput={setProfileSymbolInput}
-        />
-      )}
-
-      {activeTab === 'ai' && (
-        <AiSettingsOrch />
-      )}
-
-      {activeTab === 'web_bookmarks' && <SettingsWebSectionBlock />}
-
-      {activeTab === 'google_docs_sheets' && (
-        <SettingsGoogleDocsSectionBlock
-          googleDriveAuthBusy={googleDriveAuthBusy}
-          googleDriveConnected={googleDriveConnected}
-          googleOauthClientIdInput={googleOauthClientIdInput}
-          onConnectGoogleDrive={onConnectGoogleDrive}
-          onDisconnectGoogleDrive={onDisconnectGoogleDrive}
-          onSaveGoogleOauthClientId={onSaveGoogleOauthClientId}
-          setGoogleOauthClientIdInput={setGoogleOauthClientIdInput}
-        />
-      )}
-
-      {activeTab === 'webull' && (
-        <SettingsWebullSectionBlock
-          webullTabLabelProp={webullTabLabelProp}
-          webullTabIconTextProp={webullTabIconTextProp}
-          busyAction={busyAction}
-          onClearWebullCredentials={onClearWebullCredentials}
-          onSaveWebullCredentials={onSaveWebullCredentials}
-          onSaveWebullSettings={onSaveWebullSettings}
-          onSaveWebullTabPreferences={onSaveWebullTabPreferences}
-          setWebullAppKeyInput={setWebullAppKeyInput}
-          setWebullAppSecretInput={setWebullAppSecretInput}
-          setWebullExecutionFolderPathInput={setWebullExecutionFolderPathInput}
-          setWebullTabIconTextInput={setWebullTabIconTextInput}
-          setWebullTabLabelInput={setWebullTabLabelInput}
-          updateWebullSimTabEnabled={updateWebullSimTabEnabled}
-          webullAppKeyHint={webullAppKeyHint}
-          webullAppKeyInput={webullAppKeyInput}
-          webullAppSecretInput={webullAppSecretInput}
-          webullCredentialEditingSupported={webullCredentialEditingSupported}
-          webullCredentialsConfigured={webullCredentialsConfigured}
-          webullExecutionFolderPathInput={webullExecutionFolderPathInput}
-          webullSavedExecutionFolderPath={webullSavedExecutionFolderPath}
-          webullSecureStorageAvailable={webullSecureStorageAvailable}
-          webullSimTabEnabled={webullSimTabEnabled}
-          webullTabIconTextInput={webullTabIconTextInput}
-          webullTabLabelInput={webullTabLabelInput}
-        />
-      )}
-
+      {activeTab === 'ai_activity' && <SettingsAiActivitySectionBlock />}
+      {activeTab === 'profile' && <SettingsProfileSectionBlock />}
+      {activeTab === 'ai' && <SettingsAiSectionBlock />}
+      {activeTab === 'accounts' && <SettingsAccountsSectionBlock />}
       {activeTab.startsWith('tab:') && <PersonalTabSettingsBlock tabId={activeTab.slice(4)} />}
 
-      {activeTab === 'si_research' && PrivateSiResearchSettingsBlock && (
-        <Suspense fallback={null}><PrivateSiResearchSettingsBlock /></Suspense>
-      )}
-
-      {activeTab === 'rss' && (
-        <SettingsRssSectionBlock />
-      )}
-
-      {activeTab === 'cache' && (
-        <SettingsCacheSectionBlock
-          busyAction={busyAction}
-          busyGpuCache={busyGpuCache}
-          busyUuidBackfill={busyUuidBackfill}
-          onBackfillUuids={onBackfillUuids}
-          onClearCache={onClearCache}
-          onClearGpuCache={onClearGpuCache}
-        />
-      )}
-
-      {activeTab === 'projects' && <ProjectsSettingsBlock />}
-
-      {activeTab === 'vault' && (
-        <SettingsVaultSectionBlock
-          onSwitchVault={onSwitchVault}
-          runtimeLabel={runtimeLabel}
-        />
-      )}
-
-      {activeTab === 'workspace_profiles' && <WorkspaceProfilesSettingsBlock />}
-
-      {activeTab === 'navigation' && <NavRailSettingsBlock webullLabel={webullTabLabelInput} />}
-
-      {activeTab === 'about' && <SettingsAboutSectionBlock />}
-
-      {activeTab === 'developer' && (
+      {activeTab === 'rss' && <SettingsRssSectionBlock />}
+      {activeTab === 'projects' && (
         <>
-          <SettingsSectionHeaderBlock
-            title="Developer"
-            description="Modify Thinking Space with AI assistance — see changes live, then build a permanent version."
-          />
-
-          <SettingsGroupBlock heading="Flags">
-            <SettingsRowBlock
-              as="label"
-              label="Auto-heal YAML fields during sync"
-              description="Repairs known YAML field shapes and appends missing generated wiki_links on touched notes."
-              control={(
-                <Switch
-                  checked={yamlFieldsAutoHealEnabled}
-                  onCheckedChange={(checked) => {
-                    setCapabilityFeatureFlag('yaml_fields_auto_heal_enabled', checked)
-                    setYamlFieldsAutoHealEnabled(checked)
-                  }}
-                  aria-label="Auto-heal YAML fields during sync"
-                />
-              )}
-            />
-            <SettingsRowBlock
-              as="label"
-              label="Show console warnings"
-              description="When off, low-priority console.log/info/warn/debug messages are suppressed in DevTools. Errors are always shown."
-              control={(
-                <Switch
-                  checked={consoleWarningsVisible}
-                  onCheckedChange={(checked) => {
-                    setConsoleWarningsVisible(checked)
-                    setConsoleWarningsVisibleState(checked)
-                  }}
-                  aria-label="Show console warnings"
-                />
-              )}
-            />
-          </SettingsGroupBlock>
-
-          <SettingsGroupBlock
-            heading="Personal tabs"
-            footnote={sampleTabsShown !== sampleTabsShownAtLoad
-              ? (
-                <>
-                  Takes effect when the app reloads.{' '}
-                  <button type="button" className="font-medium text-foreground underline-offset-2 hover:underline" onClick={() => window.location.reload()}>Reload now</button>
-                </>
-              )
-              : undefined}
-          >
-            <SettingsRowBlock
-              as="label"
-              label="Show sample tabs"
-              description="Four working example tabs in the side rail (Reading list, Daily log, Plants, Kit gallery): what a personal tab is built from, and what an agent copies to start one. Anything you add in them is saved under personal-tabs/starter-… in your vault."
-              control={(
-                <Switch
-                  checked={sampleTabsShown}
-                  onCheckedChange={(checked) => {
-                    setSampleTabsShownBlock(checked)
-                    setSampleTabsShownState(checked)
-                  }}
-                  aria-label="Show sample tabs"
-                />
-              )}
-            />
-            {/* A tab whose tab.tsx cannot be used is left out of the rail; this is where that is said. */}
-            {PERSONAL_TAB_PROBLEMS_BLOCK.map(problem => (
-              <SettingsRowBlock
-                key={problem.path}
-                label={`“${problem.path.split('/').slice(-2, -1)[0]}” could not be shown`}
-                description={problem.reason}
-              />
-            ))}
-          </SettingsGroupBlock>
-
-          <div className={SETTINGS_PANE_WIDTH_BLOCK}>
-            <DeveloperSetupBlock />
-          </div>
+          <AiActivityProjectMappingSettingsBlock />
+          <ProjectsSettingsBlock />
         </>
       )}
-
-      {message && <p className={cn(SETTINGS_PANE_WIDTH_BLOCK, 'text-body text-muted-foreground')}>{message}</p>}
-      {error && <p className={cn(SETTINGS_PANE_WIDTH_BLOCK, 'text-body text-destructive')}>{error}</p>}
+      {activeTab === 'example_tabs' && <SettingsExampleTabsSectionBlock />}
+      {activeTab === 'space_profiles' && <WorkspaceProfilesSettingsBlock />}
+      {activeTab === 'folder' && <SettingsVaultSectionBlock onRequestVaultSwitch={onRequestVaultSwitch} />}
+      {activeTab === 'navigation' && <NavRailSettingsBlock />}
+      {activeTab === 'about' && <SettingsAboutSectionBlock />}
+      {activeTab === 'advanced' && <SettingsAdvancedSectionBlock schedulerSettings={schedulerSettings} onSchedulerSettingsChange={onSchedulerSettingsChange} />}
+      </div>
+      </PageBarBlock>
+      )}
     </WorkspaceShellBlock>
   )
 }
-
-
 

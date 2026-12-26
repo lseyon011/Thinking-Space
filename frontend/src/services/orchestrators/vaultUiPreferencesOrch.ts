@@ -1,7 +1,14 @@
-import { getVaultFS } from '@/services/lego_blocks/integrations/fsBlock'
+import type { SelectionStyleBlock } from '@/services/lego_blocks/units/selectionStyleBlock'
+import { getVaultFS, type VaultFS } from '@/services/lego_blocks/integrations/fsBlock'
+import { requestAppBlock } from '@/services/lego_blocks/units/appRequestsBlock'
+import { setFoldersLeftOutBlock, tidyFolderListBlock } from '@/services/lego_blocks/units/vaultSyncExclusionsBlock'
+import { tellFailureBlock } from '@/services/lego_blocks/units/debugLogBlock'
+import { changeFileBlock } from '@/services/lego_blocks/integrations/changeFileBlock'
+import { readIfThereBlock } from '@/services/lego_blocks/integrations/readIfThereBlock'
+import { inTurnBlock } from '@/services/lego_blocks/units/tabWritesBlock'
+import { keepUnknownBlock } from '@/services/lego_blocks/units/keepUnknownBlock'
 import {
   createDefaultVaultUiPreferencesBlock,
-  DEFAULT_EXPLORER_FOLDER_COLOR_PRESET_BLOCK,
   DEFAULT_EXPLORER_SELECTED_COLOR_BLOCK,
   normalizeExplorerFolderColorPreferencesBlock,
   normalizeExplorerIconStyleBlock,
@@ -52,52 +59,61 @@ export type {
   NewThoughtQuickDestinationPreferenceBlock,
   VaultUiPreferencesBlock,
 }
-export { DEFAULT_EXPLORER_FOLDER_COLOR_PRESET_BLOCK, DEFAULT_EXPLORER_SELECTED_COLOR_BLOCK }
+export { DEFAULT_EXPLORER_SELECTED_COLOR_BLOCK }
 
-async function ensurePreferencesDirOrch(): Promise<void> {
-  const fs = getVaultFS()
-  try {
-    await fs.mkdir(THINK_SPACE_DIR_ORCH)
-  } catch {
-    // Directory likely exists.
-  }
-  try {
-    await fs.mkdir(UI_PREFERENCES_DIR_ORCH)
-  } catch {
-    // Directory likely exists.
-  }
+/** The file as it is, or null when there is none. Throws when it is there and cannot be read. */
+async function readPreferencesFileOrch(): Promise<Record<string, unknown> | null> {
+  return preferencesInOrch(await readIfThereBlock(getVaultFS(), UI_PREFERENCES_FILE_ORCH))
+}
+
+function preferencesInOrch(raw: string | null): Record<string, unknown> | null {
+  if (!raw?.trim()) return null
+  const parsed = JSON.parse(raw) as unknown
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('it is not a list of names and values')
+  return parsed as Record<string, unknown>
 }
 
 export async function readVaultUiPreferencesOrch(): Promise<VaultUiPreferencesBlock> {
-  const fs = getVaultFS()
   try {
-    if (!(await fs.exists(UI_PREFERENCES_FILE_ORCH))) return createDefaultVaultUiPreferencesBlock()
-    const raw = await fs.read(UI_PREFERENCES_FILE_ORCH)
-    if (!raw.trim()) return createDefaultVaultUiPreferencesBlock()
-    return normalizeVaultUiPreferencesBlock(JSON.parse(raw))
+    return normalizeVaultUiPreferencesBlock(await readPreferencesFileOrch())
   } catch {
     return createDefaultVaultUiPreferencesBlock()
   }
 }
 
-async function writeVaultUiPreferencesOrch(
-  preferences: VaultUiPreferencesBlock,
-): Promise<VaultUiPreferencesBlock> {
-  const normalized = normalizeVaultUiPreferencesBlock(preferences)
-  const fs = getVaultFS()
-  await ensurePreferencesDirOrch()
-  await fs.write(UI_PREFERENCES_FILE_ORCH, serializeVaultUiPreferencesBlock(normalized))
-  return normalized
-}
+/** The file as this page last read or wrote it. */
+let lastSeenPreferencesOrch: string | null = null
 
+/**
+ * Change some of the file and keep the rest as it is on disk now: other devices and agents write it too.
+ * One change at a time in every window (`changeFileBlock`), so two at once cannot each keep the other's old value. A file that cannot be read
+ * (half written by hand, not downloaded yet) is left alone and the save fails, or it would be replaced
+ * with defaults.
+ */
 async function updateVaultUiPreferencesOrch(
-  partial: Partial<VaultUiPreferencesBlock>,
+  change: Partial<VaultUiPreferencesBlock> | ((current: VaultUiPreferencesBlock) => Partial<VaultUiPreferencesBlock>),
 ): Promise<VaultUiPreferencesBlock> {
-  const current = await readVaultUiPreferencesOrch()
-  return writeVaultUiPreferencesOrch({
-    ...current,
-    ...partial,
+  try {
+    await readPreferencesFileOrch()
+  } catch (error) {
+    throw new Error(`${UI_PREFERENCES_FILE_ORCH} cannot be read, so nothing was changed (${error instanceof Error ? error.message : String(error)}).`)
+  }
+  let onDisk: Record<string, unknown> | null = null
+  let next!: VaultUiPreferencesBlock
+  let written!: VaultUiPreferencesBlock
+  await changeFileBlock(UI_PREFERENCES_FILE_ORCH, (text) => {
+    onDisk = preferencesInOrch(text)
+    const current = normalizeVaultUiPreferencesBlock(onDisk)
+    next = normalizeVaultUiPreferencesBlock({ ...current, ...(typeof change === 'function' ? change(current) : change) })
+    // The file roams between devices on different versions: what this one does not know is kept.
+    // A list of colour rules read as empty was nobody's choice (readFolderColorRulesBlock), so it is not kept.
+    const nobodysRules = current.explorerFolderColorRules.length === 0 && normalizeExplorerFolderColorPreferencesBlock(onDisk?.explorerFolderColorRules).length > 0
+    written = keepUnknownBlock(nobodysRules ? { ...onDisk, explorerFolderColorRules: [] } : onDisk, current, next) as VaultUiPreferencesBlock
+    return serializeVaultUiPreferencesBlock(written)
   })
+  // This page's own save is no news to it, unless what it found on the way was.
+  if (lastSeenPreferencesOrch === JSON.stringify(onDisk)) lastSeenPreferencesOrch = JSON.stringify(written)
+  return next
 }
 
 export async function setExplorerIconStylePreferenceOrch(
@@ -106,12 +122,6 @@ export async function setExplorerIconStylePreferenceOrch(
   return updateVaultUiPreferencesOrch({
     explorerIconStyle: normalizeExplorerIconStyleBlock(style),
   })
-}
-
-export async function setShowDailyHighlightsPreferenceOrch(
-  show: boolean,
-): Promise<VaultUiPreferencesBlock> {
-  return updateVaultUiPreferencesOrch({ showDailyHighlights: show })
 }
 
 export async function readNewThoughtQuickDestinationsPreferenceOrch(): Promise<
@@ -144,20 +154,8 @@ export async function setExplorerSelectedColorPreferenceOrch(
   return updateVaultUiPreferencesOrch({ explorerSelectedColor: color, explorerSelectedColorPicked: true })
 }
 
-export async function setWebullTabPreferencesOrch(
-  label: string,
-  iconText: string,
-): Promise<VaultUiPreferencesBlock> {
-  return updateVaultUiPreferencesOrch({
-    webullTabLabel: label.trim() || 'Webull',
-    webullTabIconText: iconText.trim(),
-  })
-}
-
-export async function setWebullSimTabEnabledPreferenceOrch(
-  enabled: boolean,
-): Promise<VaultUiPreferencesBlock> {
-  return updateVaultUiPreferencesOrch({ webullSimTabEnabled: enabled })
+export async function setSelectionStylePreferenceOrch(selectionStyle: SelectionStyleBlock): Promise<VaultUiPreferencesBlock> {
+  return updateVaultUiPreferencesOrch({ selectionStyle })
 }
 
 export async function setFileActivityIgnoredPathsOrch(
@@ -166,6 +164,17 @@ export async function setFileActivityIgnoredPathsOrch(
   return updateVaultUiPreferencesOrch({
     fileActivityIgnoredPaths: paths.filter(p => typeof p === 'string' && p.trim().length > 0).map(p => p.trim()),
   })
+}
+
+/** Leave folders out of the index, or take them in again. The next sync does it. */
+export async function setFoldersNotIndexedOrch(folders: string[]): Promise<string[]> {
+  return (await updateVaultUiPreferencesOrch({ foldersNotIndexed: folders })).foldersNotIndexed
+}
+
+/** Before a walk of the vault: which folders it leaves out. A file that cannot be read now changes nothing. */
+export async function loadFoldersNotIndexedOrch(fs: VaultFS = getVaultFS()): Promise<void> {
+  const text = await readIfThereBlock(fs, UI_PREFERENCES_FILE_ORCH)
+  setFoldersLeftOutBlock(tidyFolderListBlock(text?.trim() ? (JSON.parse(text) as { foldersNotIndexed?: unknown } | null)?.foldersNotIndexed : []))
 }
 
 export async function readMoonSceneMessagesPreferenceOrch(): Promise<
@@ -209,19 +218,25 @@ export type { VaultSchedulerTaskPreferenceBlock }
 //
 // The AI-activity display prefs live in localStorage (storageKeyBlock
 // getters/setters — synchronous reads everywhere). This wiring mirrors them
-// through ui.json so they carry across devices, reusing this orchestrator's
-// existing read-merge-write:
-// - startup PULL: vault values (non-null) overwrite local, via the public
-//   setters so their change events fire and mounted UI updates live.
-// - write-through PUSH: local setter writes (storageKeyBlock's write
-//   listener) schedule a debounced snapshot push into ui.json.
+// through ui.json so they carry across devices:
+// - PULL, at startup and whenever the file may have changed: vault values
+//   (non-null) overwrite local, via the public setters so their change events
+//   fire and mounted UI updates live.
+// - write-through PUSH: a local setter write (storageKeyBlock's write
+//   listener) schedules a debounced push of THAT value into ui.json.
+//
+// Only what was changed here is pushed. Pushing all five (until 2026-12-22) put
+// this page's old copies back over what another device or an agent had written
+// since the last pull. A value waiting to be pushed is not pulled over either.
 
-const AI_ACTIVITY_ROAMING_STORAGE_KEYS_ORCH = new Set<string>([
-  STORAGE_KEYS.aiActivitySetMode,
-  STORAGE_KEYS.aiActivityCalendarMode,
-  STORAGE_KEYS.aiActivityAiTitlesEnabled,
-  STORAGE_KEYS.aiActivityRestDays,
-  STORAGE_KEYS.aiActivitySpawnPatterns,
+type RoamingPrefOrch = keyof AiActivityRoamingPrefsBlock
+
+const ROAMING_PREF_OF_KEY_ORCH = new Map<string, RoamingPrefOrch>([
+  [STORAGE_KEYS.aiActivitySetMode, 'setMode'],
+  [STORAGE_KEYS.aiActivityCalendarMode, 'calendarMode'],
+  [STORAGE_KEYS.aiActivityAiTitlesEnabled, 'aiTitlesEnabled'],
+  [STORAGE_KEYS.aiActivityRestDays, 'restDays'],
+  [STORAGE_KEYS.aiActivitySpawnPatterns, 'spawnPatterns'],
 ])
 
 function snapshotLocalAiActivityPrefsOrch(): AiActivityRoamingPrefsBlock {
@@ -236,68 +251,95 @@ function snapshotLocalAiActivityPrefsOrch(): AiActivityRoamingPrefsBlock {
 
 let applyingRoamingPullOrch = false
 let roamingPushTimerOrch: ReturnType<typeof setTimeout> | null = null
+const changedHereOrch = new Set<RoamingPrefOrch>()
 
-function scheduleAiActivityPrefsPushOrch(): void {
+function scheduleAiActivityPrefsPushOrch(changed: RoamingPrefOrch): void {
+  changedHereOrch.add(changed)
   if (roamingPushTimerOrch !== null) clearTimeout(roamingPushTimerOrch)
   roamingPushTimerOrch = setTimeout(() => {
     roamingPushTimerOrch = null
-    void updateVaultUiPreferencesOrch({
-      aiActivityPrefs: snapshotLocalAiActivityPrefsOrch(),
+    const local = snapshotLocalAiActivityPrefsOrch()
+    const pushed = Object.fromEntries([...changedHereOrch].map(name => [name, local[name]])) as Partial<AiActivityRoamingPrefsBlock>
+    void updateVaultUiPreferencesOrch(current => ({ aiActivityPrefs: { ...current.aiActivityPrefs, ...pushed } })).then(() => {
+      // One changed again meanwhile has its own push coming.
+      const now = snapshotLocalAiActivityPrefsOrch()
+      for (const name of Object.keys(pushed) as RoamingPrefOrch[]) {
+        if (JSON.stringify(now[name]) === JSON.stringify(pushed[name])) changedHereOrch.delete(name)
+      }
     }).catch((error: unknown) => {
-      console.warn('[vaultUiPreferencesOrch] AI-activity prefs push failed:', error)
+      tellFailureBlock('Your AI activity settings are kept on this device only: they could not be saved in your folder for the others.', error, 'Settings')
     })
   }, 1500)
 }
 
 function applyRoamedAiActivityPrefsOrch(prefs: AiActivityRoamingPrefsBlock): void {
+  const local = snapshotLocalAiActivityPrefsOrch()
+  const take = <Name extends RoamingPrefOrch>(name: Name, set: (value: NonNullable<AiActivityRoamingPrefsBlock[Name]>) => void) => {
+    const value = prefs[name]
+    if (value === null || changedHereOrch.has(name) || JSON.stringify(value) === JSON.stringify(local[name])) return
+    set(value as NonNullable<AiActivityRoamingPrefsBlock[Name]>)
+  }
   applyingRoamingPullOrch = true
   try {
-    if (prefs.setMode !== null && prefs.setMode !== getAiActivitySetMode()) {
-      setAiActivitySetMode(prefs.setMode)
-    }
-    if (prefs.calendarMode !== null && prefs.calendarMode !== getAiActivityCalendarMode()) {
-      setAiActivityCalendarMode(prefs.calendarMode)
-    }
-    if (prefs.aiTitlesEnabled !== null && prefs.aiTitlesEnabled !== getAiActivityAiTitlesEnabled()) {
-      setAiActivityAiTitlesEnabled(prefs.aiTitlesEnabled)
-    }
-    if (prefs.restDays !== null && JSON.stringify(prefs.restDays) !== JSON.stringify(getAiActivityRestDays())) {
-      setAiActivityRestDays(prefs.restDays)
-    }
-    if (
-      prefs.spawnPatterns !== null &&
-      JSON.stringify(prefs.spawnPatterns) !== JSON.stringify(readAiActivitySpawnPatternsBlock())
-    ) {
-      writeAiActivitySpawnPatternsBlock(prefs.spawnPatterns)
+    take('setMode', setAiActivitySetMode)
+    take('calendarMode', setAiActivityCalendarMode)
+    take('aiTitlesEnabled', setAiActivityAiTitlesEnabled)
+    take('restDays', setAiActivityRestDays)
+    take('spawnPatterns', (patterns) => {
+      writeAiActivitySpawnPatternsBlock(patterns)
       // The parse that already ran used the old list; drop the in-memory
       // snapshot so the next load re-parses exactly the files that flip.
       clearAiActivitySnapshot()
-    }
+    })
   } finally {
     applyingRoamingPullOrch = false
   }
 }
 
+/** Said when the vault's preferences were found changed by something other than this page. */
+export const VAULT_UI_PREFERENCES_CHANGED_EVENT_ORCH = 'thinkingspace:vault-ui-preferences-changed'
+
+/** Read the file again: after an agent or another device may have changed it. Tells the app only when it did. */
+export async function rereadVaultUiPreferencesOrch(): Promise<void> {
+  if (!getStoredVaultRoot()?.trim()) return
+  // After a save of this page's own that is under way, or its old value would come back.
+  let found: Record<string, unknown> | null
+  try {
+    found = await inTurnBlock(UI_PREFERENCES_FILE_ORCH, readPreferencesFileOrch)
+  } catch {
+    return // being written by hand, or not downloaded: what the page has stays
+  }
+  const text = JSON.stringify(found)
+  if (text === lastSeenPreferencesOrch) return
+  const isFirst = lastSeenPreferencesOrch === null
+  lastSeenPreferencesOrch = text
+  const preferences = normalizeVaultUiPreferencesBlock(found)
+  applyRoamedAiActivityPrefsOrch(preferences.aiActivityPrefs)
+  applyRoamedGithubSourceReposOrch(preferences.githubSourceRepos)
+  if (!isFirst && setFoldersLeftOutBlock(preferences.foldersNotIndexed)) requestAppBlock('sync')
+  if (!isFirst && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(VAULT_UI_PREFERENCES_CHANGED_EVENT_ORCH))
+}
+
+let listeningForReturnOrch = false
+
 /**
- * Install roaming for the AI-activity prefs: one startup pull from ui.json,
- * then write-through pushes on local changes. Idempotent per app session.
+ * Install roaming: a pull from ui.json now and whenever the person comes back
+ * to the app (they may have been in a terminal, or on another device), and
+ * write-through pushes on local changes. Idempotent per app session.
  */
 export async function initAiActivityPrefsRoamingOrch(): Promise<void> {
   registerStorageWriteListenerBlock((key) => {
     if (applyingRoamingPullOrch) return
     if (key === STORAGE_KEYS.githubSourceRepos) { scheduleGithubSourceReposPushOrch(); return }
-    if (!AI_ACTIVITY_ROAMING_STORAGE_KEYS_ORCH.has(key)) return
-    scheduleAiActivityPrefsPushOrch()
+    const changed = ROAMING_PREF_OF_KEY_ORCH.get(key)
+    if (changed) scheduleAiActivityPrefsPushOrch(changed)
   })
-
-  if (!getStoredVaultRoot()?.trim()) return
-  try {
-    const preferences = await readVaultUiPreferencesOrch()
-    applyRoamedAiActivityPrefsOrch(preferences.aiActivityPrefs)
-    applyRoamedGithubSourceReposOrch(preferences.githubSourceRepos)
-  } catch (error) {
-    console.warn('[vaultUiPreferencesOrch] AI-activity prefs pull failed:', error)
+  if (!listeningForReturnOrch && typeof window !== 'undefined') {
+    listeningForReturnOrch = true
+    window.addEventListener('focus', () => { void rereadVaultUiPreferencesOrch() })
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') void rereadVaultUiPreferencesOrch() })
   }
+  await rereadVaultUiPreferencesOrch()
 }
 
 // ── Linked GitHub repos roaming (added 2026-11-29) ──
@@ -315,14 +357,14 @@ function scheduleGithubSourceReposPushOrch(): void {
   githubReposPushTimerOrch = setTimeout(() => {
     githubReposPushTimerOrch = null
     void updateVaultUiPreferencesOrch({ githubSourceRepos: readLocalGithubSourceReposOrch() }).catch((error: unknown) => {
-      console.warn('[vaultUiPreferencesOrch] GitHub repo list push failed:', error)
+      tellFailureBlock('Your list of GitHub repositories is kept on this device only: it could not be saved in your folder for the others.', error, 'Settings')
     })
   }, 1500)
 }
 
 /** Takes the vault's list when it differs. True when the local list changed. */
 function applyRoamedGithubSourceReposOrch(repos: GithubSourceRepoPreferenceBlock[] | null): boolean {
-  if (repos === null || JSON.stringify(repos) === JSON.stringify(readLocalGithubSourceReposOrch())) return false
+  if (repos === null || githubReposPushTimerOrch !== null || JSON.stringify(repos) === JSON.stringify(readLocalGithubSourceReposOrch())) return false
   applyingRoamingPullOrch = true
   try {
     setJsonStorageItem(STORAGE_KEYS.githubSourceRepos, repos)

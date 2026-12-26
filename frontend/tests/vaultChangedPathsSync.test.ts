@@ -1,6 +1,5 @@
 import { createDiskVaultBlock, noteText, resetVaultCacheBlock } from './helpers/syncVaultBlock'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { setCapabilityFeatureFlag } from '@/services/lego_blocks/integrations/capabilityFeatureFlagsBlock'
 import {
   deleteDb,
   getAllLinks,
@@ -113,6 +112,13 @@ const cases: Array<{ name: string; change: (vault: Vault) => VaultPathChange[] }
     },
   },
   {
+    name: 'a .markdown file added',
+    change: vault => {
+      vault.put('notes/letter.markdown', 'found by its name')
+      return [{ kind: 'add', path: 'notes/letter.markdown' }]
+    },
+  },
+  {
     name: 'a burst of everything',
     change: vault => {
       const changes: VaultPathChange[] = []
@@ -139,7 +145,6 @@ describe('syncChangedPaths', () => {
     const clock = Date.now()
     vi.spyOn(Date, 'now').mockReturnValue(clock)
 
-    setCapabilityFeatureFlag('hybrid_sync_reconciliation_enabled', true)
     const first = startVault()
     await firstSync(first)
     change(first)
@@ -152,7 +157,6 @@ describe('syncChangedPaths', () => {
     await deleteDb()
     resetVaultCacheBlock()
 
-    setCapabilityFeatureFlag('hybrid_sync_reconciliation_enabled', true)
     const second = startVault()
     await firstSync(second)
     const before = getLastSyncTimestamp()
@@ -291,13 +295,13 @@ describe('syncChangedPaths', () => {
     await firstSync(vault)
     vault.put('notes/copy.md', noteText({ uuid: 'copy', key: 'a' }))
     expect((await syncChangedPaths([{ kind: 'add', path: 'notes/copy.md' }], vault.fs)).status).toBe('synced')
-    expect(await getNodeByPath('notes/copy.md')).toBeUndefined()
+    expect((await getNodeByPath('notes/copy.md'))?.takenKey).toBe('a')
 
-    // Once the other note gives the key up, the next whole sync takes this one.
+    // Once the other note gives the key up, the next whole sync gives it to this one.
     vault.put('notes/a.md', noteText({ uuid: 'a', key: 'a-renamed', updated: 2 }))
     await syncChangedPaths([{ kind: 'change', path: 'notes/a.md' }], vault.fs)
     await smartSync(vault.fs)
-    expect(await getNodeByPath('notes/copy.md')).toBeDefined()
+    expect(await getNodeByPath('notes/copy.md')).toMatchObject({ key: 'a' })
   })
 
   it('does not hide a file nobody processed from the next whole-vault sync', async () => {

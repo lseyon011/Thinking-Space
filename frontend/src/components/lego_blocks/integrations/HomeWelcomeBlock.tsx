@@ -1,9 +1,12 @@
+import { grownSizeBlock } from '@/services/lego_blocks/units/systemTextSizeBlock'
 import { useUserProfileBlock } from '@/components/lego_blocks/hooks/shared/useUserProfileBlock'
+import { useShownUserProfileBlock } from '@/components/lego_blocks/hooks/shared/useShownUserProfileBlock'
 import { useCanvasProjectBindingBlock } from '@/components/lego_blocks/hooks/shared/useCanvasProjectBindingBlock'
 import {
   useCanvasThemeBlock,
   type CanvasThemeTokens,
 } from '@/components/lego_blocks/hooks/shared/useCanvasThemeBlock'
+import { APP_NAME_BLOCK } from '@/services/lego_blocks/units/appNameBlock'
 import { quoteForDay } from '@/services/lego_blocks/units/breakQuotesBlock'
 
 interface HomeWelcomeBlockProps {
@@ -30,7 +33,7 @@ interface HomeWelcomeBlockProps {
 }
 
 /**
- * The shared welcome header for Home — eyebrow, "Welcome, {name}", the bound
+ * The shared welcome header for Home — eyebrow, "Welcome, {name}" ("Welcome" until there is a name), the bound
  * project's mission, and (flat frame only) the day's reflection quote. Both the
  * spatial canvas anchor and the flat iOS/web frame render this exact block so
  * the two homes can never drift on copy again.
@@ -39,14 +42,16 @@ export default function HomeWelcomeBlock({ showQuote = false, airy = false, stag
   const hookTheme = useCanvasThemeBlock()
   const theme = themeOverride ?? hookTheme
   const { profile } = useUserProfileBlock()
+  const shown = useShownUserProfileBlock(profile)
   const { project } = useCanvasProjectBindingBlock('home')
   const quote = showQuote ? quoteForDay() : null
 
   // On the phone Home's stage the lines carry classes that tie them to the
   // scroll: the greeting shrinks and travels, the rest fade. The motion itself
   // is CSS driven by a variable the stage sets (see `.ltm-home-stage` in
-  // index.css); this block only says which line is which.
+  // styles/phone-home.css); this block only says which line is which.
   const fadeClass = stage ? 'ltm-home-fade' : undefined
+  const fadeAs = (name: string) => (stage ? `ltm-home-fade ${name}` : undefined)
 
   return (
     <div
@@ -59,32 +64,32 @@ export default function HomeWelcomeBlock({ showQuote = false, airy = false, stag
       <p
         className={fadeClass}
         style={{
-          fontSize: 12,
+          fontSize: grownSizeBlock(12, 'small'),
           color: theme.anchorEyebrow,
           letterSpacing: '0.24em',
           textTransform: 'uppercase',
           margin: 0,
         }}
       >
-        Thinking Space
+        {APP_NAME_BLOCK}
       </p>
       <h1
         className={stage ? 'ltm-home-title' : undefined}
         style={{
-          fontSize: 36,
+          fontSize: grownSizeBlock(36, 'title'),
           fontWeight: 600,
           color: theme.anchorHeading,
           margin: '10px 0 0',
           letterSpacing: '-0.02em',
         }}
       >
-        Welcome, {profile.name}
+        {shown.name ? `Welcome, ${shown.name}` : 'Welcome'}
       </h1>
       {project && project.mission.trim() && (
         <p
-          className={fadeClass}
+          className={fadeAs('ltm-home-mission')}
           style={{
-            fontSize: 14,
+            fontSize: grownSizeBlock(14),
             color: theme.anchorEyebrow,
             // Airy: the greeting, the mission and the quote are three separate
             // beats with the same wide gap between them (positions marked up
@@ -106,22 +111,19 @@ export default function HomeWelcomeBlock({ showQuote = false, airy = false, stag
       )}
       {quote && (
         <p
-          className={fadeClass}
+          className={fadeAs('ltm-home-quote')}
           style={{
-            fontSize: 13,
+            fontSize: grownSizeBlock(13),
             color: theme.anchorEyebrow,
             maxWidth: airy ? 300 : 460,
             fontStyle: 'italic',
             lineHeight: 1.5,
             margin: airy ? '68px auto 0' : '18px auto 0',
-            // On the stage the fade owns `opacity`, so the quote's resting
-            // strength goes in as the value it fades from.
-            ...(stage ? { ['--fade-base' as string]: 0.85 } : { opacity: 0.85 }),
           }}
         >
           &ldquo;{quote.text}&rdquo;
           {quote.author && (
-            <span style={{ display: 'block', marginTop: 4, fontStyle: 'normal', opacity: 0.8 }}>
+            <span style={{ display: 'block', marginTop: 4, fontStyle: 'normal' }}>
               — {quote.author}
             </span>
           )}

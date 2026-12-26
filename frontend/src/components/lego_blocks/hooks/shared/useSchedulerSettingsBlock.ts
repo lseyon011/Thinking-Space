@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react'
+import { showTabErrorNoticeBlock } from '@/services/lego_blocks/units/tabNoticeBlock'
+import { useEffect, useMemo, useState } from 'react'
+import { useSettingsAutoSaveBlock, useSettingsDraftBlock } from '@/components/lego_blocks/hooks/shared/useSettingsAutoSaveBlock'
 import { getNextScheduledTaskRunAtOrch, SCHEDULED_TASK_ACTION_OPTIONS_BLOCK, SchedulerSettingsBlock, ScheduledTaskBlock } from '@/services/orchestrators/schedulerSettingsOrch'
-import { type SettingsTabId } from '@/components/orchestrators/SettingsOrch'
 
 function sanitizeTimeInputBlock(value: string): string | null {
   const trimmed = value.trim()
@@ -14,18 +15,11 @@ function sanitizeTimeInputBlock(value: string): string | null {
 export function useSchedulerSettingsBlock({
   onSchedulerSettingsChange,
   schedulerSettings,
-  setBusyAction,
-  setError,
-  setMessage,
 }: {
   onSchedulerSettingsChange: (nextSettings: SchedulerSettingsBlock) => Promise<void> | void
   schedulerSettings: SchedulerSettingsBlock
-  setBusyAction: Dispatch<SetStateAction<SettingsTabId | null>>
-  setError: Dispatch<SetStateAction<string | null>>
-  setMessage: Dispatch<SetStateAction<string | null>>
 }) {
-  const [schedulerSettingsDraft, setSchedulerSettingsDraft] = useState<SchedulerSettingsBlock>(() => schedulerSettings)
-  const [schedulerDirty, setSchedulerDirty] = useState(false)
+  const { draft: schedulerSettingsDraft, dirty: schedulerDirty, edit, wasSaved, follow } = useSettingsDraftBlock(schedulerSettings)
   const [schedulerNewTimeByTaskId, setSchedulerNewTimeByTaskId] = useState<Record<string, string>>({})
   const schedulerActionOptionById = useMemo(
     () => new Map(SCHEDULED_TASK_ACTION_OPTIONS_BLOCK.map((option) => [option.id, option])),
@@ -34,26 +28,20 @@ export function useSchedulerSettingsBlock({
   const schedulerNextRunByTaskId = useMemo(() => Object.fromEntries(
     schedulerSettingsDraft.tasks.map((task) => [task.id, getNextScheduledTaskRunAtOrch(task)]),
   ), [schedulerSettingsDraft])
-  useEffect(() => {
-    setSchedulerSettingsDraft(schedulerSettings)
-    setSchedulerDirty(false)
-  }, [schedulerSettings])
+  useEffect(() => { follow(schedulerSettings) }, [follow, schedulerSettings])
   const onUpdateScheduledTask = (taskId: string, patch: Partial<ScheduledTaskBlock>) => {
-    setSchedulerSettingsDraft((prev) => ({
+    edit((prev) => ({
       ...prev,
       tasks: prev.tasks.map((task) => (
         task.id === taskId ? { ...task, ...patch } : task
       )),
     }))
-    setSchedulerDirty(true)
-    setMessage(null)
-    setError(null)
   }
 
   const onAddScheduledTime = (taskId: string, time: string) => {
     const sanitized = sanitizeTimeInputBlock(time)
     if (!sanitized) return
-    setSchedulerSettingsDraft(prev => ({
+    edit(prev => ({
       ...prev,
       tasks: prev.tasks.map(t => {
         if (t.id !== taskId) return t
@@ -61,13 +49,10 @@ export function useSchedulerSettingsBlock({
         return { ...t, timesOfDay: [...t.timesOfDay, sanitized].sort() }
       }),
     }))
-    setSchedulerDirty(true)
-    setMessage(null)
-    setError(null)
   }
 
   const onRemoveScheduledTime = (taskId: string, time: string) => {
-    setSchedulerSettingsDraft(prev => ({
+    edit(prev => ({
       ...prev,
       tasks: prev.tasks.map(t => {
         if (t.id !== taskId) return t
@@ -75,32 +60,27 @@ export function useSchedulerSettingsBlock({
         return { ...t, timesOfDay: next.length > 0 ? next : t.timesOfDay }
       }),
     }))
-    setSchedulerDirty(true)
-    setMessage(null)
-    setError(null)
-  }
-
-  const onResetSchedulerSettings = () => {
-    setSchedulerSettingsDraft(schedulerSettings)
-    setSchedulerDirty(false)
-    setMessage('Scheduler settings reset to saved values.')
-    setError(null)
   }
 
   const onSaveSchedulerSettings = async () => {
-    setBusyAction('scheduler')
-    setError(null)
-    setMessage(null)
     try {
       await onSchedulerSettingsChange(schedulerSettingsDraft)
-      setSchedulerDirty(false)
-      setMessage('Scheduler settings saved.')
+      wasSaved(schedulerSettingsDraft)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save scheduler settings')
-    } finally {
-      setBusyAction(null)
+      showTabErrorNoticeBlock('Could not save scheduler settings', err)
+      throw err
     }
   }
 
-  return { schedulerSettingsDraft, schedulerDirty, schedulerNewTimeByTaskId, setSchedulerNewTimeByTaskId, schedulerActionOptionById, schedulerNextRunByTaskId, onUpdateScheduledTask, onAddScheduledTime, onRemoveScheduledTime, onResetSchedulerSettings, onSaveSchedulerSettings }
+  useSettingsAutoSaveBlock({
+    draft: schedulerSettingsDraft,
+    dirty: schedulerDirty,
+    save: onSaveSchedulerSettings,
+    restore: settings => edit(() => settings),
+    saved: schedulerSettings,
+    what: 'Sync times',
+    delayMs: 300,
+  })
+
+  return { schedulerSettingsDraft, schedulerDirty, schedulerNewTimeByTaskId, setSchedulerNewTimeByTaskId, schedulerActionOptionById, schedulerNextRunByTaskId, onUpdateScheduledTask, onAddScheduledTime, onRemoveScheduledTime, onSaveSchedulerSettings }
 }

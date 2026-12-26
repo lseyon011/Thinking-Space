@@ -1,3 +1,4 @@
+import { isRangeSettledBlock } from '@/services/lego_blocks/units/aiActivityLivenessBlock'
 import {
   buildFallbackBodyBlock,
   computeRangeContentFingerprintBlock,
@@ -34,8 +35,9 @@ import {
   type RangeSummaryContractInput,
   type RangeSummaryOutput,
 } from '@/services/lego_blocks/units/intelligence/contracts/rangeSummaryContractBlock'
+import { mergedSpansMsBlock, type WorkedSpanBlock } from '@/services/lego_blocks/units/workedSpansBlock'
 import { heavyBackgroundWorkAllowedBlock } from '@/services/lego_blocks/integrations/powerStateBlock'
-import { humanDurationMin1Block as humanDuration, MONTH_SHORT_BLOCK as MONTH_SHORT } from '@/services/lego_blocks/units/localDateBlock'
+import { daysInWordsBlock, humanDurationMin1Block as humanDuration } from '@/services/lego_blocks/units/localDateBlock'
 
 /** Every contract in this file runs on behalf of the AI-activity surface, so
  *  they all resolve reasoning from that scope's thinking setting. */
@@ -59,21 +61,13 @@ const RANGE_RUN_SCOPE = { scope: 'ai_activity' } as const satisfies RunContractO
 // Bump these when the corresponding prompt is meaningfully changed — the
 // range hash includes them so cached bodies invalidate.
 const LOCAL_PIPELINE_PROMPT_VERSION = 3
-const CLAUDE_PIPELINE_PROMPT_VERSION = 1
+const CLAUDE_PIPELINE_PROMPT_VERSION = 2
 const FALLBACK_PROMPT_VERSION = 2
 
 const MISC_MIN_FRAC = 0.05
 const MISC_MIN_MS = 10 * 60_000
 const MAX_ARCS_LOCAL = 5
 
-function fmtDate(iso: string): string {
-  const parts = iso.split('-')
-  if (parts.length !== 3) return iso
-  return `${MONTH_SHORT[Number(parts[1]) - 1]} ${Number(parts[2])}`
-}
-function fmtDateSpan(startIso: string, endIso: string): string {
-  return startIso === endIso ? `on ${fmtDate(startIso)}` : `across ${fmtDate(startIso)} → ${fmtDate(endIso)}`
-}
 function firstBulletOfSummary(summary: string): string {
   if (!summary) return ''
   const m = /^1[.)]\s*(.+?)(?:\n2[.)]|$)/s.exec(summary)
@@ -94,7 +88,8 @@ export interface RangeSummaryDigestInput {
   endedIso: string
   title: string
   summary: string
-  durationMs: number
+  /** Its sittings (workedSpansBlock): what every time in a summary is worked out from. */
+  spans: ReadonlyArray<WorkedSpanBlock>
   msgCount: number
 }
 
@@ -124,6 +119,9 @@ function targetTierRank(provider: AiActivityRangeSummaryProvider): number {
   return 1 // 'off' → fallback tier
 }
 
+/** From here on a model wrote it: `local-two-stage` and `claude-cli`. */
+const MODEL_TIER_RANK = 2
+
 export async function ensureRangeSummaryOrch(
   input: EnsureRangeSummaryInput,
 ): Promise<ProjectRangeSummary> {
@@ -137,7 +135,7 @@ export async function ensureRangeSummaryOrch(
   const chainRefs = input.chains.map(c => ({
     chainKey: c.chainKey,
     date: c.date,
-    durationMs: c.durationMs,
+    durationMs: totalDurationMs([c]),
     settled: c.settled,
   }))
   const inputHash = computeRangeInputHashBlock({
@@ -145,7 +143,7 @@ export async function ensureRangeSummaryOrch(
     promptVersion,
     provider,
   })
-  const contentFingerprint = computeRangeContentFingerprintBlock(chainRefs)
+  const contentFingerprint = computeRangeContentFingerprintBlock(chainRefs, totalDurationMs(input.chains.filter(c => c.settled !== false)))
   const digestFingerprint = computeRangeDigestFingerprintBlock(input.chains)
 
   if (!input.refresh) {
@@ -155,11 +153,6 @@ export async function ensureRangeSummaryOrch(
       input.rangeEndDate,
     )
     if (existing) {
-      // Claude-precedence read: reuse the stored body when its chain set
-      // matches AND its tier is at least what the current selection would
-      // produce. This means a Claude body survives a later switch to
-      // local/off — we never stomp a higher tier with a lower one just
-      // because the setting changed. Manual refresh bypasses this.
       const storedTier = rangeSummaryTierRankBlock(existing.provider)
       const targetTier = targetTierRank(provider)
       const contentMatches =
@@ -174,13 +167,18 @@ export async function ensureRangeSummaryOrch(
       const digestMatches =
         existing.digestFingerprint === undefined ||
         existing.digestFingerprint === digestFingerprint
-      if (contentMatches && digestMatches && storedTier >= targetTier) return existing
-      // Backward-compat: pre-fingerprint records still match on the full
-      // inputHash path, so a same-provider reload doesn't force a regen.
-      if (!existing.contentFingerprint && existing.inputHash === inputHash) {
-        return existing
-      }
+      const isCurrent = existing.contentFingerprint
+        ? contentMatches && digestMatches
+        : existing.inputHash === inputHash // written before fingerprints
+      // What a model wrote stays until a person asks for another, whatever came
+      // since and whichever provider is chosen now (docs/contracts/DERIVATION.md).
+      // One range was written anew seven times in 90 minutes (2026-12-24).
+      if (storedTier >= MODEL_TIER_RANK) return isCurrent ? existing : { ...existing, isStale: true }
+      // A list of titles, which no model wrote, gives way to the first real one.
+      if (isCurrent && storedTier >= targetTier) return existing
     }
+    // Written once, so not in the middle of the work: titles until then, not stored.
+    if (!isRangeSettledBlock(input.chains)) return buildFallbackSummary(input)
   }
 
   // POWER GATE — same rule as the digests underneath (see
@@ -197,6 +195,16 @@ export async function ensureRangeSummaryOrch(
   }
 
   const generated = await generateForProvider(provider, input)
+  if (input.refresh && provider !== 'off' && rangeSummaryTierRankBlock(generated.provider) < MODEL_TIER_RANK) {
+    // The model could not write it: a list of titles does not take the place of a real summary.
+    const before = await getProjectRangeSummaryBlock(input.projectId, input.rangeStartDate, input.rangeEndDate)
+    if (before && rangeSummaryTierRankBlock(before.provider) >= MODEL_TIER_RANK) return { ...before, isStale: true }
+  }
+  if (!input.refresh) {
+    // Written meanwhile, on another device or because a person asked: only a person replaces that.
+    const meanwhile = await getProjectRangeSummaryBlock(input.projectId, input.rangeStartDate, input.rangeEndDate)
+    if (meanwhile && rangeSummaryTierRankBlock(meanwhile.provider) >= MODEL_TIER_RANK) return meanwhile
+  }
   const persisted: ProjectRangeSummary = {
     ...generated,
     inputHash,
@@ -220,7 +228,7 @@ async function generateForProvider(
 }
 
 function totalDurationMs(chains: RangeSummaryDigestInput[]): number {
-  return chains.reduce((n, c) => n + c.durationMs, 0)
+  return mergedSpansMsBlock(chains.flatMap(c => c.spans))
 }
 
 function baseSummary(input: EnsureRangeSummaryInput): Omit<ProjectRangeSummary, 'summary' | 'provider' | 'model'> {
@@ -272,6 +280,7 @@ interface LabelRangeMeta {
 async function labelChainsInBatches(
   meta: LabelRangeMeta,
   labelChains: RangeLabelChainInput[],
+  refresh: boolean | undefined,
 ): Promise<Map<string, string> | null> {
   const themeNameByShort = new Map<string, string>()
   // Normalized name → the first spelling seen, so "Editor Work" and
@@ -286,7 +295,7 @@ async function labelChainsInBatches(
       chains: batch,
       existingThemes: [...canonicalByNorm.values()],
     }
-    const result = await runContract(rangeLabelContract, labelInput)
+    const result = await runContract(rangeLabelContract, labelInput, { refresh })
     // Contract-typed generics through `runContract` widen to `{}`; the
     // contract's finalize returns RangeLabelOutput, so this cast is safe.
     const value = result.ok ? (result.value as RangeLabelOutput | undefined) : undefined
@@ -328,6 +337,7 @@ async function generateLocalTwoStage(input: EnsureRangeSummaryInput): Promise<Pr
       rangeEndDate: input.rangeEndDate,
     },
     labelChains,
+    input.refresh,
   )
   if (!themeNameByShort) return buildFallbackSummary(input)
 
@@ -350,7 +360,7 @@ async function generateLocalTwoStage(input: EnsureRangeSummaryInput): Promise<Pr
   const arcCandidates: Array<{ label: string; chains: RangeSummaryDigestInput[]; totalMs: number }> = []
   const miscCandidates: Array<{ label: string; chains: RangeSummaryDigestInput[]; totalMs: number }> = []
   for (const b of buckets.values()) {
-    const totalMs = b.chains.reduce((n, c) => n + c.durationMs, 0)
+    const totalMs = totalDurationMs(b.chains)
     const frac = rangeTotalMs > 0 ? totalMs / rangeTotalMs : 0
     const isMiscLabel = b.label.trim().toLowerCase() === 'misc'
     if (isMiscLabel || totalMs < MISC_MIN_MS || frac < MISC_MIN_FRAC) {
@@ -371,7 +381,7 @@ async function generateLocalTwoStage(input: EnsureRangeSummaryInput): Promise<Pr
       title: c.title,
       summary: c.summary,
       date: c.date,
-      durationMs: c.durationMs,
+      durationMs: totalDurationMs([c]),
       msgCount: c.msgCount,
       startedIso: c.startedIso,
       endedIso: c.endedIso,
@@ -379,7 +389,7 @@ async function generateLocalTwoStage(input: EnsureRangeSummaryInput): Promise<Pr
     return {
       themeLabel: a.label,
       sessionCount: a.chains.length,
-      dateSpan: fmtDateSpan(dates[0], dates[dates.length - 1]),
+      dateSpan: daysInWordsBlock(dates[0], dates[dates.length - 1]),
       totalDuration: humanDuration(a.totalMs),
       chains,
     }
@@ -388,7 +398,7 @@ async function generateLocalTwoStage(input: EnsureRangeSummaryInput): Promise<Pr
     m.chains.map(c => ({
       title: c.title,
       date: c.date,
-      duration: humanDuration(c.durationMs),
+      duration: humanDuration(totalDurationMs([c])),
       firstBulletHint: firstBulletOfSummary(c.summary),
     })),
   )
@@ -408,7 +418,7 @@ async function generateLocalTwoStage(input: EnsureRangeSummaryInput): Promise<Pr
     arcs: narrateArcs,
     misc: narrateMisc,
   }
-  const narrateResult = await runContract(rangeNarrateContract, narrateInput, RANGE_RUN_SCOPE)
+  const narrateResult = await runContract(rangeNarrateContract, narrateInput, { ...RANGE_RUN_SCOPE, refresh: input.refresh })
   if (!narrateResult.ok || !narrateResult.value) return buildFallbackSummary(input)
   const narrateValue = narrateResult.value as RangeNarrateOutput
   if (!narrateValue.body) return buildFallbackSummary(input)
@@ -437,11 +447,11 @@ async function generateClaudeOneShot(input: EnsureRangeSummaryInput): Promise<Pr
       endedIso: c.endedIso,
       title: c.title,
       summary: c.summary,
-      durationMs: c.durationMs,
+      spans: c.spans,
       msgCount: c.msgCount,
     })),
   }
-  const result = await runContract(rangeSummaryContract, oneShotInput, { ...RANGE_RUN_SCOPE, provider: 'claude-cli' })
+  const result = await runContract(rangeSummaryContract, oneShotInput, { ...RANGE_RUN_SCOPE, provider: 'claude-cli', refresh: input.refresh })
   if (!result.ok || !result.value) return buildFallbackSummary(input)
   const value = result.value as RangeSummaryOutput
   if (!value.body) return buildFallbackSummary(input)

@@ -4,8 +4,6 @@ import {
   type PostItColor,
 } from '@/components/lego_blocks/units/postItPaletteBlock'
 
-export type CanvasTileType = 'post-it' | 'note' | 'web-widget'
-
 export interface CanvasTileBase {
   id: string
   x: number
@@ -59,7 +57,16 @@ export interface CanvasWebWidgetTile extends CanvasTileBase {
   refreshSec?: number
 }
 
-export type CanvasTile = CanvasPostItTile | CanvasNoteTile | CanvasWebWidgetTile
+/** A live card: one of the widgets the app knows (units/widgetsBlock.ts). */
+export interface CanvasWidgetTile extends CanvasTileBase {
+  type: 'widget'
+  widgetId: string
+  /** The widget's name when it was added: what the card says where the widget is not there (its tab is gone, or a newer app made it). */
+  name: string
+  options?: Record<string, unknown>
+}
+
+export type CanvasTile = CanvasPostItTile | CanvasNoteTile | CanvasWebWidgetTile | CanvasWidgetTile
 
 let tileSeq = 0
 const nextTileId = () => `tile-${Date.now().toString(36)}-${(tileSeq++).toString(36)}`
@@ -77,10 +84,13 @@ export const MIN_TILE_H = 120
 // Nothing clamps on load (`setAllTiles` passes tiles through untouched), so
 // removing the ceiling frees already-created cards too, not just new ones.
 
+/** All tiles at once, or what they become from what they are at that moment. */
+export type SetCanvasTilesBlock = (next: CanvasTile[] | ((now: CanvasTile[]) => CanvasTile[])) => void
+
 export interface UseCanvasTilesResult {
   tiles: CanvasTile[]
   focusedId: string | null
-  setAllTiles: (tiles: CanvasTile[]) => void
+  setAllTiles: SetCanvasTilesBlock
   spawnPostIt: (worldX: number, worldY: number) => string
   spawnNote: (filePath: string, worldX: number, worldY: number) => string
   spawnWebWidget: (
@@ -88,6 +98,7 @@ export interface UseCanvasTilesResult {
     worldX: number,
     worldY: number,
   ) => string
+  spawnWidget: (widget: { id: string; name: string; size: { w: number; h: number } }, worldX: number, worldY: number) => string
   updateTileText: (id: string, text: string) => void
   updateTileColor: (id: string, color: PostItColor) => void
   updateTileFontSize: (id: string, fontSize: PostItFontSize) => void
@@ -108,7 +119,7 @@ export function useCanvasTilesBlock(initial: CanvasTile[] = []): UseCanvasTilesR
   const [tiles, setTiles] = useState<CanvasTile[]>(initial)
   const [focusedId, setFocusedId] = useState<string | null>(null)
 
-  const setAllTiles = useCallback((next: CanvasTile[]) => {
+  const setAllTiles = useCallback<SetCanvasTilesBlock>((next) => {
     setTiles(next)
   }, [])
 
@@ -178,6 +189,26 @@ export function useCanvasTilesBlock(initial: CanvasTile[] = []): UseCanvasTilesR
     },
     [],
   )
+
+  const spawnWidget = useCallback((widget: { id: string; name: string; size: { w: number; h: number } }, worldX: number, worldY: number) => {
+    const id = nextTileId()
+    const { w, h } = widget.size
+    const tile: CanvasWidgetTile = {
+      id,
+      type: 'widget',
+      x: Math.round(worldX - w / 2),
+      y: Math.round(worldY - h / 2),
+      w,
+      h,
+      widgetId: widget.id,
+      name: widget.name,
+      locked: true,
+      createdAt: Date.now(),
+    }
+    setTiles(prev => [...prev, tile])
+    setFocusedId(id)
+    return id
+  }, [])
 
   const updateTileText = useCallback((id: string, text: string) => {
     setTiles(prev =>
@@ -289,6 +320,7 @@ export function useCanvasTilesBlock(initial: CanvasTile[] = []): UseCanvasTilesR
     spawnPostIt,
     spawnNote,
     spawnWebWidget,
+    spawnWidget,
     updateTileText,
     updateTileColor,
     updateTileFontSize,

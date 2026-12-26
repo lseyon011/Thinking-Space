@@ -16,10 +16,10 @@ describe('timeOfDaySegmentsBlock', () => {
     expect(out.get('2026-10-14')).toEqual([])
   })
 
-  it('splits a session across midnight into both rows', () => {
+  it('keeps what came after midnight on the row of the day it started in, at its hour', () => {
     const out = timeOfDaySegmentsBlock(days, [s(at('2026-10-13', 23), at('2026-10-14', 1))])
-    expect(out.get('2026-10-13')).toMatchObject([{ startMin: 1380, endMin: 1440 }])
-    expect(out.get('2026-10-14')).toMatchObject([{ startMin: 0, endMin: 60 }])
+    expect(out.get('2026-10-13')).toMatchObject([{ startMin: 0, endMin: 60 }, { startMin: 1380, endMin: 1440 }])
+    expect(out.get('2026-10-14')).toEqual([])
   })
 
   it('keeps a zero-span session as a tick on its own day only', () => {
@@ -42,7 +42,7 @@ describe('timeOfDaySegmentsBlock', () => {
 import { packTimeOfDayRowBlock } from '@/services/lego_blocks/units/aiActivityTimeOfDayBlock'
 
 const seg = (startMin: number, endMin: number, project = 'F9') => ({
-  startMin, endMin, project, topic: 't', startIso: String(startMin), endIso: String(endMin),
+  startMin, endMin, project, topic: 't', startIso: new Date(startMin * 60_000).toISOString(), endIso: new Date(endMin * 60_000).toISOString(),
 })
 
 describe('packTimeOfDayRowBlock', () => {

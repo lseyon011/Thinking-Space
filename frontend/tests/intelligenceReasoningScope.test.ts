@@ -1,3 +1,5 @@
+// Loaded with the file, where no time limit applies; the imports inside the tests then return at once.
+import '@/services/orchestrators/intelligenceOrch'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { IntelligenceRequest } from '@/services/lego_blocks/units/intelligence/intelligenceRequestBlock'
 
@@ -97,8 +99,8 @@ describe('runContract reasoning resolution', () => {
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.error.kind).toBe('truncated')
     // The decisive part: nothing was written, so a fragment can't come back
-    // later looking like a real digest.
-    expect(cacheKeys).toHaveLength(0)
+    // later looking like a real digest. Only that there was none is remembered.
+    expect(cacheKeys.filter(key => !key.startsWith('useless|'))).toHaveLength(0)
   })
 
   it('sets the stop-limit from model policy, not from the contract', async () => {
@@ -139,8 +141,13 @@ describe('runContract reasoning resolution', () => {
     expect(seen[0].disableReasoning).toBe(true)
   })
 
-  it('leaves reasoning unset for a model with no reasoning mode', async () => {
+  it('tells a model nobody has described not to think', async () => {
     await run({ scope: 'ai_activity', model: 'some-unknown-local-model' })
+    expect(seen[0].disableReasoning).toBe(true)
+  })
+
+  it('leaves reasoning unset for a model with no reasoning mode', async () => {
+    await run({ scope: 'ai_activity', model: 'gemma-4-26b-it' })
     expect(seen[0].disableReasoning).toBeUndefined()
   })
 
@@ -157,7 +164,7 @@ describe('runContract reasoning resolution', () => {
 
   it('omits the telemetry label for a model with no reasoning mode', async () => {
     clearTelemetryBlock()
-    await run({ scope: 'ai_activity', model: 'some-unknown-local-model' })
+    await run({ scope: 'ai_activity', model: 'gemma-4-26b-it' })
     expect(readTelemetryBlock()[0].reasoning).toBeUndefined()
   })
 

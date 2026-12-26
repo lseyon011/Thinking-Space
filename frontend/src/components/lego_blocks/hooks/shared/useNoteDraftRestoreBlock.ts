@@ -9,9 +9,10 @@
 
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react'
 
+import { useDraftInFrontBlock } from '@/components/lego_blocks/hooks/shared/useDraftInFrontBlock'
 import { getVaultFS } from '@/services/lego_blocks/integrations/fsBlock'
 import { findFreeNoteFilenameBlock } from '@/services/lego_blocks/integrations/freeNoteFilenameBlock'
-import { bufferHasUnsavedTextBlock, splitNoteContentExactBlock } from '@/services/lego_blocks/units/noteComposerBlock'
+import { bufferHasUnsavedTextBlock, splitNoteContentExactBlock, todayFilenameBlock } from '@/services/lego_blocks/units/noteComposerBlock'
 import type { NoteDraftEntryBlock } from '@/services/lego_blocks/units/noteDraftJournalBlock'
 import { joinDraftOntoNoteBlock } from '@/services/lego_blocks/units/noteDraftRestoreBlock'
 import { isNoteEmptyBlock } from '@/services/lego_blocks/units/noteHuskBlock'
@@ -19,7 +20,7 @@ import { getThoughtForEdit } from '@/services/orchestrators/thoughtsOrch'
 
 export interface RestoredNoteBlock {
   content: string
-  targetPath: string | null
+  targetPath: string
   /** The file as it is now; null when there is none. */
   onDisk: { content: string; mtime: number; hash: string } | null
   message: string
@@ -33,6 +34,10 @@ export interface NoteDraftRestoreOptionsBlock {
   busy: boolean
   canSave: boolean
   saveFailed: boolean
+  /** Where a draft that belongs to no file gets a note of its own. A note's own page is offered none. */
+  folder?: string
+  /** The drafts on offer: the one the app was started for goes in by itself. */
+  drafts?: NoteDraftEntryBlock[]
   makeThisTodo: boolean
   /** To the other of the two documents, the note or the to-dos; both are kept. */
   switchTo: (kind: 'thought' | 'todo') => void
@@ -45,10 +50,19 @@ export interface NoteDraftRestoreOptionsBlock {
   onDrawing: (message: string) => void
 }
 
-async function noteWithDraftBlock(entry: NoteDraftEntryBlock): Promise<RestoredNoteBlock> {
+const NO_DRAFTS: NoteDraftEntryBlock[] = []
+
+async function freePathBlock(folder: string, name: string): Promise<string> {
+  const free = await findFreeNoteFilenameBlock(folder, name)
+  if (!free) throw new Error(`no free file name in ${folder}`)
+  return folder ? `${folder}/${free}` : free
+}
+
+async function noteWithDraftBlock(entry: NoteDraftEntryBlock, folderForNew: string): Promise<RestoredNoteBlock> {
   const message = 'Recovered unsaved note.'
-  const path = entry.targetPath
-  if (!path || !(await getVaultFS().exists(path))) {
+  // Never the note that happens to be open: its file has text of its own.
+  const path = entry.targetPath ?? await freePathBlock(folderForNew, todayFilenameBlock())
+  if (!(await getVaultFS().exists(path))) {
     return { content: entry.content, targetPath: path, onDisk: null, message }
   }
   const file = await getThoughtForEdit(path)
@@ -57,13 +71,12 @@ async function noteWithDraftBlock(entry: NoteDraftEntryBlock): Promise<RestoredN
 
   const folder = path.split('/').slice(0, -1).join('/')
   const name = path.split('/').pop() ?? ''
-  const free = await findFreeNoteFilenameBlock(folder, name)
-  if (!free) throw new Error(`no free file name in ${folder}`)
+  const targetPath = await freePathBlock(folder, name)
   return {
     content: splitNoteContentExactBlock(entry.content).body,
-    targetPath: folder ? `${folder}/${free}` : free,
+    targetPath,
     onDisk: null,
-    message: `${name} has another drawing now, so this note is ${free}.`,
+    message: `${name} has another drawing now, so this note is ${targetPath.split('/').pop()}.`,
   }
 }
 
@@ -102,15 +115,16 @@ export function useNoteDraftRestoreBlock(options: NoteDraftRestoreOptionsBlock):
     }
 
     let cancelled = false
-    void noteWithDraftBlock(pending).then(
+    void noteWithDraftBlock(pending, now.folder ?? '').then(
       (note) => {
-        if (cancelled) return
+        // Typed meanwhile, and not told to the page yet: this runs again with that text.
+        if (cancelled || contentRef.current !== content) return
         setPending(null)
         now.adopt(pending, note)
       },
       (error: unknown) => {
         if (cancelled) return
-        stop(`Could not read ${pending.targetPath} (${error instanceof Error ? error.message : 'unknown error'}).`)
+        stop(`Could not read ${pending.targetPath ?? now.folder ?? 'the folder'} (${error instanceof Error ? error.message : 'unknown error'}).`)
       },
     )
     // Typing, or anything else that moves the note, ends this attempt and the
@@ -118,7 +132,7 @@ export function useNoteDraftRestoreBlock(options: NoteDraftRestoreOptionsBlock):
     return () => { cancelled = true }
   }, [baseRef, busy, canSave, content, contentRef, makeThisTodo, pending, saveFailed])
 
-  return useCallback((entry: NoteDraftEntryBlock) => {
+  const restore = useCallback((entry: NoteDraftEntryBlock) => {
     if (entry.kind === 'excalidraw-delta') {
       // Strokes, not text: only the drawing itself can take them back.
       optionsRef.current.onDrawing(`These are strokes for a drawing. Open ${entry.targetPath} to restore them.`)
@@ -127,4 +141,6 @@ export function useNoteDraftRestoreBlock(options: NoteDraftRestoreOptionsBlock):
     triedSaveRef.current = false
     setPending(entry)
   }, [])
+  useDraftInFrontBlock(options.drafts ?? NO_DRAFTS, restore)
+  return restore
 }

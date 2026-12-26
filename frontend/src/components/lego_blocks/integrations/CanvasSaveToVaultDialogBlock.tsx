@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { InlineEditorBlock, preloadInlineEditorBlock } from '@/components/lego_blocks/units/ui/InlineEditorBlock'
-import { Loader2 } from 'lucide-react'
 import { Button } from '@/components/lego_blocks/units/ui/button'
 import { DialogBlock } from '@/components/lego_blocks/units/ui/DialogBlock'
 import FolderTreePickerBlock from '@/components/lego_blocks/integrations/FolderTreePickerBlock'
+import { StateLineBlock } from '@/components/lego_blocks/units/ui/StateBlock'
 import { cn } from '@/lib/utils'
 import { postItSaveDefaultsOrch } from '@/services/orchestrators/postItVaultSaveOrch'
 
@@ -45,14 +45,13 @@ export default function CanvasSaveToVaultDialogBlock({ text, onSave, onClose }: 
 
   return (
     <DialogBlock
-      title="Save to vault"
+      title="Save to your folder"
       busy={saving}
       onClose={onClose}
       footer={(
         <>
-          <Button type="button" size="sm" variant="ghost" onClick={onClose} disabled={saving}>Cancel</Button>
-          <Button type="button" size="sm" onClick={() => void handleSave()} disabled={!canSave} className="gap-1.5">
-            {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+          <Button type="button" variant="outline" onClick={onClose} disabled={saving}>Cancel</Button>
+          <Button type="button" onClick={() => void handleSave()} disabled={!canSave && !saving} busy={saving}>
             Save
           </Button>
         </>
@@ -67,7 +66,7 @@ export default function CanvasSaveToVaultDialogBlock({ text, onSave, onClose }: 
                 key={path}
                 type="button"
                 onClick={() => setFolder(path)}
-                className={cn('truncate rounded-md px-2 py-1 text-left font-mono text-xs hover:bg-muted', path === folder && 'bg-muted')}
+                className={cn('truncate rounded-md px-2 py-1 text-left font-mono text-label leading-4 hover:bg-muted', path === folder && 'bg-muted')}
                 title={path}
               >
                 {path}
@@ -81,7 +80,7 @@ export default function CanvasSaveToVaultDialogBlock({ text, onSave, onClose }: 
 
       <label className="flex flex-col gap-1">
         <span className="text-caption font-semibold text-muted-foreground">File name</span>
-        <div className="flex h-9 w-full items-center rounded-lg border border-input bg-background px-2.5 font-mono text-sm text-foreground focus-within:border-foreground/30">
+        <div className="flex h-9 w-full items-center rounded-lg border border-input bg-background px-2.5 font-mono text-reading leading-5 text-foreground focus-within:border-foreground/30">
           <InlineEditorBlock
             className="min-w-0 flex-1 overflow-hidden"
             value={filename}
@@ -97,7 +96,7 @@ export default function CanvasSaveToVaultDialogBlock({ text, onSave, onClose }: 
         {folder ? `→ ${folder}/${filename.trim() || '…'}` : 'Pick a folder'}
       </div>
 
-      {error && <div className="text-xs text-destructive">{error}</div>}
+      {error && <StateLineBlock kind="failed" inline>{error}</StateLineBlock>}
     </DialogBlock>
   )
 }

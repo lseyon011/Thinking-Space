@@ -15,6 +15,10 @@ const FILTERED_LEVELS: LevelKey[] = ['log', 'info', 'warn', 'debug']
 // minus or it silently fails to match the very message it's meant to catch.
 const LIBRARY_NOISE_PATTERNS: RegExp[] = [
   /The width\(-?\d+\) and height\(-?\d+\) of chart should be greater than 0/,
+  // pdf.js, on an iPhone or iPad, for a PDF that does not carry its own fonts: it is drawn in the nearest one.
+  /Cannot load system font: .+ installing it could help to improve PDF rendering/,
+  // react-pdf, for a damaged file: the page itself says that it could not be opened, and why.
+  /^(?:Warning: )?InvalidPDFException\b/,
 ]
 
 /** True when a formatted console message is known library dev-noise that should
@@ -23,6 +27,12 @@ const LIBRARY_NOISE_PATTERNS: RegExp[] = [
 export function isLibraryConsoleNoiseBlock(text: string): boolean {
   return !!text && LIBRARY_NOISE_PATTERNS.some(re => re.test(text))
 }
+
+/** The console's own debug line, whatever the filter below mutes: what the main process listens for (tellMainOfErrorBlock). */
+export const rawConsoleDebugBlock = console.debug.bind(console)
+
+/** What a kit piece tells whoever builds a tab with it, in development only: never muted. */
+const isToTheBuilder = (first: unknown): boolean => typeof first === 'string' && first.startsWith('[kit] ')
 
 let installed = false
 
@@ -51,23 +61,13 @@ export function setConsoleWarningsVisible(visible: boolean): void {
   }
 }
 
-export function subscribeConsoleWarningsVisible(listener: (visible: boolean) => void): () => void {
-  const handler = () => listener(readFlag())
-  window.addEventListener(STORAGE_EVENT, handler)
-  window.addEventListener('storage', handler)
-  return () => {
-    window.removeEventListener(STORAGE_EVENT, handler)
-    window.removeEventListener('storage', handler)
-  }
-}
-
 export function installConsoleNoiseFilterBlock(): void {
   if (installed) return
   installed = true
   for (const level of FILTERED_LEVELS) {
     const original = console[level].bind(console)
     console[level] = (...args: unknown[]) => {
-      if (readFlag()) original(...args)
+      if (readFlag() || isToTheBuilder(args[0])) original(...args)
     }
   }
   // Pattern-targeted console.error filter — only drops known library-warning

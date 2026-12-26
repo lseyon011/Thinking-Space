@@ -14,14 +14,16 @@
 
 import { setPassItemBlock, type PassItemBlock, type PassItemStateBlock } from '@/services/lego_blocks/units/passQueueBlock'
 import { runContract } from '@/services/orchestrators/intelligenceOrch'
-import { STORAGE_KEYS, getJsonStorageItem, setJsonStorageItem } from '@/services/orchestrators/storageOrch'
+import { isAiAwayBlock } from '@/services/lego_blocks/units/intelligence/intelligenceErrorsBlock'
+import { STORAGE_KEYS, getJsonStorageItem, setJsonStorageItem } from '@/services/lego_blocks/units/storageKeyBlock'
 import { setRssItemAiSummaryOrch } from '@/services/orchestrators/rssFeedOrch'
 import { isElectron } from '@/services/lego_blocks/integrations/fsBlock'
-import { readDefaultProviderBlock, resolveProviderBlock } from '@/services/lego_blocks/integrations/intelligence/providerRegistryBlock'
+import { readFeedAiReaderBlock, subscribeFeedAiReaderBlock } from '@/services/lego_blocks/integrations/feedAiReaderSettingBlock'
+import { resolveProviderBlock } from '@/services/lego_blocks/integrations/intelligence/providerRegistryBlock'
 import type { ProviderId } from '@/services/lego_blocks/units/intelligence/modelProfileBlock'
 import { rssReaderFeedsBlock, type RssFeedItemBlock, type RssFeedPreferencesBlock, type RssFeedResultBlock } from '@/services/lego_blocks/units/rssFeedBlock'
 import { localDayBlock, rssTopicItemsBlock } from '@/services/lego_blocks/units/rssTopicBlock'
-import { loadRssTopicsOrch, readAskedRssTopicsDayOrch, rssOutsideItemsOrch, rssTopicsWorkOrch, runRssOutsidePassOrch, runRssThemeNotePassOrch, runRssTopicCardPassOrch, runRssTopicSortPassOrch, runRssTopicThemePassOrch } from '@/services/orchestrators/rssTopicOrch'
+import { askRssTopicsAgainOrch, loadRssTopicsOrch, readAskedRssTopicsDayOrch, rssOutsideItemsOrch, rssTopicsWorkOrch, runRssOutsidePassOrch, runRssThemeNotePassOrch, runRssTopicCardPassOrch, runRssTopicSortPassOrch, runRssTopicThemePassOrch } from '@/services/orchestrators/rssTopicOrch'
 import {
   ARTICLE_SUMMARY_TEXT_CHARS_BLOCK,
   articleSummaryContract,
@@ -34,36 +36,9 @@ const LOOKBACK_DAYS = 3
 /** Articles read per pass; the next pass picks up the rest. */
 const MAX_PER_PASS = 120
 
-export interface FeedAiReaderSettingsBlock {
-  on: boolean
-}
-
-export const FEED_AI_PROVIDER_LABELS_BLOCK: Record<ProviderId, string> = {
-  'openai-compat': 'Local model',
-  'claude-cli': 'Claude (CLI)',
-  anthropic: 'Claude (API)',
-}
-
 /** The provider a pass would use now: Settings → AI's default (or the first one set up). */
 export function feedAiReaderProviderOrch(): ProviderId {
   return resolveProviderBlock().id
-}
-
-/**
- * Unset: on when the app's default is the local model, otherwise off, so
- * tokens are never spent unasked. (Earlier versions stored a provider of their
- * own; anything but 'off' there means on.)
- */
-export function readFeedAiReaderOrch(): FeedAiReaderSettingsBlock {
-  const stored = getJsonStorageItem<{ on?: boolean; provider?: string }>(STORAGE_KEYS.feedAiReader, {})
-  if (typeof stored.on === 'boolean') return { on: stored.on }
-  if (stored.provider) return { on: stored.provider !== 'off' }
-  return { on: readDefaultProviderBlock() === 'openai-compat' }
-}
-
-export function writeFeedAiReaderOrch(next: FeedAiReaderSettingsBlock): void {
-  setJsonStorageItem(STORAGE_KEYS.feedAiReader, next)
-  notifyBlock()
 }
 
 export function feedAiReadAvailableOrch(): boolean {
@@ -107,6 +82,8 @@ export function readFeedAiReadProgressOrch(): FeedAiReadProgressBlock | null {
   return progress
 }
 
+subscribeFeedAiReaderBlock(notifyBlock)
+
 export function subscribeFeedAiReadOrch(listener: () => void): () => void {
   listeners.add(listener)
   return () => { listeners.delete(listener) }
@@ -116,8 +93,10 @@ export function readLastFeedAiReadOrch(): FeedAiReadPassBlock | null {
   return getJsonStorageItem<FeedAiReadPassBlock | null>(STORAGE_KEYS.feedAiReadLast, null)
 }
 
-/** Articles that failed this session; not asked for again until the app restarts. */
+/** Articles that failed this session; not asked for again until the app restarts or a person asks. */
 const failedThisSession = new Set<string>()
+/** Of those, the ones a person asked for again: asked as theirs, or the useless answer from before would stand. */
+const askedAgain = new Set<string>()
 
 /** Recent articles the AI has not read (under the current prompt), newest first. */
 export function feedAiUnreadItemsBlock(feeds: RssFeedResultBlock[], now = Date.now()): Array<{ item: RssFeedItemBlock; source: string }> {
@@ -165,7 +144,7 @@ function runFeedAiReadPassOrch(
         title: item.title,
         source,
         text: plainArticleTextBlock(item.description).slice(0, ARTICLE_SUMMARY_TEXT_CHARS_BLOCK),
-      }, { provider, scope: 'feed' })
+      }, { provider, scope: 'feed', ...(askedAgain.delete(item.id) ? { priority: 'interactive' as const } : {}) })
       if (result.ok && result.value) {
         // runContract types the value from the schema (a string); finalize made it this
         const value = result.value as unknown as ArticleSummaryOutputBlock
@@ -184,14 +163,14 @@ function runFeedAiReadPassOrch(
         mark(item.id, 'fetched', `${points} ${points === 1 ? 'point' : 'points'}`)
       } else {
         pass.failed += 1
-        failedThisSession.add(item.id)
         pass.error = result.ok ? 'The model gave no usable summary.' : result.error.message
         mark(item.id, 'failed', pass.error ?? undefined)
-        // A provider that is off or missing fails every article the same way
-        if (!result.ok && /not configured|no model|unavailable|ECONNREFUSED|fetch failed/i.test(result.error.message)) {
+        // An AI that is away fails every article the same way: this one is asked for again too
+        if (!result.ok && isAiAwayBlock(result.error)) {
           pass.providerDown = true
           break
         }
+        failedThisSession.add(item.id)
       }
     }
     pass.items = items
@@ -210,11 +189,16 @@ export function runFeedAiNextOrch(
   feeds: RssFeedResultBlock[],
   preferences: RssFeedPreferencesBlock | null,
   onRead: (item: RssFeedItemBlock) => void,
-  /** Asked for by hand: try the provider again even within the wait after it was down */
+  /** Asked for by hand: what failed is tried again, and the provider too within the wait after it was down */
   force = false,
 ): Promise<FeedAiReadPassBlock | null> {
+  if (force) {
+    failedThisSession.clear()
+    // All that wait, not only what failed since the start: what failed before it is remembered too
+    for (const { item } of feedAiUnreadItemsBlock(feeds)) askedAgain.add(item.id)
+  }
   if (running) return running
-  if (!readFeedAiReaderOrch().on || !feedAiReadAvailableOrch() || !preferences) return Promise.resolve(null)
+  if (!readFeedAiReaderBlock().on || !feedAiReadAvailableOrch() || !preferences) return Promise.resolve(null)
   const provider = feedAiReaderProviderOrch()
   const last = readLastFeedAiReadOrch()
   if (!force && last?.providerDown && last.provider === provider
@@ -222,6 +206,10 @@ export function runFeedAiNextOrch(
   running = (async () => {
     await loadRssTopicsOrch()
     const today = localDayBlock(new Date())
+    // A past day that is open in the Feed: its topics, once today's are done
+    const askedDay = readAskedRssTopicsDayOrch()
+    if (askedDay) await loadRssTopicsOrch(askedDay)
+    if (force) for (const day of askedDay ? [today, askedDay] : [today]) await askRssTopicsAgainOrch(day)
     const readerItems = rssReaderFeedsBlock(feeds, preferences).flatMap(feed => feed.items)
     const unreadList = feedAiUnreadItemsBlock(feeds)
     const unread = new Set(unreadList.map(({ item }) => item.id))
@@ -230,9 +218,6 @@ export function runFeedAiNextOrch(
     // What the AI read in the other sources: placed against the reading list's topics, then a paragraph per theme
     const outsideItems = rssOutsideItemsOrch(feeds, preferences, today)
     const topicWork = rssTopicsWorkOrch(topicItems, today, outsideItems)
-    // A past day that is open in the Feed: its topics, once today's are done
-    const askedDay = readAskedRssTopicsDayOrch()
-    if (askedDay) await loadRssTopicsOrch(askedDay)
     const askedItems = askedDay ? rssTopicItemsBlock(readerItems, askedDay) : []
     const askedOutside = askedDay ? rssOutsideItemsOrch(feeds, preferences, askedDay) : []
     const askedWork = askedDay ? rssTopicsWorkOrch(askedItems, askedDay, askedOutside) : { unsorted: [], themes: [], outside: [], cards: [], notes: 0 }

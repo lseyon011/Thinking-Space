@@ -14,24 +14,16 @@
 export const IS_STATIC_WEB_BUILD_BLOCK = import.meta.env.VITE_HASH_ROUTER === 'true'
 
 const STATIC_WEB_HIDDEN_ROUTES_BLOCK = new Set([
-  '/webull',
-  '/real-estate',
-  '/wh-work',
-  '/password-manager',
-  '/personal-tools',
   '/personal-extension',
   '/textbooks',
-  '/si-research',
   '/ai/schedules',
 ])
 
 const STATIC_WEB_HIDDEN_SETTINGS_TABS_BLOCK = new Set([
   'ai',
+  'accounts',
   'web_bookmarks',
-  'google_docs_sheets',
   'rss',
-  'webull',
-  'si_research',
 ])
 
 /** Whether `route` is left out of the static web build. */

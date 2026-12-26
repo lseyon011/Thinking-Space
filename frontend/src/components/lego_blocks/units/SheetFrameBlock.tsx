@@ -1,9 +1,11 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
+import { OverlaySurfaceBlock } from '@/components/lego_blocks/units/ui/OverlaySurfaceBlock'
 import { PanelLeftOpen, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useResizableSheetBlock } from '@/components/lego_blocks/hooks/useResizableSheetBlock'
 import SheetResizeHandleBlock from '@/components/lego_blocks/units/SheetResizeHandleBlock'
+import { Button } from '@/components/lego_blocks/units/ui/button'
+import { IconButtonBlock } from '@/components/lego_blocks/units/ui/TabActionsBlock'
 
 // The slide-over frame every right-hand sheet is built on: the scrim, the
 // resizable panel, its surface and layer, and Esc to close. What goes inside
@@ -44,17 +46,6 @@ export function SheetFrameBlock({
   aside?: ReactNode
   children: ReactNode
 }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return
-      const target = e.target
-      if (target instanceof Element && target.closest('[data-prevent-sheet-escape="true"]')) return
-      onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
-
   const sheet = useResizableSheetBlock(sheetKey, defaultWidth, minWidth ? { minWidth } : undefined)
   // The aside needs room left of the sheet: in a narrow window it is not drawn at all rather than crushed.
   const [viewport, setViewport] = useState(() => (typeof window === 'undefined' ? 0 : window.innerWidth))
@@ -68,26 +59,30 @@ export function SheetFrameBlock({
   // Without room, the aside waits behind a small button on the sheet's edge and opens over the sheet when asked.
   const [asideOpen, setAsideOpen] = useState(false)
 
-  return createPortal(
+  return (
+    // The layers below are within the sheet's own.
+    <OverlaySurfaceBlock layer={121} onClose={onClose}>
     <>
       {/* No-drag, the sheet and its backdrop: the window's drag strip along the top would otherwise take the
           clicks meant for whatever a sheet puts there (its Back button), as Electron hit-tests drag regions
           beneath anything drawn over them. */}
       <div className="fixed inset-0 z-[120] ltm-scrim [-webkit-app-region:no-drag]" onClick={onClose} />
-      <SheetResizeHandleBlock {...sheet.handle} />
       {aside && asideRoom < 320 && (
         <>
-          <button
+          <Button
             type="button"
+            variant="outline"
+            size="lg"
+            square
             onClick={() => setAsideOpen(value => !value)}
             aria-expanded={asideOpen}
             aria-label="Where this sits"
             title="Where this sits"
             style={{ right: `calc(min(96vw, ${sheet.width}px) - 18px)` }}
-            className="fixed top-20 z-[123] flex h-9 w-9 items-center justify-center rounded-full border border-border bg-card text-muted-foreground shadow-md hover:text-foreground"
+            className="fixed top-20 z-[123]"
           >
-            <PanelLeftOpen className="h-4 w-4" />
-          </button>
+            <PanelLeftOpen />
+          </Button>
           {asideOpen && (
             <>
               <div className="fixed inset-0 z-[123]" onClick={() => setAsideOpen(false)} />
@@ -115,32 +110,28 @@ export function SheetFrameBlock({
         role="dialog"
         aria-modal="true"
         aria-label={ariaLabel}
+        tabIndex={-1}
         onSubmit={onSubmit as never}
         data-ltm-sheet=""
         style={{ width: `min(96vw, ${sheet.width}px)` }}
         className={cn(
-          'fixed inset-y-0 right-0 z-[121] flex flex-col overflow-hidden [-webkit-app-region:no-drag] border-l border-black/[0.06] bg-card pt-[max(env(safe-area-inset-top),3.5rem)] shadow-modal animate-slide-in dark:border-white/[0.06] sm:pt-0',
+          'fixed inset-y-0 right-0 z-[121] flex flex-col overflow-hidden pb-[var(--ltm-keyboard-inset,0px)] outline-none [-webkit-app-region:no-drag] border-l border-black/[0.06] bg-card pt-[max(var(--ltm-safe-top,0px),3.5rem)] shadow-modal animate-slide-in dark:border-white/[0.06] sm:pt-[var(--ltm-safe-top,0px)]',
           sheet.resizing && 'select-none',
           className,
         )}
       >
         {children}
       </Panel>
-    </>,
-    document.body,
+      <SheetResizeHandleBlock {...sheet.handle} />
+    </>
+    </OverlaySurfaceBlock>
   )
 }
 
 /** The close button every sheet's header ends with. */
 export function SheetCloseButtonBlock({ onClose, className }: { onClose: () => void; className?: string }) {
   return (
-    <button
-      type="button"
-      onClick={onClose}
-      className={cn('rounded-md p-1 text-muted-foreground hover:bg-muted', className)}
-      aria-label="Close"
-    >
-      <X className="h-5 w-5" />
-    </button>
+    <IconButtonBlock icon={X} label="Close" className={className} onClick={onClose} />
   )
 }
+

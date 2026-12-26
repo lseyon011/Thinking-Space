@@ -1,4 +1,5 @@
 import type { VaultFS } from '@/services/lego_blocks/integrations/fsBlock'
+import { VaultFileChangedError } from '@/services/lego_blocks/units/vaultFileChangedBlock'
 
 /** A vault held in memory, for tests of code that reads and writes through `getVaultFS()`. */
 export function createMemoryVaultFsBlock(initial: Record<string, string> = {}) {
@@ -14,9 +15,12 @@ export function createMemoryVaultFsBlock(initial: Record<string, string> = {}) {
     async read(path) {
       const text = files.get(path)
       if (text === undefined) throw new Error(`No such file: ${path}`)
-      return text
+      const bytes = binary.get(path)
+      return bytes ? new TextDecoder().decode(bytes) : text
     },
-    async write(path, data) {
+    async write(path, data, { expected } = {}) {
+      if (expected === null && files.has(path)) throw new Error(`File already exists: ${path}`)
+      if (typeof expected === 'string' && (!files.has(path) || await fs.read(path) !== expected)) throw new VaultFileChangedError(path, !files.has(path))
       binary.delete(path)
       files.set(path, data)
       clock += 1
@@ -52,7 +56,11 @@ export function createMemoryVaultFsBlock(initial: Record<string, string> = {}) {
       }))
     },
     async walkVault() { return [] },
-    async stat(path) { return { size: files.get(path)?.length ?? 0, mtime: mtimes.get(path) ?? 0 } },
+    async stat(path) {
+      // As every real one does
+      if (!await fs.exists(path)) throw new Error(`No such file: ${path}`)
+      return { size: files.get(path)?.length ?? 0, mtime: mtimes.get(path) ?? 0 }
+    },
     async exists(path) { return files.has(path) || folders.has(path) || [...files.keys()].some(file => file.startsWith(`${path}/`)) },
     async mkdir(path) { folders.add(path) },
     async delete(path) { files.delete(path); binary.delete(path) },

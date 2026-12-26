@@ -1,0 +1,123 @@
+/* What a finger and a small screen ask of every page. */
+
+/* On the iPhone nothing a person reads is under 13pt (APPLE-HIG.md, "Type"): the Mac's small sizes
+   (tailwind.config.js) take their value from here. Marks inside a chart (micro, nano, mini) stay. */
+html[data-ltm-ios-phone='true'] {
+  --type-caption: 13px;
+  --type-label: 13px;
+  --type-xs: 13px;
+}
+
+/* The iPad is held at an arm's length, not at a phone's: the Mac's sizes go up by two points, nothing a person reads
+   is under 13, and a list beside a page is as wide as its words ask. An iPad window of a phone's width is the phone
+   (appSurfaceBlock.ts). `--grow-*` is the system's text size (text-size.css), which this then answers by itself. */
+html[data-ltm-ios]:not([data-ltm-ios-phone='true']) {
+  --type-micro: calc(11px * var(--grow-small, 1));
+  --type-caption: calc(13px * var(--grow-small, 1));
+  --type-label: calc(13px * var(--grow-small, 1));
+  --type-xs: calc(13px * var(--grow-small, 1));
+  --type-body: calc(15px * var(--grow-text, 1));
+  --type-reading: calc(16px * var(--grow-text, 1));
+  --type-title: calc(17px * var(--grow-text, 1));
+  --type-lead: calc(17px * var(--grow-text, 1));
+  --type-section: calc(18px * var(--grow-text, 1));
+  --type-heading: calc(22px * var(--grow-title, 1));
+  --type-page: calc(26px * var(--grow-title, 1));
+  --type-display: calc(28px * var(--grow-title, 1));
+  --grow-line: calc(1.12 * var(--grow-text, 1));
+  --sidebar-width: 240px;
+  --sidebar-width-wide: 300px;
+
+  .rounded-press { --type-body: calc(15px * var(--grow-small, 1)); }
+  .ltm-app-shell .ltm-explorer-row { font-size: var(--type-body); }
+}
+@media (min-width: 1024px) {
+  html[data-ltm-ios]:not([data-ltm-ios-phone='true']) {
+    --sidebar-width: 280px;
+    --sidebar-width-wide: 340px;
+  }
+}
+
+/* A finger gets 44 points in height on a control that keeps its own, smaller look (a segment, a
+   switch, a chip). Upwards and downwards only: sideways it would take its neighbour's touches. */
+@media (pointer: coarse) {
+  .ltm-touch-target {
+    min-width: 2.75rem !important;
+    min-height: 2.75rem !important;
+  }
+  /* One that is placed already (the × in a search field) stays where it is. */
+  .ltm-touch-reach:not(:disabled, .absolute, .fixed) {
+    position: relative;
+  }
+  .ltm-touch-reach:not(:disabled)::after {
+    content: '';
+    position: absolute;
+    inset-inline: 0;
+    top: 50%;
+    height: max(100%, 2.75rem);
+    transform: translateY(-50%);
+  }
+}
+
+/* On iPhone a slide-over is the next screen, not a panel: every sheet tagged
+   `data-ltm-sheet` fills the screen edge to edge, pushes in from the right,
+   and clears the status bar and home indicator itself. SheetResizeHandleBlock
+   takes the native-chrome immersion lease while it is open, so the dock and
+   top veil hide instead of floating over it (IOS-NATIVE-CHROME). */
+html[data-ltm-ios-phone='true'] [data-ltm-sheet] {
+  width: 100vw !important;
+  max-width: none !important;
+  border-left-width: 0 !important;
+  box-shadow: none !important;
+  padding-top: var(--ltm-safe-top) !important;
+  /* The keyboard too: without it a form's last field and its Add button stay under it. */
+  padding-bottom: max(var(--safe-area-inset-bottom), var(--ltm-keyboard-inset, 0px)) !important;
+  animation: ltm-sheet-push 340ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+@keyframes ltm-sheet-push {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-ltm-ios-phone='true'] [data-ltm-sheet] { animation: none; }
+}
+
+/* A turned iPhone has its camera at one side. Home runs its picture under it; every other page, and
+   a sheet, keeps clear. These insets are zero everywhere else. */
+.ltm-app-shell[data-ltm-surface='capacitor-ios'] .ltm-app-main:not(:where(:has(.ltm-page-edge-bleed:not([aria-hidden='true'] *)))) {
+  padding-left: var(--ltm-safe-left, 0px);
+  padding-right: var(--ltm-safe-right, 0px);
+}
+[data-ltm-sheet] {
+  padding-right: var(--ltm-safe-right, 0px);
+}
+
+/* An upright iPad mini: in the reader's bar the paper's tone is its mark and the lines between go, so that every tool is in view. */
+@media (min-width: 640px) and (max-width: 800px) {
+  html[data-ltm-ios] :is([data-reader-part='word'], [data-reader-part='line']) { display: none; }
+  html[data-ltm-ios] [data-reader-part='mark'] { display: block; }
+}
+
+/* An upright iPad has no room for a list and a page that is read: the list has it all until something is opened, and
+   what is opened lies over the list, which keeps its place. By its shape, not a width: a 13-inch one is 1032 wide. `data-reading` on the grid says something is open. */
+@media (orientation: portrait) {
+  html[data-ltm-ios] .ltm-list-beside-page {
+    grid-template-columns: minmax(0, 1fr);
+    > * { grid-area: 1 / 1; }
+    &:not([data-reading='true']) > :last-child,
+    &[data-reading='true'] > :first-child { visibility: hidden; }
+    > :last-child { border-left-width: 0; }
+  }
+}
+
+/* A row of controls that scrolls sideways fades out at the end where more of it lies. The scroll itself moves the
+   fade: no script, and a row that fits has none. */
+@property --more-beside { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@supports (animation-timeline: scroll()) {
+  html[data-ltm-ios] .ltm-more-beside {
+    mask-image: linear-gradient(to left, transparent, #000 var(--more-beside));
+    animation: ltm-more-beside linear both;
+    animation-timeline: scroll(self inline);
+  }
+  @keyframes ltm-more-beside { from, 90% { --more-beside: 32px; } to { --more-beside: 0px; } }
+}

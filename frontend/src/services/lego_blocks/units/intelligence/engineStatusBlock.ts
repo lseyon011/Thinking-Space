@@ -17,6 +17,14 @@
 // Pure probing and parsing; the polling loop and dispatch gate live in
 // engineMonitorBlock.
 
+import { isThisComputerUrlBlock } from '../../../../../electron/src/lego_blocks/thisComputerBlock'
+import type { LocalModelControlBlock } from '@/services/lego_blocks/units/localModelControlTypesBlock'
+import {
+  parseAvailableModelsBlock,
+  parseLocalModelFactsBlock,
+  type AvailableLocalModelBlock,
+  type LocalModelFactsBlock,
+} from '@/services/lego_blocks/units/intelligence/localModelProfileBlock'
 import { normalizeBaseUrlBlock } from '@/services/lego_blocks/units/intelligence/serverProfileBlock'
 
 /** Where a supervisor managing a loopback engine reports. Only consulted when
@@ -32,7 +40,7 @@ export type EngineStateKind =
   | 'ready'       // Alive and accepting work
   | 'starting'    // Supervisor is bringing the engine up
   | 'restarting'  // Engine died or was recycled; supervisor is restarting it
-  | 'paused'      // Supervisor is holding the engine down on purpose (battery, memory pressure)
+  | 'paused'      // Supervisor is holding the engine down on purpose (battery, memory pressure, a busy computer, the person)
   | 'failed'      // Supervisor's circuit breaker is open; it retries later on its own
   | 'unhealthy'   // Unsupervised engine reports itself not alive
   | 'down'        // Nothing answered
@@ -75,11 +83,25 @@ export interface EngineStateBlock {
   source: 'supervisor' | 'health' | 'models' | 'none'
   /** One line a person can read: why it is not ready. */
   reason?: string
+  /** A pause that was meant: other work needs the computer, or the person turned it off, and then it does not come back by itself. */
+  pausedBy?: 'busy' | 'person'
+  /** The choice the supervisor has really taken (localModelControlCoreBlock); absent when it takes none. */
+  control?: LocalModelControlBlock | null
+  /** Why it will not do what was chosen, in its own words. */
+  controlRefused?: string
   /** Supervisor's own estimate of when to look again. */
   retryAfterS?: number | null
   /** When the current state began (ISO), when the supervisor says. */
   since?: string
   model?: string | null
+  /** What the supervisor says about that model. */
+  modelFacts?: LocalModelFactsBlock
+  /** Every model on disk, when the supervisor lists them. */
+  availableModels?: Omit<AvailableLocalModelBlock, 'loaded'>[] | null
+  /** The program running it, as the supervisor names it: "omlx". */
+  engineName?: string
+  /** The supervisor gave up on its first choice of engine and runs the spare one. */
+  isFallback?: boolean
   failuresLastHour?: number
   lastFailure?: EngineFailureBlock | null
   memoryPressure?: string
@@ -90,10 +112,6 @@ export interface EngineStateBlock {
 /** States the dispatch gate lets work through. */
 export function isEngineDispatchableBlock(kind: EngineStateKind): boolean {
   return kind === 'ready' || kind === 'unmanaged'
-}
-
-function isLoopbackUrlBlock(url: URL): boolean {
-  return url.hostname === '127.0.0.1' || url.hostname === 'localhost' || url.hostname === '::1' || url.hostname === '[::1]'
 }
 
 function portOfBlock(url: URL): string {
@@ -153,12 +171,23 @@ const SUPERVISOR_KINDS: Record<string, EngineStateKind> = {
   failed: 'failed',
   paused_on_battery: 'paused',
   paused_memory_pressure: 'paused',
+  paused_busy: 'paused',
+  paused_by_person: 'paused',
 }
 
 const PAUSE_REASONS: Record<string, string> = {
   paused_on_battery: 'On battery',
   paused_memory_pressure: 'Memory pressure critical',
   paused_maintenance: 'Maintenance',
+  paused_busy: 'The Mac is busy',
+  paused_by_person: 'Turned off in Settings',
+}
+
+const PAUSED_BY: Record<string, EngineStateBlock['pausedBy']> = { paused_busy: 'busy', paused_by_person: 'person' }
+
+function parseControlBlock(raw: unknown): LocalModelControlBlock | null {
+  const { mode, giveWayWhenBusy } = (raw ?? {}) as Record<string, unknown>
+  return (mode === 'auto' || mode === 'off') && typeof giveWayWhenBusy === 'boolean' ? { mode, giveWayWhenBusy } : null
 }
 
 /** "paused_some_new_thing" → "Paused some new thing". */
@@ -197,9 +226,16 @@ export function parseSupervisorStatusBlock(body: unknown, engineUrl: URL, now = 
     kind: resolvedKind,
     source: 'supervisor',
     reason: PAUSE_REASONS[state] ?? asString(b.reason) ?? (SUPERVISOR_KINDS[state] ? undefined : humanizeStateBlock(state)),
+    pausedBy: PAUSED_BY[state],
+    control: parseControlBlock(b.control),
+    controlRefused: asString((b.control as { refused?: unknown } | null | undefined)?.refused)?.slice(0, 300),
     retryAfterS: asNumber(b.retry_after_s) ?? null,
     since: asString(b.since),
     model: asString(engine.model) ?? null,
+    modelFacts: parseLocalModelFactsBlock(engine),
+    availableModels: parseAvailableModelsBlock(b.available_models),
+    engineName: asString(engine.name),
+    isFallback: engine.is_fallback === true,
     failuresLastHour: asNumber(b.failures_last_hour),
     lastFailure: parseEngineFailureBlock(b.last_failure),
     memoryPressure: asString(system.memory_pressure),
@@ -224,7 +260,7 @@ export async function probeEngineStateBlock(
     return { kind: 'down', source: 'none', reason: 'Invalid base URL', checkedAt: now }
   }
 
-  if (isLoopbackUrlBlock(engineUrl)) {
+  if (isThisComputerUrlBlock(engineUrl)) {
     try {
       const res = await fetchWithTimeoutBlock(SUPERVISOR_STATUS_URL, SUPERVISOR_TIMEOUT_MS)
       if (res.ok) {
@@ -262,7 +298,8 @@ export async function probeEngineStateBlock(
 
   try {
     const res = await fetchWithTimeoutBlock(`${baseUrl}/models`, HEALTH_TIMEOUT_MS)
-    if (res.ok) return { kind: 'unmanaged', source: 'models', checkedAt: now }
+    // This probe has no key. A server that asks for one is up.
+    if (res.ok || res.status === 401 || res.status === 403) return { kind: 'unmanaged', source: 'models', checkedAt: now }
     return { kind: 'down', source: 'models', reason: `Server answered HTTP ${res.status}`, checkedAt: now }
   } catch {
     return { kind: 'down', source: 'models', reason: 'Server unreachable', checkedAt: now }
@@ -271,7 +308,7 @@ export async function probeEngineStateBlock(
 
 export type EngineToneBlock = 'ok' | 'waiting' | 'paused' | 'down' | 'unknown'
 
-/** Status-dot colour per tone, shared by the menu card and the ⋯ dot. */
+/** Status-dot colour per tone, shared by the AI sheet and the ⋯ dot. */
 export const ENGINE_DOT_CLASS: Record<EngineToneBlock, string> = {
   ok: 'bg-success-vivid',
   unknown: 'bg-muted-foreground/50',
@@ -280,8 +317,8 @@ export const ENGINE_DOT_CLASS: Record<EngineToneBlock, string> = {
   down: 'bg-destructive-vivid',
 }
 
-/** The one line a person reads about the engine, shared by the AI Runs banner,
- *  the menu card and the ⋯ dot so all three say the same thing. */
+/** The one line a person reads about the engine, shared by the ⋯ menu,
+ *  the AI engine and runs sheet and the ⋯ dot so all three say the same thing. */
 export function describeEngineStateBlock(
   state: EngineStateBlock,
   now = Date.now(),
@@ -301,6 +338,7 @@ export function describeEngineStateBlock(
     case 'restarting':
       return { tone: 'waiting', label: 'Restarting', detail: [state.reason, retryText].filter(Boolean).join(' · ') || undefined }
     case 'paused':
+      if (state.pausedBy === 'person') return { tone: 'paused', label: 'Off', detail: state.reason }
       return { tone: 'paused', label: 'Paused', detail: state.reason ? `${state.reason} · resumes on its own` : undefined }
     case 'failed':
       return {
@@ -314,8 +352,16 @@ export function describeEngineStateBlock(
     case 'unhealthy':
       return { tone: 'down', label: 'Unhealthy', detail: state.reason }
     case 'down':
-      return { tone: 'down', label: 'Down', detail: state.reason }
+      return { tone: 'down', label: 'Off', detail: state.reason }
   }
+}
+
+/** For a person who asked it something while it is paused: why there is no answer. Null when it is not paused. */
+export function pausedWhyBlock(state: EngineStateBlock): string | null {
+  if (state.kind !== 'paused') return null
+  if (state.pausedBy === 'person') return 'The local model is turned off. Turn it on in Settings, under AI.'
+  if (state.pausedBy === 'busy') return 'The local model is paused because the Mac is busy. Try again when it is quieter.'
+  return `The local model is paused${state.reason ? `: ${state.reason}` : ''}. Try again in a while.`
 }
 
 /** 45s, 4m 12s, 1h 15m — durations people read, not 3124.9s. */
@@ -330,7 +376,7 @@ function fmtRateBlock(n: number): string {
   return n < 10 ? n.toFixed(1) : String(Math.round(n))
 }
 
-/** The speed line shared by the menu card and the AI Runs status line. The
+/** The speed line of the AI engine and runs sheet. The
  *  engine's own figure when it reports one; otherwise the app's end-to-end
  *  estimate, labelled as such — it includes prompt reading and waiting, so it
  *  reads well under what the engine is actually doing. */

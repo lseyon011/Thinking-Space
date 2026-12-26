@@ -3,6 +3,9 @@
 // editor, not what the note's file holds. See docs/contracts/DURABILITY.md.
 
 import 'fake-indexeddb/auto'
+// Loaded with the file, where no time limit applies; the imports inside the tests then return at once.
+import '@/components/orchestrators/useNoteComposerOrch'
+import 'fake-indexeddb/auto'
 
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -72,8 +75,10 @@ beforeEach(() => {
   localStorage.clear()
   vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date(`${TODAY}T12:00:00`) })
 })
-afterEach(() => {
+afterEach(async () => {
   cleanup()
+  // The last save ends here, not in the next test: a page that opens the same note waits for it
+  await vi.advanceTimersByTimeAsync(5000)
   vi.useRealTimers()
 })
 
@@ -149,6 +154,17 @@ describe('Restore when the note has text on disk', () => {
     expect(text).toContain('the recovered words')
     expect(text).toContain('uuid: "u-1"')
     expect(notes()).toHaveLength(1)
+  })
+
+  it('gives a draft that belongs to no file its own note', async () => {
+    const open = `thoughts/${TODAY}.md`
+    const { result } = await openComposer({ [open]: fileText('written this morning\n') }, [draft({ targetPath: null })])
+    act(() => result.current.recoverDraft(result.current.recoverableDrafts[0]))
+    await settle()
+    expect(vault.files.get(open)).toBe(fileText('written this morning\n'))
+    expect(vault.files.get(`thoughts/${TODAY}-2.md`)).toContain('the recovered words')
+    expect(result.current.editorBody).toContain('the recovered words')
+    expect(notes()).toHaveLength(2)
   })
 
   it('goes on with the note when the draft is its next version', async () => {
@@ -289,4 +305,31 @@ describe('switching between a note and To Do mode', () => {
     expect(onDisk()).toContain('buy milk')
     expect(draftTexts()).toHaveLength(0)
   })
+})
+
+describe('The same place changed here and on another device', () => {
+  it('both texts are in the note, the other one first', async () => {
+    const { result } = await openComposer({}, [])
+    act(() => result.current.setEditorBody('Buy milk'))
+    await settle()
+    const path = `thoughts/${TODAY}.md`
+    const mine = vault.files.get(path)!
+    expect(mine).toContain('Buy milk')
+    await vault.fs.write(path, mine.replace('Buy milk', 'Buy bread for Sunday'))
+    act(() => result.current.setEditorBody('Buy apples'))
+    await settle()
+    expect(vault.files.get(path)).toContain('Buy bread for Sunday\nBuy apples')
+  })
+})
+
+it('a whole note, restored where its file is gone, keeps its own header and gets no second', async () => {
+  const whole = '---\ntitle: "Garden plan"\nplanted: 2026-03-01\ntags: [garden]\n---\nBeans by the south wall.\n'
+  const { result } = await openComposer({}, [draft({ content: whole })])
+  act(() => result.current.recoverDraft(result.current.recoverableDrafts[0]))
+  await settle()
+  const text = vault.files.get(OLD_NOTE)!
+  expect(text.match(/^---$/gm)).toHaveLength(2)
+  expect(text.startsWith('---\ntitle: "Garden plan"\nplanted: 2026-03-01\ntags: [garden]\n')).toBe(true)
+  expect(text).toContain('\nuuid: ')
+  expect(text.endsWith('---\nBeans by the south wall.\n')).toBe(true)
 })

@@ -17,12 +17,64 @@ export function compareTableValuesBlock(a: unknown, b: unknown, direction: Table
   return direction === 'asc' ? order : -order
 }
 
-/** Rows that tie keep the order they came in, whichever way the column is sorted. */
+const words = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+/** Letters, digits and spaces only: these sort the same by their characters, many times faster than by the language's rules. */
+const PLAIN = /^[A-Za-z0-9 ]*$/
+
+/**
+ * A number for each value that stands for its place in the order, equal for
+ * values that tie, `NaN` for an empty one. The slow part of a sort, done once
+ * per change: each different word is compared, not each row.
+ */
+export function tableSortKeysBlock(values: readonly unknown[]): Float64Array {
+  const keys = new Float64Array(values.length)
+  const isEmpty = (value: unknown) => value === null || value === undefined || value === '' || Number.isNaN(value)
+  if (values.every(value => typeof value === 'number' || isEmpty(value))) {
+    values.forEach((value, at) => { keys[at] = isEmpty(value) ? NaN : value as number })
+    return keys
+  }
+  const place = new Map<string, number>()
+  // Words are compared by the figures in them, which know no minus and no decimals: such amounts go by size, before the words.
+  const isAmount = (value: unknown): value is number => typeof value === 'number' && !isEmpty(value)
+  const hasAmounts = values.some(value => isAmount(value) && (value < 0 || !Number.isInteger(value)))
+  if (hasAmounts) [...new Set(values.filter(isAmount))].sort((a, b) => a - b).forEach((value, at) => place.set(String(value), at))
+  const first = place.size
+  const different = new Set<string>()
+  for (const value of values) if (!isEmpty(value) && !place.has(String(value))) different.add(String(value))
+  const list = [...different]
+  if (list.every(word => PLAIN.test(word))) {
+    const plain = list.map(word => ({ word, by: word.toLowerCase().replace(/\d+/g, digits => digits.replace(/^0+(?=\d)/, '').padStart(20, '0')) }))
+    plain.sort((a, b) => (a.by < b.by ? -1 : a.by > b.by ? 1 : 0))
+    let at = first
+    plain.forEach((entry, index) => { if (index > 0 && plain[index - 1].by !== entry.by) at += 1; place.set(entry.word, at) })
+  } else {
+    list.sort(words.compare)
+    let at = first
+    list.forEach((word, index) => { if (index > 0 && words.compare(list[index - 1], word) !== 0) at += 1; place.set(word, at) })
+  }
+  values.forEach((value, at) => { keys[at] = isEmpty(value) ? NaN : place.get(String(value))! })
+  return keys
+}
+
+/** Rows that tie keep the order they came in, whichever way the column is sorted; empty ones are last. */
+export function orderTableRowsBlock<T>(rows: readonly T[], keys: Float64Array, direction: TableSortDirectionBlock): T[] {
+  const order = new Uint32Array(rows.length)
+  for (let at = 0; at < order.length; at += 1) order[at] = at
+  const way = direction === 'asc' ? 1 : -1
+  order.sort((a, b) => {
+    const left = keys[a]
+    const right = keys[b]
+    if (left === right) return a - b
+    const isLeftEmpty = left !== left
+    const isRightEmpty = right !== right
+    if (isLeftEmpty || isRightEmpty) return isLeftEmpty && isRightEmpty ? a - b : isLeftEmpty ? 1 : -1
+    return left < right ? -way : way
+  })
+  return Array.from(order, at => rows[at])
+}
+
 export function sortTableRowsBlock<T>(rows: T[], valueOf: (row: T) => unknown, direction: TableSortDirectionBlock): T[] {
-  return rows
-    .map((row, index) => ({ row, index, value: valueOf(row) }))
-    .sort((a, b) => compareTableValuesBlock(a.value, b.value, direction) || a.index - b.index)
-    .map(entry => entry.row)
+  return orderTableRowsBlock(rows, tableSortKeysBlock(rows.map(valueOf)), direction)
 }
 
 /**
@@ -46,11 +98,10 @@ export interface TableTreeRowBlock<T> {
 }
 
 // Deep enough for any real nesting; a row that (wrongly) sits under itself stops here.
-const DEEPEST = 8
+export const TABLE_DEEPEST_BLOCK = 8
 
 /**
- * The rows with what sits under each one after it, as deep as it goes. Only
- * the top rows are ever sorted: what is under a row keeps its own order.
+ * The rows with what sits under each one after it, as deep as it goes.
  */
 export function tableTreeRowsBlock<T>(rows: T[], {
   rowKey,
@@ -69,7 +120,7 @@ export function tableTreeRowsBlock<T>(rows: T[], {
     const canFold = folds(row)
     const open = !canFold || isOpen(key, row)
     out.push({ row, key, depth, folds: canFold, open })
-    if (depth >= DEEPEST) return
+    if (depth >= TABLE_DEEPEST_BLOCK) return
     for (const child of childrenOf?.(row, open) ?? []) add(child, depth + 1)
   }
   for (const row of rows) add(row, 0)
@@ -79,13 +130,13 @@ export function tableTreeRowsBlock<T>(rows: T[], {
 /**
  * How many of the left columns stay put while the table scrolls sideways, and
  * where each one sits: as many as asked for, so long as they leave at least
- * half the width for the rest. The first one always stays.
+ * half the width for the rest (a quarter where the person chose them). The first one always stays.
  */
-export function pinnedColumnLeftsBlock(widths: number[], boxWidth: number): number[] {
+export function pinnedColumnLeftsBlock(widths: number[], boxWidth: number, isOwn = false): number[] {
   const lefts: number[] = []
   let left = 0
   for (const width of widths) {
-    if (lefts.length > 0 && left + width > boxWidth / 2) break
+    if (lefts.length > 0 && left + width > boxWidth * (isOwn ? 0.75 : 0.5)) break
     lefts.push(left)
     left += width
   }

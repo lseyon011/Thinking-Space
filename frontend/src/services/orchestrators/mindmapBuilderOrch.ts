@@ -1,11 +1,11 @@
 import { getVaultFS } from '@/services/lego_blocks/integrations/fsBlock'
+import { replaceMadeFileBlock } from '@/services/lego_blocks/integrations/replaceMadeFileBlock'
 import {
   buildMindmapSceneFromMarkdownBlock,
-  DEFAULT_MINDMAP_BUILD_OPTIONS,
   serializeMindmapSceneToMarkdownBlock,
   suggestMindmapOutputPathBlock,
-  type MindmapBuildOptions,
 } from '@/services/lego_blocks/integrations/mindmapBuilderBlock'
+import { DEFAULT_MINDMAP_BUILD_OPTIONS, type MindmapBuildOptions } from '@/services/lego_blocks/units/mindmapOptionsBlock'
 import type { ParsedExcalidrawScene } from '@/services/lego_blocks/integrations/excalidrawFileBlock'
 
 export type { MindmapBuildOptions }
@@ -120,7 +120,7 @@ export async function saveMindmapSceneOrch(params: {
 
   const fs = getVaultFS()
   const writeStarted = nowMs()
-  await fs.write(outputPath, preview.sceneMarkdown)
+  await replaceMadeFileBlock(fs, outputPath, preview.sceneMarkdown)
   const writeMs = nowMs() - writeStarted
 
   return {
@@ -152,7 +152,7 @@ export async function saveMindmapSceneFromContentOrch(params: {
 
   const fs = getVaultFS()
   const writeStarted = nowMs()
-  await fs.write(outputPath, preview.sceneMarkdown)
+  await replaceMadeFileBlock(fs, outputPath, preview.sceneMarkdown)
   const writeMs = nowMs() - writeStarted
 
   return {

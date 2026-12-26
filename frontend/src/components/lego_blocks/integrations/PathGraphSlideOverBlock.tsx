@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
-import { X, Loader2 } from 'lucide-react'
-import VaultGraphCanvasBlock, {
-  type VaultGraphEmphasis,
-} from '@/components/lego_blocks/units/VaultGraphCanvasBlock'
+import { OverlaySurfaceBlock } from '@/components/lego_blocks/units/ui/OverlaySurfaceBlock'
+import { X } from 'lucide-react'
+import VaultGraphCanvasBlock from '@/components/lego_blocks/units/VaultGraphCanvasBlock'
+import type { VaultGraphEmphasis } from '@/components/lego_blocks/units/vaultGraphViewBlock'
 import { loadVaultGraph, type VaultGraphData, type VaultGraphNode } from '@/services/orchestrators/vaultGraphOrch'
 import { selectGraphNodesForPathBlock } from '@/services/lego_blocks/integrations/vaultGraphBlock'
 import { getProjectColor } from '@/components/lego_blocks/units/aiActivityColorsBlock'
@@ -11,6 +10,8 @@ import { useDarkModeClassBlock } from '@/components/lego_blocks/hooks/shared/use
 import { openFileInNewTabOrch } from '@/services/orchestrators/fileSystemOrch'
 import { useResizableSheetBlock } from '@/components/lego_blocks/hooks/useResizableSheetBlock'
 import SheetResizeHandleBlock from '@/components/lego_blocks/units/SheetResizeHandleBlock'
+import { IconButtonBlock } from '@/components/lego_blocks/units/ui/TabActionsBlock'
+import { ErrorStateBlock, LoadingStateBlock } from '@/components/lego_blocks/units/ui/StateBlock'
 
 export interface PathGraphTarget {
   /** Vault-relative path of the note or folder. */
@@ -97,16 +98,18 @@ export default function PathGraphSlideOverBlock({ target, onClose }: PathGraphSl
 
   const litCount = selection?.ids.size ?? 0
   const title = target.kind === 'folder'
-    ? `${leafName(target.path) || 'Vault'} · in graph`
+    ? `${leafName(target.path) || 'Your folder'} · in graph`
     : `${leafName(target.path)} · in graph`
-  const subtitle = target.kind === 'folder'
+  // Nothing is said about its links before the graph is there.
+  const subtitle = !selection ? target.path : target.kind === 'folder'
     ? (litCount > 0 ? `${litCount} note${litCount === 1 ? '' : 's'} in this folder` : 'no notes in this folder are in the graph')
     : (litCount > 0
         ? `this note + ${litCount - 1} linked note${litCount - 1 === 1 ? '' : 's'}`
         : 'this note is not in the graph yet')
 
-  return createPortal(
-    <div ref={hostRef} className="fixed inset-0 z-[100]">
+  return (
+    <OverlaySurfaceBlock layer={100} onClose={onClose}>
+    <div ref={hostRef} className="fixed inset-0">
       <style>{`
         @keyframes ltm-path-graph-slideover-in {
           from { transform: translateX(100%); }
@@ -114,42 +117,30 @@ export default function PathGraphSlideOverBlock({ target, onClose }: PathGraphSl
         }
       `}</style>
       <div className="absolute inset-0" onClick={onClose} />
-      <SheetResizeHandleBlock {...sheet.handle} />
       <div
-        className="absolute right-0 top-0 flex h-full flex-col overflow-hidden border-l border-border/40 bg-background shadow-2xl"
+        role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}
+        className="absolute right-0 top-0 flex h-full flex-col overflow-hidden border-l border-border/40 bg-background shadow-2xl outline-none"
         data-ltm-sheet="" style={{
           width: `min(94vw, ${sheet.width}px)`,
           animation: 'ltm-path-graph-slideover-in 220ms cubic-bezier(0.22, 1, 0.36, 1)',
-          paddingTop: 'env(safe-area-inset-top)',
-          paddingBottom: 'env(safe-area-inset-bottom)',
+          paddingTop: 'var(--ltm-safe-top,0px)',
+          paddingBottom: 'var(--ltm-safe-bottom,0px)',
         }}
       >
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/40 px-5 py-3">
           <div className="min-w-0">
-            <div className="truncate text-sm font-semibold text-foreground">{title}</div>
+            <div className="truncate text-reading leading-5 font-semibold text-foreground">{title}</div>
             <div className="truncate text-caption text-muted-foreground">{subtitle}</div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-full p-1.5 text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
-            aria-label="Close"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <IconButtonBlock icon={X} label="Close" className="-mr-1.5" onClick={onClose} />
         </div>
 
         <div className="relative min-h-0 flex-1">
           {loading && (
-            <div className="absolute inset-0 flex items-center justify-center gap-2 text-sm text-muted-foreground">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              Building the graph…
-            </div>
+            <div className="absolute inset-0 flex"><LoadingStateBlock shape="pane" label="Building the graph" /></div>
           )}
           {error && !loading && (
-            <div className="absolute inset-0 flex items-center justify-center px-6 text-center text-sm text-muted-foreground">
-              {error}
-            </div>
+            <div className="absolute inset-0 flex"><ErrorStateBlock fill title="The graph could not be drawn" description={error} /></div>
           )}
           {data && !error && (
             <VaultGraphCanvasBlock
@@ -166,7 +157,8 @@ export default function PathGraphSlideOverBlock({ target, onClose }: PathGraphSl
           )}
         </div>
       </div>
-    </div>,
-    document.body,
+      <SheetResizeHandleBlock {...sheet.handle} />
+    </div>
+    </OverlaySurfaceBlock>
   )
 }

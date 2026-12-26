@@ -4,79 +4,81 @@ export const STORAGE_KEYS = {
   /** The Mac's selection colour as last reported (useSelectionColorBlock). */
   systemSelectionColor: 'thinkspc.systemSelectionColor.v1',
   vaultRoot: 'ltm-vault-root',
-  thinkingOrganizerTemplates: 'ltm-thinking-organizer-level-templates',
-  thinkingOrganizerRecentTemplates: 'ltm-thinking-organizer-recent-templates',
-  thinkingOrganizerNodeKinds: 'ltm-thinking-organizer-node-kinds',
-  thinkingOrganizerFolderRoots: 'ltm-thinking-organizer-folder-roots',
-  thinkingOrganizerSelectedProjectRoot: 'ltm-thinking-organizer-selected-project-root',
-  thinkingOrganizerProjects: 'ltm-thinking-organizer-projects',
-  thinkingOrganizerProjectPresetTags: 'ltm-thinking-organizer-project-preset-tags',
-  thinkingOrganizerProjectTagColors: 'ltm-thinking-organizer-project-tag-colors',
-  thinkingOrganizerProjectProgramGroups: 'ltm-thinking-organizer-project-program-groups',
-  thinkingOrganizerBacklogView: 'ltm-thinking-organizer-backlog-view',
-  thinkingOrganizerProjectCreateDestination: 'ltm-thinking-organizer-project-create-destination',
-  appShellSidebarCollapsed: 'ltm-app-shell-sidebar-collapsed',
-  appShellExcalidrawExpanded: 'ltm-app-shell-excalidraw-expanded',
+  vaultPlace: 'ltm-vault-place',
+  /** The note on screen when the app was left, on iOS (leftPlaceBlock). */
+  leftPlace: 'ltm-left-place',
+  /** The unwritten draft New Note was opened with at a start (unwrittenDraftBlock): its text, not twice in a row. */
+  draftBroughtBack: 'ltm-draft-brought-back',
   appShellTabs: 'ltm-app-shell-tabs',
   appShellActiveTabId: 'ltm-app-shell-active-tab-id',
-  sampleTabsShown: 'ltm-sample-tabs-shown',
+  /** Tabs switched off from syncing while closed, on this device (backgroundSyncBlock). */
+  backgroundSyncOff: 'ltm-background-sync-off',
+  /** Sites whose page was a "verify you are human" check, and when (siteCheckMemoryBlock). */
+  siteChecks: 'ltm-site-checks',
+  exampleTabsShown: 'ltm-example-tabs-shown',
+  /** 'waiting' on a new install until the example tabs were mentioned once (exampleTabsShownBlock). */
+  exampleTabsMention: 'ltm-example-tabs-mention',
   explorerNumbersShown: 'ltm-explorer-numbers-shown',
+  explorerWayShown: 'ltm-explorer-way-shown',
   homePageChoice: 'ltm-home-page-choice',
+  regionFormat: 'ltm-region-format',
+  appZoom: 'ltm-app-zoom',
+  pinchMagnify: 'ltm-pinch-magnify',
+  navRailLabelsShown: 'ltm-nav-rail-labels-shown',
   appTheme: 'ltm-app-theme',
   appColorMode: 'ltm-app-color-mode',
-  thinkingSpaceExplorerCollapsed: 'ltm-thinking-space-explorer-collapsed',
   thinkingSpaceExplorerWidthPx: 'ltm-thinking-space-explorer-width-px',
   capabilityFeatureFlags: 'ltm-capability-feature-flags',
-  stewardProposalQueue: 'ltm-steward-proposal-queue',
   aiTelemetryEvents: 'ltm-ai-telemetry-events',
   aiSettings: 'ltm-ai-settings',
   markdownEditorSettings: 'ltm-markdown-editor-settings',
   schedulerSettings: 'ltm-scheduler-settings',
   schedulerTaskLastAttemptById: 'ltm-scheduler-task-last-attempt-by-id',
-  markdownDocumentTopBarHidden: 'ltm-markdown-document-top-bar-hidden',
   userProfileCache: 'ltm-user-profile-cache',
   gitSyncActionsByVault: 'ltm-git-sync-actions-by-vault',
-  webullExecutionSettings: 'ltm-webull-execution-settings',
-  webullProjectPresetTags: 'ltm-webull-project-preset-tags',
+  /** Which folders commit and push themselves on this computer, and how the last time went (autoCommitStateBlock). */
+  autoCommitByVault: 'ltm-auto-commit-by-vault',
   markdownSideSheetWidth: 'ltm-markdown-side-sheet-width',
   /** Prefix: each slide-over keeps its own width under `${prefix}${sheetId}`. */
   sheetWidthPrefix: 'ltm-sheet-width:',
-  /** The last library full-text pass (time and counts), this device only. */
-  libraryFillLast: 'ltm-library-fill-last',
+  /** How the person has set out each table: columns, widths, order, sort (tableLayoutBlock). */
+  tableLayouts: 'ltm-table-layouts',
   /** Which model reads feed articles (provider + model), this device only. */
   feedAiReader: 'ltm-feed-ai-reader',
   feedAiReadLast: 'ltm-feed-ai-read-last',
-  valueLineChecks: 'ltm-value-line-checks',
-  valueLineIssueLists: 'ltm-value-line-issue-lists',
-  earningsCallChecks: 'ltm-earnings-call-checks',
-  pricesChecks: 'ltm-prices-checks',
-  /** F9 sync: the companies it covers (set by the F9 page) and each source's last run, this device only. */
-  webullOverallRememberByProjectRoot: 'ltm-webull-overall-remember-by-project-root',
+  /** Where AI keys were kept until 2026-12-22. Only aiKeysClientBlock touches these two, to move what is left there. */
   aiManualCredentials: 'ltm-ai-manual-credentials',
   aiOauthCredentials: 'ltm-ai-oauth-credentials',
+  /** Which AI keys are saved, and no part of one: an answer before the holder has been asked. */
+  aiKeysStatus: 'ltm-ai-keys-status',
   googleDriveAuth: 'ltm-google-drive-auth',
-  // GitHub repos read as linked code folders outside the desktop app. The token is a secret: it never roams.
+  // GitHub repos read as linked code folders outside the desktop app. The token is a secret: it never roams,
+  // and on the iPhone and iPad it is in the Keychain (this is where it was, and where a development browser has it).
   githubSourceToken: 'ltm-github-source-token',
   githubSourceRepos: 'ltm-github-source-repos',
   googleDriveOauthClientId: 'ltm-google-drive-oauth-client-id',
+  connectionsLastTested: 'ltm-connections-last-tested',
+  googleDriveAccountEmail: 'ltm-google-drive-account-email',
   rssFeedConfigs: 'ltm-rss-feed-configs',
-  rssReadItemIds: 'ltm-rss-read-item-ids',
   rssFeedRetentionDays: 'ltm-rss-feed-retention-days',
-  aiWebsites: 'ltm-ai-websites',
   webSites: 'ltm-web-sites',
   fileActivityIgnoredPaths: 'ltm-file-activity-ignored-paths',
+  /** Set once the list above and the vault's are the same one (adoptFileActivityIgnoredPathsOrch). */
+  fileActivityIgnoredShared: 'ltm-file-activity-ignored-shared',
   aiActivityProjectMapping: 'ltm-ai-activity-project-mapping',
   aiActivitySpawnPatterns: 'ltm-ai-activity-spawn-patterns',
   aiActivityActorView: 'ltm-ai-activity-actor-view',
   aiActivityVaultSourcePrefixes: 'ltm-ai-activity-vault-source-prefixes',
   readingKeepScreenAwake: 'ltm-reading-keep-screen-awake',
   readingInstallId: 'ltm-reading-install-id',
+  readingPacer: 'ltm-reading-pacer',
   aiActivitySetMode: 'ltm-ai-activity-set-mode-enabled',
   aiActivityCalendarMode: 'ltm-ai-activity-calendar-mode-enabled',
   aiInputBudgetTokens: 'ltm-ai-input-budget-tokens',
   aiActivityAiTitlesEnabled: 'ltm-ai-activity-ai-titles-enabled',
   aiActivityRangeSummaryProvider: 'ltm-ai-activity-range-summary-provider',
   aiActivityRestDays: 'ltm-ai-activity-rest-days',
+  aiActivityRestDaysAuto: 'ltm-ai-activity-rest-days-auto',
   aiActivityWorkMixMode: 'ltm-ai-activity-work-mix-mode-enabled',
   aiActivityTrendView: 'ltm-ai-activity-trend-view',
   aiActivityTrendColorBy: 'ltm-ai-activity-trend-color-by',
@@ -84,13 +86,19 @@ export const STORAGE_KEYS = {
   aiActivityUsableHours: 'ltm-ai-activity-usable-hours',
   aiActivitySectionsOpen: 'ltm-ai-activity-sections-open',
   vaultSyncExcludedPrefixes: 'ltm-vault-sync-excluded-prefixes',
+  vaultSyncExcludedNotes: 'ltm-vault-sync-excluded-notes',
   intelligenceDefaultProvider: 'ltm-intelligence-default-provider',
   navRailPrefs: 'ltm-nav-rail-prefs',
   markdownSectionStackOpen: 'ltm-markdown-section-stack-open',
   markdownSectionStackScope: 'ltm-markdown-section-stack-scope',
 } as const
 
-export type StorageKey = (typeof STORAGE_KEYS)[keyof typeof STORAGE_KEYS]
+declare const extensionKeyBlock: unique symbol
+/** A key of code outside the app (the owner's private folder), which names its own instead of listing it above. */
+export type ExtensionStorageKeyBlock = string & { readonly [extensionKeyBlock]: true }
+export const extensionStorageKeyBlock = (key: `ltm-${string}`) => key as unknown as ExtensionStorageKeyBlock
+
+export type StorageKey = (typeof STORAGE_KEYS)[keyof typeof STORAGE_KEYS] | ExtensionStorageKeyBlock
 
 // Secrets the static web build never keeps. Its localStorage is readable by any
 // script on the page's origin (shared by every Pages site on the account), so
@@ -107,11 +115,15 @@ function isStaticWebSecretKeyBlock(key: StorageKey): boolean {
   return IS_STATIC_WEB_BUILD_BLOCK && STATIC_WEB_SECRET_KEYS_BLOCK.has(key)
 }
 
-/** Delete any secret an earlier web build may have left in this browser. */
+// What the Google sign-in left, which never worked. By name: the code that used them goes.
+const OLD_GOOGLE_KEYS_BLOCK = ['ltm-google-drive-auth', 'ltm-google-drive-oauth-client-id', 'ltm-google-drive-account-email']
+
+/** Delete what an old sign-in left, and any secret an earlier web build may have left in this browser. */
 export function purgeStaticWebSecretsBlock(): void {
-  if (!IS_STATIC_WEB_BUILD_BLOCK) return
   try {
     if (typeof localStorage === 'undefined') return
+    for (const key of OLD_GOOGLE_KEYS_BLOCK) localStorage.removeItem(key)
+    if (!IS_STATIC_WEB_BUILD_BLOCK) return
     for (const key of STATIC_WEB_SECRET_KEYS_BLOCK) localStorage.removeItem(key)
   } catch {
     // Restricted runtime: nothing was stored either.
@@ -200,6 +212,14 @@ export function setStorageItem(key: StorageKey, value: string): void {
     storageWriteListenerBlock?.(key)
   } catch {
     // The mirror must never break a settings write.
+  }
+}
+
+export function removeStorageItemBlock(key: StorageKey): void {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(key)
+  } catch {
+    // Restricted runtime: nothing is stored there.
   }
 }
 
@@ -397,6 +417,23 @@ export function setAiActivityRestDays(days: number[]): void {
 }
 
 export const AI_ACTIVITY_REST_DAYS_EVENT = 'thinkspc:ai-activity-rest-days-changed'
+
+/** Whether the reset day follows what Claude Code says (this device; the day it finds roams like a picked one). Off until asked for. */
+export function getAiActivityRestDaysAuto(): boolean {
+  return getLocalStorageItemBlock(STORAGE_KEYS.aiActivityRestDaysAuto) === 'true'
+}
+
+export function setAiActivityRestDaysAuto(enabled: boolean): void {
+  setLocalStorageItemBlock(STORAGE_KEYS.aiActivityRestDaysAuto, enabled ? 'true' : 'false')
+}
+
+/** Claude's weekly limit resets at `resetsAt` (seconds): with Automatic on, that weekday is the marked one. */
+export function followClaudeResetDayBlock(resetsAt: number | null | undefined): void {
+  if (!resetsAt || !getAiActivityRestDaysAuto()) return
+  const day = new Date(resetsAt * 1000).getDay()
+  const now = getAiActivityRestDays()
+  if (now.length !== 1 || now[0] !== day) setAiActivityRestDays([day])
+}
 
 /**
  * When on, the heatmap stops coloring days by which project you spent most

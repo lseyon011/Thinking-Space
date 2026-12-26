@@ -1,12 +1,13 @@
 import { useCallback, useMemo, useState } from 'react'
-import CanvasSurfaceOrch from '@/components/orchestrators/CanvasSurfaceOrch'
-import type { CanvasTile } from '@/components/lego_blocks/hooks/shared/useCanvasTilesBlock'
+import { Lightbulb, ListChecks } from 'lucide-react'
+import CanvasSurfaceOrch, { type CanvasNoteSheet } from '@/components/orchestrators/CanvasSurfaceOrch'
 import HomeAnchorTileBlock from '@/components/lego_blocks/integrations/HomeAnchorTileBlock'
 import MoonSceneBlock from '@/components/lego_blocks/units/MoonSceneBlock'
+import { HOME_SEED_TILES_BLOCK } from '@/services/lego_blocks/units/homeSeedTilesBlock'
 import { homeCanvasStorage } from '@/services/lego_blocks/integrations/homeCanvasStorageBlock'
 import { readBoardInboxBlock, removeBoardInboxNotesBlock } from '@/services/lego_blocks/integrations/boardInboxBlock'
 import { isElectron } from '@/services/lego_blocks/integrations/fsBlock'
-import { PrivateCanvasNoteSortBlock } from '@/personal_extension/components/lego_blocks/units/privatePersonalBlock'
+import { PrivateCanvasNoteIdeaBlock, PrivateCanvasNoteSortBlock } from '@/components/lego_blocks/units/privateFolderBlock'
 
 /** Stable, so the board's inbox effect does not re-run every render. Only
  *  the desktop pulls the inbox in: every device that holds the board writes
@@ -14,48 +15,18 @@ import { PrivateCanvasNoteSortBlock } from '@/personal_extension/components/lego
  *  both delete the note's file — one puller keeps a phone note safe. */
 const BOARD_INBOX_BLOCK = isElectron() ? { read: readBoardInboxBlock, remove: removeBoardInboxNotesBlock } : undefined
 
+/** An idea is posted through the desktop app, so the button is only there. */
+const NOTE_SHEETS: CanvasNoteSheet[] = [
+  ...(PrivateCanvasNoteIdeaBlock && isElectron() ? [{ key: 'idea', label: 'Make it an idea', icon: Lightbulb, Sheet: PrivateCanvasNoteIdeaBlock }] : []),
+  ...(PrivateCanvasNoteSortBlock ? [{ key: 'sort', label: 'Sort this note: send its lines to study, questions and comments', icon: ListChecks, Sheet: PrivateCanvasNoteSortBlock }] : []),
+]
+
 const DEFAULT_WORLD_HEIGHT = 4500
 const CONTENT_BOTTOM_BREATHING = 320
 
 const ANCHOR_CENTER_X = 4500 / 2
 // +200 vs the original 3000/2 center: extra sky above the moon scene.
 const ANCHOR_CENTER_Y = 3000 / 2 + 200
-
-const SEED_TILES: CanvasTile[] = [
-  {
-    id: 'seed-1',
-    type: 'post-it',
-    x: 480,
-    y: 780,
-    w: 280,
-    h: 280,
-    text: 'double-click empty space to make a new one',
-    color: 'yellow',
-    locked: true,
-  },
-  {
-    id: 'seed-2',
-    type: 'post-it',
-    x: 2080,
-    y: 780,
-    w: 280,
-    h: 320,
-    text: 'right-click and "Add note" to pull a vault note onto the board',
-    color: 'pink',
-    locked: true,
-  },
-  {
-    id: 'seed-3',
-    type: 'post-it',
-    x: 200,
-    y: 1660,
-    w: 280,
-    h: 280,
-    text: '',
-    color: 'blue',
-    locked: true,
-  },
-]
 
 export default function HomeCanvasOrch() {
   // The AI-Activity tile grows when its drill-down opens; the panels below
@@ -74,8 +45,8 @@ export default function HomeCanvasOrch() {
       surfaceId="home"
       storage={homeCanvasStorage}
       inbox={BOARD_INBOX_BLOCK}
-      noteSorter={PrivateCanvasNoteSortBlock ?? undefined}
-      seedTiles={SEED_TILES}
+      noteSheets={NOTE_SHEETS}
+      seedTiles={HOME_SEED_TILES_BLOCK}
       worldHeight={worldHeight}
       initialFocus={{
         worldX: ANCHOR_CENTER_X,

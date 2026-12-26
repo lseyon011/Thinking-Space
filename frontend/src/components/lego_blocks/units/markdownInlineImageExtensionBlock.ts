@@ -1,3 +1,4 @@
+import { isInMarkdownCodeBlock } from '@/components/lego_blocks/units/editorOpenQueryBlock'
 import { RangeSetBuilder } from '@codemirror/state'
 import {
   Decoration,
@@ -7,8 +8,9 @@ import {
   type ViewUpdate,
   WidgetType,
 } from '@codemirror/view'
-import { resolveWikilinkAssetTargetOrch } from '@/services/orchestrators/obsidianLinkOrch'
-import { parseThinkingSpaceWikilinkHrefBlock } from '@/services/lego_blocks/integrations/obsidianWikilinkBlock'
+import { onVaultAssetsListedOrch, resolveMarkdownLinkFileOrch, resolveWikilinkAssetTargetOrch } from '@/services/orchestrators/obsidianLinkOrch'
+import { parseThinkingSpaceWikilinkHrefBlock } from '@/services/lego_blocks/units/obsidianWikilinkBlock'
+import { classifyMarkdownLinkTargetBlock } from '@/services/lego_blocks/units/markdownLinkTargetBlock'
 import { readImageDocumentOrch } from '@/services/orchestrators/imageDocumentsOrch'
 
 // Live-preview phase 1 (CM6 decoration model — markdown stays the document,
@@ -87,21 +89,6 @@ function hasImageExtensionBlock(target: string): boolean {
   return IMAGE_EXTENSIONS_BLOCK.has(clean.slice(dot + 1).toLowerCase())
 }
 
-function normalizeRelativePathBlock(baseDir: string, relative: string): string | null {
-  const joined = `${baseDir ? `${baseDir}/` : ''}${relative}`
-  const segments: string[] = []
-  for (const part of joined.split('/')) {
-    if (!part || part === '.') continue
-    if (part === '..') {
-      if (segments.length === 0) return null
-      segments.pop()
-      continue
-    }
-    segments.push(part)
-  }
-  return segments.join('/')
-}
-
 async function resolveImageTargetBlock(
   kind: 'wikilink' | 'relative',
   target: string,
@@ -110,8 +97,8 @@ async function resolveImageTargetBlock(
   if (kind === 'wikilink') {
     return resolveWikilinkAssetTargetOrch({ currentPath: notePath, target })
   }
-  const noteDir = notePath.includes('/') ? notePath.slice(0, notePath.lastIndexOf('/')) : ''
-  return normalizeRelativePathBlock(noteDir, decodeURIComponent(target))
+  const link = classifyMarkdownLinkTargetBlock(target)
+  return link.kind === 'vault' ? resolveMarkdownLinkFileOrch({ currentPath: notePath, path: link.path }) : null
 }
 
 function loadImageBlock(
@@ -144,6 +131,12 @@ function loadImageBlock(
       trimImageCacheBlock(notePath)
     } catch {
       imageCacheBlock.set(cacheKey, 'error')
+      // It may only not be listed yet: forget the miss when the list of files changes, and look again.
+      const stop = onVaultAssetsListedOrch(() => {
+        stop()
+        if (imageCacheBlock.get(cacheKey) === 'error') imageCacheBlock.delete(cacheKey)
+        onSettled()
+      })
     } finally {
       pendingLoadsBlock.delete(cacheKey)
       onSettled()
@@ -287,7 +280,8 @@ export function createMarkdownInlineImageExtensionBlock(
 
               MARKDOWN_IMAGE_RE_BLOCK.lastIndex = 0
               for (let m = MARKDOWN_IMAGE_RE_BLOCK.exec(line.text); m; m = MARKDOWN_IMAGE_RE_BLOCK.exec(line.text)) {
-                const rawUrl = (m[2] ?? '').trim()
+                // `<a b.png>` and `a.png "title"` are the path and no more, as when the note is read.
+                const rawUrl = (m[2] ?? '').trim().replace(/\s+(?:"[^"]*"|'[^']*')$/, '').replace(/^<(.*)>$/, '$1')
                 const isExternal = /^https?:\/\//i.test(rawUrl) || rawUrl.startsWith('data:')
                 if (!isExternal && !hasImageExtensionBlock(rawUrl)) continue
                 // A wikilink parsed as href (preview pipeline) also matches here; skip those.
@@ -304,7 +298,7 @@ export function createMarkdownInlineImageExtensionBlock(
               matches.sort((a, b) => a.start - b.start)
               let lastEnd = -1
               for (const match of matches) {
-                if (match.start < lastEnd) continue
+                if (match.start < lastEnd || isInMarkdownCodeBlock(view.state, line.from + match.start, 1)) continue
                 lastEnd = match.end
                 const cacheKey = `${notePath}::${match.target}`
                 builder.add(

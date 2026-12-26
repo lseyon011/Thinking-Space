@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { OverlaySurfaceBlock } from '@/components/lego_blocks/units/ui/OverlaySurfaceBlock'
 import { X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useResizableSheetBlock } from '@/components/lego_blocks/hooks/useResizableSheetBlock'
@@ -9,6 +9,7 @@ import SheetResizeHandleBlock from '@/components/lego_blocks/units/SheetResizeHa
 import { linkedDocumentPathBlock } from '@/services/lego_blocks/units/linkedDocumentPathBlock'
 import { fileSizeWordBlock, folderFileRankBlock, sortFolderFilesBlock } from '@/services/lego_blocks/units/linkedFolderFilesBlock'
 import { describeLinkedCodePathOrch } from '@/services/orchestrators/linkedFoldersOrch'
+import { IconButtonBlock } from '@/components/lego_blocks/units/ui/TabActionsBlock'
 
 // A side sheet on a linked code folder for any page: the Explorer's tree beside
 // the app's document reader. Read only. The tree is the whole folder, opened at
@@ -49,12 +50,6 @@ export default function LinkedCodeFolderSheetBlock({ folderId, name, start, init
     return () => { live = false }
   }, [folderId, start])
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.defaultPrevented) onClose() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
-
   const load = useCallback(async (path: string) => {
     const entry = await describeLinkedCodePathOrch(folderId, path)
     if (entry.type !== 'folder') throw new Error('That is not a folder.')
@@ -62,16 +57,15 @@ export default function LinkedCodeFolderSheetBlock({ folderId, name, start, init
   }, [folderId])
 
   // Stops at the sheet: through the portal, React would otherwise pass these to a canvas behind it.
-  return createPortal(
-    <div onPointerDown={stop} onMouseDown={stop} onClick={stop} onDoubleClick={stop} onWheel={stop}>
+  return (
+    <OverlaySurfaceBlock layer={130} onClose={onClose} onPointerDown={stop} onMouseDown={stop} onClick={stop} onDoubleClick={stop} onWheel={stop}>
       {/* Above any sheet it opens from (the si-research board panel is z-121). */}
       <div className="fixed inset-0 z-[130] ltm-scrim" onClick={onClose} />
-      <div role="dialog" aria-label={`${name} files`} data-ltm-sheet="" style={{ maxWidth: width }} className={cn('fixed inset-y-0 right-0 z-[131] flex w-full animate-slide-in border-l border-border bg-background shadow-2xl', resizing && 'select-none')}>
-        <SheetResizeHandleBlock {...handle} />
+      <div role="dialog" aria-modal="true" tabIndex={-1} aria-label={`${name} files`} data-ltm-sheet="" style={{ maxWidth: width }} className={cn('fixed inset-y-0 right-0 z-[131] flex w-full outline-none animate-slide-in border-l border-border bg-background shadow-2xl', resizing && 'select-none')}>
         <nav aria-label="Files" className="flex w-[280px] shrink-0 flex-col border-r border-border/60">
           <div className="flex h-12 shrink-0 items-center gap-1 border-b border-border/60 px-3">
             <p className="min-w-0 flex-1 truncate text-body font-medium" title={`${name}/${start}`}>{name}</p>
-            <button type="button" aria-label="Close" onClick={onClose} className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"><X className="h-4 w-4" /></button>
+            <IconButtonBlock icon={X} label="Close" className="-mr-1.5" onClick={onClose} />
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
             {error
@@ -84,8 +78,8 @@ export default function LinkedCodeFolderSheetBlock({ folderId, name, start, init
             ? <MarkdownDocumentBlock key={file} path={linkedDocumentPathBlock(folderId, file, 'code')} initialMode="view" className="h-full" />
             : <p className="p-5 text-body text-muted-foreground">Choose a file to read it.</p>}
         </section>
+        <SheetResizeHandleBlock {...handle} />
       </div>
-    </div>,
-    document.body,
+    </OverlaySurfaceBlock>
   )
 }

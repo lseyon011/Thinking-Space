@@ -1,3 +1,6 @@
+import 'fake-indexeddb/auto'
+// Loaded with the file, where no time limit applies; the imports inside the tests then return at once.
+import '@/services/orchestrators/vaultSyncOrch'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { VaultFS, ListedFiles, VaultStat, VaultEntry } from '@/services/lego_blocks/integrations/fsBlock'
 import {
@@ -160,7 +163,9 @@ afterEach(async () => {
     // ignore cleanup errors
   }
   try {
-    localStorage.removeItem('thinkingspace:lastSyncTimestamp')
+    localStorage.clear()
+    const { setCapabilityFeatureFlag } = await import('@/services/lego_blocks/integrations/capabilityFeatureFlagsBlock')
+    setCapabilityFeatureFlag('yaml_fields_auto_heal_enabled', false)
   } catch {
     // ignore localStorage cleanup errors
   }
@@ -336,7 +341,7 @@ describe('vaultSyncOrch', () => {
   it('incrementalSync handles mixed timestamp units without rescanning unchanged files', async () => {
     if (!fakeIdb) return
 
-    const { incrementalSync } = await import('@/services/orchestrators/vaultSyncOrch')
+    const { fullSync, incrementalSync } = await import('@/services/orchestrators/vaultSyncOrch')
 
     const fs = new FakeVaultFS()
     const sinceSeconds = 1_700_000_000
@@ -345,6 +350,12 @@ describe('vaultSyncOrch', () => {
     const updated = createNote({ type: 'idea', title: 'Updated Idea' })
     fs.seedFile('ideas/unchanged.md', stringifyNote(unchanged), (sinceSeconds - 20) * 1000)
     fs.seedFile('ideas/updated.md', stringifyNote(updated), (sinceSeconds + 20) * 1000)
+
+    // Only the time can tell here: the index has both files, but may not be relied on.
+    await fullSync(fs)
+    localStorage.removeItem('thinkingspace:vaultIndexTrusted')
+    const edited = { ...updated, frontmatter: { ...updated.frontmatter, updated_at: '2030-01-01T00:00:00Z' } }
+    fs.seedFile('ideas/updated.md', stringifyNote(edited), (sinceSeconds + 20) * 1000)
 
     // If unchanged file is incorrectly treated as updated due to unit mismatch, this test fails.
     fs.failRead('ideas/unchanged.md')
@@ -478,7 +489,7 @@ describe('vaultSyncOrch', () => {
     expect(getLastSyncTimestamp()).toBe(100)
   })
 
-  it('smartSync resets timestamp to 0 when full sync fails', async () => {
+  it('smartSync tries a file again that a full sync could not read, without a second full sync', async () => {
     if (!fakeIdb) return
 
     const {
@@ -493,7 +504,12 @@ describe('vaultSyncOrch', () => {
 
     const result = await smartSync(fs)
     expect(result.errors).toHaveLength(1)
-    expect(getLastSyncTimestamp()).toBe(0)
+    expect(getLastSyncTimestamp()).toBeGreaterThan(999)
+
+    fs.clearReadFailure('program-personal-growth.md')
+    const readSpy = vi.spyOn(fs, 'read')
+    expect((await smartSync(fs)).errors).toEqual([])
+    expect(readSpy.mock.calls.map(([path]) => path).filter(path => path.endsWith('.md'))).toEqual(['program-personal-growth.md'])
   })
 
   it('smartSync advances timestamp when sync succeeds', async () => {

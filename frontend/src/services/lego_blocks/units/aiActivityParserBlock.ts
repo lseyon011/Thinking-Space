@@ -43,6 +43,20 @@ export function isReadingSource(source: ActivitySource): boolean {
   return READING_SOURCES.has(source)
 }
 
+/** A talk with an AI: neither something read nor something logged by hand. Only these have a transcript. */
+export function isTalkBlock({ source }: { source: ActivitySource }): boolean {
+  return !isReadingSource(source) && !isManualSource(source)
+}
+
+/** A span where an agent was idle because something it started was running elsewhere (a background job, a download,
+ *  another session). Drawn in the agent view, never counted as working time. */
+export interface AgentWaitSpan {
+  startIso: string
+  endIso: string
+  /** What it was waiting on, in the agent's own words: the launched command's description, or the peer session's name. */
+  label: string
+}
+
 export interface ParsedSession {
   /** Vault-relative path of the source markdown file. */
   path: string
@@ -142,12 +156,18 @@ export interface ParsedSession {
    *  field existed, which is how the cache knows to re-parse them. Type-only
    *  import; erased at runtime, so no cycle. */
   limitReadings?: import('./aiLimitShareBlock').CodexLimitReadingBlock[]
+  /** Codex only: its tokens were counted through every restart of Codex's own total (codexTranscriptLineBlock). Absent
+   *  on rows parsed before that, which is how the cache knows to read them again. */
+  isCountedThrough?: true
   /** Claude only: this sitting's list-price spend over time, thinned, from
    *  zero at its start. Lets a sitting with no status line — the desktop app
    *  never runs one — take its share of the plan meters. Present-but-empty
    *  when nothing priced was spent; absent only on rows parsed before the
    *  field existed, which is how the cache knows to re-parse them. */
   spendSeries?: import('./sessionSpendSeriesBlock').ClaudeSpendPointBlock[]
+  /** When the person wrote in this window: `[from, to]` seconds, broken at an hour's
+   *  silence. Their waking up is read from it (`wakingDayBlock`). Absent when they did not. */
+  said?: Array<[number, number]>
   /** Whose time this window is. Absent means the person's (`me`) — every row
    *  from before agents were told apart reads that way. `agent` is work another
    *  session or a launcher asked for (see `sessionAuthorshipBlock`). */
@@ -166,7 +186,7 @@ export interface ParsedSession {
    *  without speech. Shown, never turned into duration. */
   touchIsos?: string[]
   /** Agent windows only: spans the agent spent waiting on something it started. */
-  waits?: import('./nativeAiSessionParserBlock').AgentWaitSpan[]
+  waits?: AgentWaitSpan[]
   /** Agent windows only: when a timer or automation woke it. */
   wakeIsos?: string[]
 }
@@ -227,6 +247,7 @@ const FULL_UUID_RE = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 // (Settings ▸ AI Activity), and sessions without any cwd signal fall back to
 // `<unknown>` + temporal inheritance.
 
+import { wakingDayBlock } from '@/services/lego_blocks/units/wakingDayBlock'
 import { autoInferProjectFromPathBlock } from '@/services/lego_blocks/units/aiActivityMappingBlock'
 
 // Claude Code writes a "Primary working directory:" line at the top of every
@@ -456,12 +477,16 @@ function parseChatExportSessions(input: ParseInput): ParsedSession[] | null {
  * frontmatter `provider: chatgpt|grok` — their files are slug-named) can yield
  * multiple per-sitting windows; everything else yields 0 or 1 sessions via the
  * date-prefixed-filename path. Index/wikilink files yield [].
+ *
+ * The answer is a copy. An id or a topic cut out of the text is no string of its own to the browser but a
+ * window on the whole text, and these rows are kept for as long as the app runs: 123 KB of them held 320 MB of
+ * transcripts (2026-12-24).
  */
 export function parseVaultSessionsBlock(input: ParseInput): ParsedSession[] {
   const chatExport = parseChatExportSessions(input)
-  if (chatExport) return chatExport
+  if (chatExport) return structuredClone(chatExport)
   const single = parseSession(input)
-  return single ? [single] : []
+  return single ? [structuredClone(single)] : []
 }
 
 /** Parse a single session file. Returns null if the filename doesn't match the expected pattern. */
@@ -515,7 +540,7 @@ export function parseSession(input: ParseInput): ParsedSession | null {
 // auth this morning and bills this afternoon" doesn't.
 //
 // The same threshold splits one JSONL file into active windows in
-// `nativeAiSessionParserBlock` — deliberately one constant, because two copies
+// `transcriptSittingsBlock` — deliberately one constant, because two copies
 // of "what counts as idle" can disagree, and then a file splits into windows
 // that immediately re-merge into one chain (or don't, and nobody can say why).
 export const IDLE_GAP_HOURS = 1
@@ -549,7 +574,7 @@ export function inheritUnknownSessions(sessions: ParsedSession[]): ParsedSession
     // Web-chat (ChatGPT/Grok) and reading/memorization (memorized, markdown,
     // excalidraw) sessions bucket under their own labels — those must
     // never bleed onto a nearby unknown coding session via temporal inheritance.
-    if (s.source === 'chatgpt' || s.source === 'grok' || isReadingSource(s.source) || isManualSource(s.source)) continue
+    if (s.source === 'chatgpt' || s.source === 'grok' || !isTalkBlock(s)) continue
     if (isInheritable(s.project)) {
       anchors.push({ t: Date.parse(s.startedIso), project: s.project })
     }
@@ -604,6 +629,8 @@ export interface ChainableBlock {
    *  person's sittings and the agents' never share a chain, so a chain's
    *  duration is always wholly one actor's. Absent = the person's. */
   actor?: 'agent'
+  /** Logged by hand: a row of its own, or it could be neither edited nor deleted. */
+  standsAlone?: boolean
   /** Stable tie-break for identical start instants. Must not depend on readdir
    *  order or the filesystem decides chain membership, differently per device. */
   chainSortKey: string
@@ -649,12 +676,12 @@ export function groupChainableBlock<T extends ChainableBlock>(items: T[]): T[][]
       a.chainSortKey.localeCompare(b.chainSortKey),
   )
 
-  // Group by project and actor, then chain within each group's time-ordered
-  // list. The actor half of the key is empty for the person's rows, so every
-  // row from before agents were told apart groups exactly as it did.
+  // Group by project, actor and day, then chain within each group's time-ordered
+  // list. The day is from waking up to waking up (`wakingDayBlock`): work picked up
+  // again after a night is the new day's, so no chain holds two days.
   const byProject = new Map<string, T[]>()
   for (const s of sorted) {
-    const groupKey = s.actor === 'agent' ? `${s.project}\u0000agent` : s.project
+    const groupKey = `${s.project}\u0000${s.actor ?? ''}\u0000${wakingDayBlock(s.startedIso)}`
     const arr = byProject.get(groupKey) ?? []
     arr.push(s)
     byProject.set(groupKey, arr)
@@ -664,6 +691,10 @@ export function groupChainableBlock<T extends ChainableBlock>(items: T[]): T[][]
   for (const list of byProject.values()) {
     let open: OpenChain<T>[] = []
     for (const s of list) {
+      if (s.standsAlone) {
+        groups.push([s])
+        continue
+      }
       const sStartMs = Date.parse(s.startedIso)
       const sEndMs = Date.parse(s.endedIso ?? s.startedIso)
 
@@ -727,7 +758,7 @@ export function buildChains(sessions: ParsedSession[]): ActivityChain[] {
 
   // A session's tie-break is its path: the first session's path becomes the
   // chain's key, so this is what keeps that key from depending on readdir order.
-  const chainable = sessions.map(s => ({ session: s, ...s, chainSortKey: s.path }))
+  const chainable = sessions.map(s => ({ session: s, ...s, standsAlone: isManualSource(s.source), chainSortKey: s.path }))
 
   const chains = groupChainableBlock(chainable).map(group =>
     makeChain(group[0].project, group.map(g => g.session)),

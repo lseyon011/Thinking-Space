@@ -4,6 +4,7 @@ import { getProjectSessionDigestBlock } from '@/services/lego_blocks/integration
 import { listNativeAiSessions } from '@/services/lego_blocks/integrations/nativeAiSessionsBlock'
 import type { ActivityChain, ParsedSession } from '@/services/lego_blocks/units/aiActivityParserBlock'
 import { sessionIdOf } from '@/services/lego_blocks/units/nativeAiSessionParserBlock'
+import { sessionRootBlock } from '@/services/lego_blocks/units/assignmentSweepBlock'
 import { namedSessionsBlock, type NamedSessionBlock } from '@/services/lego_blocks/units/namedSessionBlock'
 import { projectLabelBlock } from '@/services/lego_blocks/units/projectRegistryBlock'
 import { getStoredVaultRoot } from '@/services/lego_blocks/units/storageKeyBlock'
@@ -29,9 +30,13 @@ const fromVault = (path: string): string => {
   return root && path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path
 }
 
-/** When each transcript last changed, by the path the parsed sessions carry. */
+let _times = new Map<string, number>()
+
+/** When each transcript last changed, by the path the parsed sessions carry. As last known while they cannot be listed. */
 async function transcriptTimes(): Promise<Map<string, number>> {
-  return new Map((await listNativeAiSessions()).map(entry => [`native/${entry.source}/${entry.relPath}`, entry.mtime * 1000]))
+  const listed = await listNativeAiSessions().catch(() => null)
+  if (listed) _times = new Map(listed.map(entry => [`native/${entry.source}/${entry.relPath}`, entry.mtime * 1000]))
+  return _times
 }
 
 async function withDigests(found: NamedSessionBlock, sessions: Map<string, ParsedSession>): Promise<NamedSessionInfoBlock> {
@@ -69,20 +74,47 @@ export async function refreshNamedSessionsOrch(current: Record<string, NamedSess
   ]))
 }
 
-/** One sitting in the shape the transcript panel reads; null when it is no longer known. */
-export function sittingChainOrch(sittingId: string): ActivityChain | null {
-  const session = getCachedSnapshot()?.sessions.find(entry => entry.path === sittingId)
-  if (!session) return null
+export interface SessionSummaryBlock {
+  title: string
+  summary: string
+  startedIso: string
+  activeMs: number
+  /** Its Claude Code id, to resume it; null for one from elsewhere. */
+  claudeId: string | null
+}
+
+/** The stored title and summary of one sitting, by the path it was read from or its id in the stored records; null when none was made. */
+export async function sessionSummaryOrch(id: string): Promise<SessionSummaryBlock | null> {
+  const { sessions } = await loadAiActivity(getVaultFS())
+  const session = sessions.find(entry => entry.path === id || sessionIdOf(entry) === id)
+  const digest = session ? await getProjectSessionDigestBlock(session.project, sessionIdOf(session)) : null
+  if (!session || !digest?.title || EMPTY_TITLE.test(digest.title)) return null
+  return { title: digest.title, summary: digest.summary.trim(), startedIso: digest.startedIso, activeMs: session.activeDurationMs ?? 0, claudeId: session.source === 'claude-code' ? sessionRootBlock(sessionIdOf(session)) : null }
+}
+
+/**
+ * Sittings in the shape the transcript panel reads, as one, the earliest first. Each is named by
+ * the path it was read from or by its id in the stored records. Null when none is known any more.
+ */
+export function sittingsChainOrch(ids: readonly string[], topic?: string): ActivityChain | null {
+  const wanted = new Set(ids)
+  const sessions = (getCachedSnapshot()?.sessions ?? [])
+    .filter(session => wanted.has(session.path) || wanted.has(sessionIdOf(session)))
+    .sort((a, b) => a.startedIso.localeCompare(b.startedIso))
+  const [first] = sessions
+  if (!first) return null
+  // Two sessions work at once: the one that began last need not be the one that ended last
+  const endedIso = sessions.reduce((latest, session) => { const end = session.endedIso || session.startedIso; return end > latest ? end : latest }, first.startedIso)
   return {
-    key: `${session.project}::${session.path}`,
-    project: session.project,
-    source: session.source,
-    startedIso: session.startedIso,
-    endedIso: session.endedIso || session.startedIso,
-    msgCount: session.userMsgCount,
-    topic: session.topic,
-    sessions: [session],
-    touchedPaths: session.touchedPaths,
-    activeDurationMs: session.activeDurationMs,
+    key: `${first.project}::${sessions.map(({ path }) => path).join(' ')}`,
+    project: first.project,
+    source: first.source,
+    startedIso: first.startedIso,
+    endedIso,
+    msgCount: sessions.reduce((sum, { userMsgCount }) => sum + userMsgCount, 0),
+    topic: topic ?? first.topic,
+    sessions,
+    touchedPaths: [...new Set(sessions.flatMap(({ touchedPaths }) => touchedPaths ?? []))],
+    activeDurationMs: sessions.reduce((sum, { activeDurationMs }) => sum + (activeDurationMs ?? 0), 0),
   }
 }

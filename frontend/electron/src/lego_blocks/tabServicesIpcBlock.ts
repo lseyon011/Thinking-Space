@@ -10,6 +10,7 @@ import {
   cleanDocumentPasswordLabelBlock,
   documentPasswordLabelsBlock,
   documentPasswordsForReaderBlock,
+  documentPasswordsOfEveryTabBlock,
   isTabIdBlock,
   removeDocumentPasswordBlock,
   saveDocumentPasswordBlock,
@@ -17,6 +18,8 @@ import {
 } from './tabDocumentPasswordStoreBlock';
 import { clearTabSecretBlock, readTabSecretStatusBlock, requestWithTabSecretBlock, saveTabSecretBlock, type TabSecretRequestBlock } from './tabSecretStoreBlock';
 import { resolveInsideVaultBlock } from './vaultPathGuardBlock';
+import { registerTabFileTrashIpcBlock } from './tabFileTrashBlock';
+import { registerTabMailIpcBlock } from './tabMailBlock';
 
 const MAX_DOCUMENT_BYTES = 200 * 1024 * 1024;
 const KINDS: DocumentReaderKindBlock[] = ['pdf', 'sheet', 'zip'];
@@ -56,6 +59,10 @@ function asBytes(value: unknown): Uint8Array {
 
 /** Zip members come back from the page as base64; the renderer gets bytes. */
 function withBytes(kind: DocumentReaderKindBlock, result: unknown): unknown {
+  if (kind === 'pdf-unlock' && result && typeof result === 'object') {
+    const unlocked = result as { openedWith: unknown; base64: string };
+    return { openedWith: unlocked.openedWith, bytes: new Uint8Array(Buffer.from(unlocked.base64, 'base64')) };
+  }
   if (kind !== 'zip' || !result || typeof result !== 'object') return result;
   const zip = result as { openedWith: unknown; members: { name: string; base64: string }[] };
   return { openedWith: zip.openedWith, members: zip.members.map((member) => ({ name: member.name, bytes: new Uint8Array(Buffer.from(member.base64, 'base64')) })) };
@@ -74,6 +81,10 @@ export function registerTabServicesIpcBlock(options: { scheme: string; appDir: s
 
   // Documents: read in the sandboxed reader window, with the tab's saved passwords.
   // A password's value never crosses back to the renderer.
+  // Marked files to the Trash, after main's own dialog (tabFileTrashBlock.ts).
+  registerTabFileTrashIpcBlock();
+  registerTabMailIpcBlock();
+
   const reader = createDocumentReaderBlock(options.scheme, options.appDir);
   const read = async (kind: DocumentReaderKindBlock, bytes: Uint8Array, passwords: DocumentPasswordBlock[]) => withBytes(kind, await reader.read(kind, bytes, passwords));
 
@@ -84,6 +95,16 @@ export function registerTabServicesIpcBlock(options: { scheme: string; appDir: s
     const bytes = input.path !== undefined ? await readVaultFile(input.vaultRoot, input.path) : asBytes(input.bytes);
     const passwords = input.passwords === 'saved' ? await documentPasswordsForReaderBlock(input.tab) : [];
     return read(kind, bytes, passwords);
+  });
+
+  // A protected PDF for the app's own reader (Explorer, a tab's pane): the reader window hands back
+  // an unlocked copy and the label that worked, never the password. Explorer belongs to no tab, so
+  // without one every tab's saved passwords are tried.
+  ipcMain.handle('documents:unlockPdf', async (_event, input: { vaultRoot?: unknown; path?: unknown; tab?: unknown }) => {
+    if (!input || typeof input !== 'object' || typeof input.path !== 'string' || !/\.pdf$/i.test(input.path)) throw new Error('[not-pdf] Only a PDF in the vault can be unlocked.');
+    const bytes = await readVaultFile(input.vaultRoot, input.path);
+    const passwords = input.tab !== undefined && input.tab !== null ? await documentPasswordsForReaderBlock(input.tab) : await documentPasswordsOfEveryTabBlock();
+    return read('pdf-unlock', bytes, passwords);
   });
 
   ipcMain.handle('tabDocuments:passwords', async (_event, tab: unknown) => ({

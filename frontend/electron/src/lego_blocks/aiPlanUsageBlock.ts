@@ -5,6 +5,7 @@ import {
   CLAUDE_STATUSLINE_SCRIPT_NAME_BLOCK,
   connectClaudeStatusLineBlock,
   disconnectClaudeStatusLineBlock,
+  repointClaudeStatusLineBlock,
   isOurStatusLineCommandBlock,
   type ClaudeStatusLineConnectResultBlock,
   type ClaudeStatusLineDisconnectResultBlock,
@@ -15,6 +16,7 @@ import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { appendLinesSyncBlock } from './appendLinesBlock';
 import { resolveChildCwdBlock } from './childProcessCwdBlock';
 import { mergeClaudeLimitPayloadsBlock } from './claudeLimitsMergeBlock';
 import { readClaudeUsageCommandBlock, resolveClaudeCodeBinaryBlock } from './claudeUsageCommandBlock';
@@ -210,12 +212,15 @@ interface PendingRequestBlock {
   timer: NodeJS.Timeout;
 }
 
+/** How long `codex app-server` stays open after its last answer. */
+const CODEX_REST_AFTER_MS_BLOCK = 60_000;
+
 /**
- * One long-lived `codex app-server` process.
+ * One `codex app-server` process, there while it is asked and for a minute after.
  *
- * Held open rather than spawned per read: the handshake costs a process launch,
- * and keeping the connection lets us take `account/rateLimits/updated` pushes
- * instead of polling — which is what keeps this off a timer.
+ * It answers 45 ms after it is started and holds 75 to 120 MB for as long as it
+ * is open, so it is not kept for the day (measured 2026-12-24). A minute, so
+ * going back and forth between two windows does not start it each time.
  */
 class CodexAppServerClientBlock {
   private child: ChildProcess | null = null;
@@ -223,6 +228,7 @@ class CodexAppServerClientBlock {
   private pending = new Map<number, PendingRequestBlock>();
   private buffer = '';
   private ready: Promise<void> | null = null;
+  private restTimer: NodeJS.Timeout | null = null;
   /** Last pushed snapshot, so a read can answer without a round trip. */
   latestRateLimits: unknown = null;
 
@@ -254,6 +260,8 @@ class CodexAppServerClientBlock {
   }
 
   private start(binary: string): Promise<void> {
+    if (this.restTimer) clearTimeout(this.restTimer);
+    this.restTimer = null;
     if (this.ready) return this.ready;
 
     this.ready = new Promise<void>((resolve, reject) => {
@@ -283,6 +291,7 @@ class CodexAppServerClientBlock {
       });
 
       const onGone = (cause?: unknown): void => {
+        if (this.child !== child) return; // Closed by us, and another may be open by now.
         if (cause) logPlanUsageBlock(`codex app-server gone: ${String(cause)}`);
         for (const [, entry] of this.pending) {
           clearTimeout(entry.timer);
@@ -295,12 +304,18 @@ class CodexAppServerClientBlock {
       };
       child.on('exit', (code, signal) => onGone(`exit code=${code} signal=${signal}`));
       child.on('error', onGone);
+      // Asked in the moment it ends: `exit` says so, and unheard this would be an error dialog of the app
+      child.stdin?.on('error', () => {});
 
       this.request('initialize', {
         clientInfo: { name: 'thinking-space', title: 'Thinking Space', version: '1.0.0' },
       })
         .then(() => resolve())
-        .catch(reject);
+        .catch((error) => {
+          // One that never answered is let go, so that the next ask starts another
+          if (this.child === child) this.dispose();
+          reject(error);
+        });
     });
 
     return this.ready;
@@ -324,10 +339,21 @@ class CodexAppServerClientBlock {
     await this.start(binary);
   }
 
+  /** Closes it once nobody has asked for a while. */
+  restSoon(): void {
+    if (this.restTimer) clearTimeout(this.restTimer);
+    this.restTimer = setTimeout(() => (this.pending.size > 0 ? this.restSoon() : this.dispose()), CODEX_REST_AFTER_MS_BLOCK);
+    this.restTimer.unref();
+  }
+
   dispose(): void {
+    if (this.restTimer) clearTimeout(this.restTimer);
+    this.restTimer = null;
     this.child?.kill();
     this.child = null;
     this.ready = null;
+    this.buffer = '';
+    this.latestRateLimits = null;
   }
 }
 
@@ -423,6 +449,8 @@ async function readCodexPlanUsageBlock(): Promise<AiPlanUsageProviderBlock> {
       `codex read failed (binary=${binary}): ${error instanceof Error ? error.message : String(error)}`,
     );
     return base;
+  } finally {
+    codexClientBlock.restSoon();
   }
 }
 
@@ -502,26 +530,17 @@ export function connectClaudeStatusLineForAppBlock(): ClaudeStatusLineConnectRes
   return result;
 }
 
+/** At launch: an app that was renamed has moved, so the connected status line follows it. */
+export function repointClaudeStatusLineForAppBlock(): void {
+  if (repointClaudeStatusLineBlock(claudeStatusLinePathsBlock())) logPlanUsageBlock('claude status line: now points at this app');
+}
+
 /** Undo for the Connect button. */
 export function disconnectClaudeStatusLineForAppBlock(): ClaudeStatusLineDisconnectResultBlock {
   const result = disconnectClaudeStatusLineBlock(claudeStatusLinePathsBlock());
   logPlanUsageBlock(`claude disconnect: ${JSON.stringify(result)}`);
   return result;
 }
-
-/**
- * Per-session snapshots the status line writes, one file per Claude Code
- * session.
- *
- * The shared bridge file is last-writer-wins, which is fine for rate limits
- * (account-wide) and useless for everything else in the payload — cost, context
- * window, session name, lines changed are all session-scoped, so from a shared
- * file they belong to whichever session rendered most recently. Keyed by
- * session id they become readable per session.
- */
-// Addresses live in their own unit: the vault mirror copies out of these same
-// directories, and two definitions of one path drift silently.
-export { AI_SESSIONS_DIR_BLOCK, AI_USAGE_LOG_DIR_BLOCK } from './aiUsagePathsBlock';
 
 /** A snapshot older than this is from a session nobody is coming back to. */
 const SESSION_SNAPSHOT_RETENTION_MS_BLOCK = 30 * 24 * 60 * 60 * 1000;
@@ -571,8 +590,7 @@ function appendCodexUsageSampleBlock(rateLimits: Record<string, unknown>, nowMs:
 
     const month = new Date(nowMs).toISOString().slice(0, 7);
     const dir = path.join(AI_USAGE_LOG_DIR_BLOCK, 'codex');
-    fs.mkdirSync(dir, { recursive: true });
-    fs.appendFileSync(path.join(dir, `${month}.jsonl`), `${JSON.stringify(row)}\n`);
+    appendLinesSyncBlock(path.join(dir, `${month}.jsonl`), [JSON.stringify(row)]);
     lastCodexSampleMsBlock = nowMs;
   } catch (error) {
     logPlanUsageBlock(

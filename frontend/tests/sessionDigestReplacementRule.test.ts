@@ -1,3 +1,5 @@
+// Loaded with the file, where no time limit applies; the imports inside the tests then return at once.
+import '@/services/orchestrators/aiActivitySessionDigestOrch'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import type { ParsedSession } from '@/services/lego_blocks/units/aiActivityParserBlock'
 import type { ProjectSessionDigest } from '@/services/lego_blocks/units/aiActivitySessionDigestBlock'
@@ -12,13 +14,18 @@ import type { ProjectSessionDigest } from '@/services/lego_blocks/units/aiActivi
 // notice until it had happened. The rule decouples *identifying* a stale record
 // from *paying* to rebuild it.
 
-const stored = new Map<string, ProjectSessionDigest>()
-const runContract = vi.fn()
+// Hoisted with the mocks, which use them while the file is still loading.
+const { stored, runContract } = vi.hoisted(() => ({
+  stored: new Map<string, ProjectSessionDigest>(),
+  runContract: vi.fn(),
+}))
 
 vi.mock('@/services/lego_blocks/integrations/aiActivitySessionDigestStoreBlock', () => ({
   getProjectSessionDigestBlock: vi.fn(async (p: string, s: string) => stored.get(`${p}/${s}`) ?? null),
   putProjectSessionDigestBlock: vi.fn(async () => {}),
 }))
+
+vi.mock('@/services/lego_blocks/integrations/intelligence/intelligenceCacheBlock', () => ({ intelligenceCacheAvailableBlock: () => true }))
 
 vi.mock('@/services/orchestrators/intelligenceOrch', () => ({
   runContract,
@@ -94,5 +101,25 @@ describe('session digest · replacement rule', () => {
 
     expect(runContract).not.toHaveBeenCalled()
     expect(res?.stale).toBeFalsy()
+  })
+
+  it('asks anew when a person wants another, and keeps the mark when that fails', async () => {
+    const { ensureSessionDigestOrch } = await import('@/services/orchestrators/aiActivitySessionDigestOrch')
+    const s = session()
+    stored.set(`MountSinaiGit/${s.sessionId}`, { sessionId: s.sessionId!, projectId: 'MountSinaiGit', title: 'Kickoff', summary: '', inputHash: 'moved', generator: 'local', undertaking: [] } as unknown as ProjectSessionDigest)
+    runContract.mockResolvedValueOnce({ ok: false, error: { kind: 'timeout', message: '' } })
+    expect(await ensureSessionDigestOrch(s, { refresh: true })).toMatchObject({ digest: { title: 'Kickoff' }, stale: true })
+    // Without it the answer remembered from last time comes back, the one the person did not want
+    expect(runContract.mock.lastCall![2]).toMatchObject({ refresh: true })
+  })
+
+  it('keeps one that was written while its own was on the way', async () => {
+    const { ensureSessionDigestOrch } = await import('@/services/orchestrators/aiActivitySessionDigestOrch')
+    const s = session()
+    runContract.mockImplementationOnce(async () => {
+      stored.set(`MountSinaiGit/${s.sessionId}`, { sessionId: s.sessionId!, projectId: 'MountSinaiGit', title: 'As the person asked', summary: '', inputHash: 'h', generator: 'claude', undertaking: [] } as unknown as ProjectSessionDigest)
+      return { ok: true, value: { title: 'By itself', summary: '' }, providerId: 'openai-compat', meta: {} }
+    })
+    expect((await ensureSessionDigestOrch(s))?.digest.title).toBe('As the person asked')
   })
 })

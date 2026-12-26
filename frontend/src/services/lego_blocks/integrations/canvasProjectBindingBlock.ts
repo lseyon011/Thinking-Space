@@ -1,4 +1,4 @@
-import { getVaultFS } from '@/services/lego_blocks/integrations/fsBlock'
+import { keptFileBlock } from '@/services/lego_blocks/integrations/keptFileBlock'
 
 /**
  * canvasProjectBindingBlock — persists which project a canvas surface is
@@ -36,44 +36,19 @@ function normalizeBindingsFileBlock(value: unknown): CanvasBindingsFileBlock {
   return { version: CANVAS_BINDINGS_VERSION_BLOCK, bindings: cleaned }
 }
 
-async function readBindingsFileBlock(): Promise<CanvasBindingsFileBlock> {
-  try {
-    const fs = getVaultFS()
-    if (!(await fs.exists(CANVAS_BINDINGS_PATH_BLOCK))) {
-      return { version: CANVAS_BINDINGS_VERSION_BLOCK, bindings: {} }
-    }
-    const raw = await fs.read(CANVAS_BINDINGS_PATH_BLOCK)
-    return normalizeBindingsFileBlock(JSON.parse(raw))
-  } catch {
-    return { version: CANVAS_BINDINGS_VERSION_BLOCK, bindings: {} }
-  }
-}
-
-async function writeBindingsFileBlock(file: CanvasBindingsFileBlock): Promise<void> {
-  const fs = getVaultFS()
-  await fs.mkdir(CANVAS_BINDINGS_DIR_BLOCK)
-  await fs.write(CANVAS_BINDINGS_PATH_BLOCK, JSON.stringify(file, null, 2))
-  if (typeof window !== 'undefined') {
-    try {
-      window.dispatchEvent(new CustomEvent(CANVAS_BINDINGS_CHANGE_EVENT_BLOCK))
-    } catch {
-      /* no-op */
-    }
-  }
-}
+const file = keptFileBlock(CANVAS_BINDINGS_PATH_BLOCK, normalizeBindingsFileBlock, (raw) => {
+  if ((raw as Partial<CanvasBindingsFileBlock> | null)?.version !== CANVAS_BINDINGS_VERSION_BLOCK) throw new Error(`"${CANVAS_BINDINGS_PATH_BLOCK}" is from another version of the app.`)
+  return raw
+})
 
 export async function readCanvasProjectBindingBlock(surfaceId: string): Promise<string | null> {
-  const file = await readBindingsFileBlock()
-  return file.bindings[surfaceId] ?? null
+  return (await file.load().catch(() => null))?.bindings[surfaceId] ?? null
 }
 
 export async function setCanvasProjectBindingBlock(surfaceId: string, projectId: string | null): Promise<void> {
-  const file = await readBindingsFileBlock()
-  const nextBindings = { ...file.bindings }
-  if (!projectId) {
-    delete nextBindings[surfaceId]
-  } else {
-    nextBindings[surfaceId] = projectId
-  }
-  await writeBindingsFileBlock({ version: CANVAS_BINDINGS_VERSION_BLOCK, bindings: nextBindings })
+  await file.change((now) => {
+    const { [surfaceId]: _before, ...others } = now?.bindings ?? {}
+    return { version: CANVAS_BINDINGS_VERSION_BLOCK, bindings: projectId ? { ...others, [surfaceId]: projectId } : others }
+  })
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(CANVAS_BINDINGS_CHANGE_EVENT_BLOCK))
 }

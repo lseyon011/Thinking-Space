@@ -1,12 +1,12 @@
 import { app } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
+import { atomicWriteFileSyncBlock } from './atomicWriteBlock';
 
-// Mirrors vaultRootPersistenceBlock. The renderer is the source of truth for the
-// user's Open Source AI base URL (it lives in localStorage there), but the main
-// process needs to know it at startup so the CSP `connect-src` directive can be
-// built to permit fetch() calls to that origin. The renderer writes through here
-// on save; the main process reads here during setupContentSecurityPolicy().
+// The Open Source AI base URL, as the CSP needs it. The address itself is kept with
+// its key (aiKeysCoreBlock.ts), and main notes it here when it is saved
+// (aiKeysIpcBlock.ts), because `connect-src` is built at startup, before any window,
+// and must permit fetch() to that origin. Read by setupContentSecurityPolicy().
 
 interface PersistedOpensourceAiBaseUrlPayloadBlock {
   baseUrl: string | null;
@@ -44,14 +44,6 @@ export function readPersistedOpensourceAiBaseUrlBlock(): string | null {
 
 export function writePersistedOpensourceAiBaseUrlBlock(baseUrl: string | null): void {
   const normalized = normalizeOpensourceAiBaseUrlValueBlock(baseUrl);
-  const filePath = getPersistedOpensourceAiBaseUrlPathBlock();
-  const directoryPath = path.dirname(filePath);
-  fs.mkdirSync(directoryPath, { recursive: true });
   const payload: PersistedOpensourceAiBaseUrlPayloadBlock = { baseUrl: normalized };
-  const tempPath = `${filePath}.${process.pid}.tmp`;
-  fs.writeFileSync(tempPath, JSON.stringify(payload, null, 2), {
-    encoding: 'utf-8',
-    mode: 0o600,
-  });
-  fs.renameSync(tempPath, filePath);
+  atomicWriteFileSyncBlock(getPersistedOpensourceAiBaseUrlPathBlock(), JSON.stringify(payload, null, 2), 0o600);
 }

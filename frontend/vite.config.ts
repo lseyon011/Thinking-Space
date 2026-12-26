@@ -1,6 +1,10 @@
-import { defineConfig } from 'vite'
+import { realpathSync } from 'node:fs'
+import { defineConfig, searchForWorkspaceRoot } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'path'
+import { appIdentityPlugin } from './appIdentityPlugin'
+import { drawingFontsPlugin } from './drawingFontsPlugin'
+import { viteCacheDir } from './viteCacheDir'
 import { modelDiagramEnginePlugin } from './modelDiagramEnginePlugin'
 
 // Electron and Capacitor builds use relative paths so assets load from the app dir.
@@ -17,7 +21,7 @@ const isPagesBuild = buildTarget === 'pages'
 // outside fetches, images or frames, so even a script that got in could not
 // send the vault anywhere. That is why RSS, the Web tab, AI and Google are left
 // out of this build (staticWebBuildBlock.ts). Mirrors the Electron production
-// policy (electron/src/setup.ts), minus its outbound allowances.
+// policy (electron/src/lego_blocks/contentPolicyBlock.ts), minus its outbound allowances.
 const PAGES_CSP = [
   "default-src 'self'",
   "script-src 'self' 'wasm-unsafe-eval'",
@@ -39,7 +43,11 @@ export default defineConfig({
   base: isLocalBuild || isPagesBuild ? './' : '/thinking-space/',
   define: {
     'import.meta.env.VITE_HASH_ROUTER': JSON.stringify(isPagesBuild ? 'true' : ''),
+    // A tab's SQL engine (DuckDB, 36 MB of wasm) ships in the desktop build only; elsewhere the code that loads it is dropped.
+    'import.meta.env.VITE_TAB_SQL': JSON.stringify(buildTarget === 'electron' ? 'true' : ''),
   },
+  // Every dev server keeps its prebuilt packages to itself (viteCacheDir.ts says what goes wrong otherwise).
+  cacheDir: viteCacheDir(process.argv, process.env),
   plugins: [
     react(),
     // A dev server reads the Tailwind and PostCSS configs only when it starts: one left running across a change
@@ -60,6 +68,23 @@ export default defineConfig({
       },
     },
     modelDiagramEnginePlugin(),
+    drawingFontsPlugin(),
+    // The kit's files (src/kit, and its first address) only hand pieces on. Said so, the build takes from it what a file uses and no more. Without
+    // this a tab's `tab.tsx`, which is read at startup for its name and icon, brings every piece of the kit along.
+    {
+      name: 'thinking-space-kit-hands-on',
+      apply: 'build' as const,
+      transform: (_code: string, id: string) => (/\/src\/(?:components\/)?kit\/(?:index|\w+Kit)\.ts$/.test(id) ? { moduleSideEffects: false } : null),
+    },
+    appIdentityPlugin({ off: isPagesBuild }),
+    // The reference tabs are code to read and copy, not tabs anyone is offered. A dev server started with
+    // SHOW_REFERENCE_TABS=1 (`npm run look -- --references`) lists them beside the examples, to see a kit piece working.
+    process.env.SHOW_REFERENCE_TABS === '1' && {
+      name: 'thinking-space-show-reference-tabs',
+      apply: 'serve' as const,
+      enforce: 'pre' as const,
+      transform: (code: string, id: string) => (id.endsWith('/units/personalTabsBlock.ts') ? code.replace("personal_extension/example-tabs/*/tab.{ts,tsx}'", "personal_extension/{example,reference}-tabs/*/tab.{ts,tsx}'") : null),
+    },
     isPagesBuild && {
       name: 'thinking-space-pages-csp',
       transformIndexHtml: () => [
@@ -74,6 +99,8 @@ export default defineConfig({
   },
   server: {
     port: 5173,
+    // In a worktree node_modules is a link to the main checkout's, outside this one: without its real place here the fonts are refused (403).
+    fs: { allow: [searchForWorkspaceRoot(__dirname), realpathSync(path.resolve(__dirname, 'node_modules'))] },
   },
   build: {
     // Skip gzip size computation — saves ~3s per build and removes the size wall in output

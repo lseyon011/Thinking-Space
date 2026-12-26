@@ -19,6 +19,7 @@ interface BodyLike {
 }
 
 interface DocumentLike {
+  documentElement?: { clientHeight: number }
   body?: BodyLike
   createElement: (tag: string) => ProbeElementLike
 }
@@ -38,6 +39,8 @@ interface EventSourceLike {
 interface VisualViewportLike extends EventSourceLike {
   width: number
   height: number
+  /** 1, or how far two fingers magnified the window (pinchMagnifyBlock). */
+  scale?: number
 }
 
 export interface UILayoutWindowLike extends EventSourceLike {
@@ -80,10 +83,26 @@ function resolveWindowRef(windowRef?: UILayoutWindowLike | null): UILayoutWindow
   return window as unknown as UILayoutWindowLike
 }
 
+/**
+ * `npm run look -- --phone` sets this on the dev server so a headless browser lays the app out as the
+ * iPhone app does (list/detail pages, no web top bar). Layout only: the vault and every native call
+ * stay on the web path, and a production build never reads it.
+ */
+function lookAsIosSurface(): boolean {
+  return import.meta.env.DEV && typeof window !== 'undefined' && (window as { __ltmLookIosSurface?: boolean }).__ltmLookIosSurface === true
+}
+
+/** The status bar and home indicator, which a browser does not have: the iPhone's 59 and 34 points, an iPad's 24 and 20. */
+function lookIosSafeArea({ width, height }: { width: number; height: number }): UISafeAreaInsets {
+  if (Math.min(width, height) >= 700) return { top: 24, right: 0, bottom: 20, left: 0 }
+  return width > height ? { top: 0, right: 59, bottom: 21, left: 59 } : { top: 59, right: 0, bottom: 34, left: 0 }
+}
+
 function resolveRuntimeFlags(flags?: Partial<UILayoutRuntimeFlags>): UILayoutRuntimeFlags {
+  const look = !flags && lookAsIosSurface()
   const electron = flags?.isElectron ?? isElectron()
-  const capacitor = flags?.isCapacitorNative ?? isCapacitorNative()
-  const platform = flags?.platformName ?? getPlatformName()
+  const capacitor = flags?.isCapacitorNative ?? (look || isCapacitorNative())
+  const platform = flags?.platformName ?? (look ? 'ios' : getPlatformName())
   return {
     isElectron: electron,
     isCapacitorNative: capacitor,
@@ -102,10 +121,10 @@ function readSafeAreaInsetsFromWindow(windowRef: UILayoutWindowLike | null): UIS
     'visibility: hidden',
     'pointer-events: none',
     'inset: 0',
-    'padding-top: env(safe-area-inset-top)',
-    'padding-right: env(safe-area-inset-right)',
-    'padding-bottom: env(safe-area-inset-bottom)',
-    'padding-left: env(safe-area-inset-left)',
+    'padding-top: var(--safe-area-inset-top, env(safe-area-inset-top))',
+    'padding-right: var(--safe-area-inset-right, env(safe-area-inset-right))',
+    'padding-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom))',
+    'padding-left: var(--safe-area-inset-left, env(safe-area-inset-left))',
   ].join(';')
 
   try {
@@ -124,13 +143,19 @@ function readSafeAreaInsetsFromWindow(windowRef: UILayoutWindowLike | null): UIS
   }
 }
 
+/** What is seen, at normal size: a magnified window shows less of the page, and is no smaller for it. */
+function seenSize({ width, height, scale = 1 }: VisualViewportLike): { width: number; height: number } {
+  return scale === 1 ? { width, height } : { width: Math.round(width * scale), height: Math.round(height * scale) }
+}
+
 function readViewport(windowRef: UILayoutWindowLike | null): { width: number; height: number } {
   if (!windowRef) {
     return { width: 1280, height: 800 }
   }
 
-  const viewportWidth = windowRef.visualViewport?.width ?? windowRef.innerWidth
-  const viewportHeight = windowRef.visualViewport?.height ?? windowRef.innerHeight
+  const seen = windowRef.visualViewport ? seenSize(windowRef.visualViewport) : null
+  const viewportWidth = seen?.width ?? windowRef.innerWidth
+  const viewportHeight = seen?.height ?? windowRef.innerHeight
 
   return {
     width: Number.isFinite(viewportWidth) ? viewportWidth : 1280,
@@ -140,7 +165,10 @@ function readViewport(windowRef: UILayoutWindowLike | null): { width: number; he
 
 function readKeyboardInset(windowRef: UILayoutWindowLike | null): number {
   if (!windowRef?.visualViewport) return 0
-  const inset = windowRef.innerHeight - windowRef.visualViewport.height
+  // On the iPhone `innerHeight` is as small as what is seen once iOS has pushed the page up to show
+  // a field, and the keyboard was then taken for gone. The page itself keeps its height.
+  const full = Math.max(windowRef.innerHeight, windowRef.document?.documentElement?.clientHeight ?? 0)
+  const inset = full - seenSize(windowRef.visualViewport).height
   if (!Number.isFinite(inset) || inset < KEYBOARD_INSET_MIN_PX) return 0
   return inset
 }
@@ -154,7 +182,7 @@ export function getUILayoutStateOrch(options: UILayoutSnapshotOptions = {}): UIL
     : readKeyboardInset(windowRef)
   const safeAreaInsets = options.safeAreaInsets
     ? normalizeSafeAreaInsetsBlock(options.safeAreaInsets)
-    : readSafeAreaInsetsFromWindow(windowRef)
+    : (!options.runtimeFlags && lookAsIosSurface() ? lookIosSafeArea(viewport) : readSafeAreaInsetsFromWindow(windowRef))
 
   return deriveUILayoutStateBlock({
     viewportWidth: viewport.width,
@@ -164,6 +192,7 @@ export function getUILayoutStateOrch(options: UILayoutSnapshotOptions = {}): UIL
     platformName: runtime.platformName,
     keyboardInset,
     safeAreaInsets,
+    isPhoneDevice: !runtime.isElectron && typeof navigator !== 'undefined' && /iPhone|iPod/i.test(navigator.userAgent),
   })
 }
 
@@ -195,6 +224,7 @@ export function subscribeUILayoutOrch(
   emit()
   windowRef.addEventListener('resize', scheduleEmit)
   windowRef.addEventListener('orientationchange', scheduleEmit)
+  windowRef.addEventListener('ltm-safe-area', scheduleEmit) // the iOS shell, when the insets change
   windowRef.addEventListener('focusin', scheduleEmit)
   windowRef.addEventListener('focusout', scheduleEmit)
   windowRef.visualViewport?.addEventListener('resize', scheduleEmit)
@@ -206,16 +236,11 @@ export function subscribeUILayoutOrch(
     }
     windowRef.removeEventListener('resize', scheduleEmit)
     windowRef.removeEventListener('orientationchange', scheduleEmit)
+    windowRef.removeEventListener('ltm-safe-area', scheduleEmit)
     windowRef.removeEventListener('focusin', scheduleEmit)
     windowRef.removeEventListener('focusout', scheduleEmit)
     windowRef.visualViewport?.removeEventListener('resize', scheduleEmit)
   }
 }
 
-export type {
-  UILayoutMode,
-  UILayoutOrientation,
-  UILayoutSurface,
-  UILayoutState,
-  UISafeAreaInsets,
-} from '@/services/lego_blocks/units/uiLayoutBlock'
+export type { UILayoutState } from '@/services/lego_blocks/units/uiLayoutBlock'

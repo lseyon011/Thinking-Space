@@ -1,5 +1,7 @@
 import yaml from 'js-yaml'
 
+import { YAML_AS_WRITTEN_BLOCK } from '@/services/lego_blocks/units/frontmatterTextBlock'
+
 export interface MarkdownFrontmatterNoteBlock {
   frontmatter: Record<string, unknown>
   body: string
@@ -7,7 +9,8 @@ export interface MarkdownFrontmatterNoteBlock {
 }
 
 export function splitMarkdownFrontmatterBlock(content: string): { frontmatterBlock: string; body: string } {
-  const normalized = content.replace(/\r\n/g, '\n')
+  // Windows' own editor can put a mark no one sees before the first `---`.
+  const normalized = content.replace(/^\uFEFF(?=---\r?\n)/, '').replace(/\r\n/g, '\n')
   const lines = normalized.split('\n')
   if (lines[0] !== '---') return { frontmatterBlock: '', body: normalized }
 
@@ -27,7 +30,8 @@ export function splitMarkdownFrontmatterBlock(content: string): { frontmatterBlo
   }
 }
 
-export function parseMarkdownFrontmatterBlock(content: string): MarkdownFrontmatterNoteBlock {
+/** With `asWritten`, what would be written back in another way is read as text: a day (a moment, with a time), a number with a nought too many. */
+export function parseMarkdownFrontmatterBlock(content: string, { asWritten = false } = {}): MarkdownFrontmatterNoteBlock {
   const { frontmatterBlock, body } = splitMarkdownFrontmatterBlock(content)
   if (!frontmatterBlock) {
     return {
@@ -46,7 +50,7 @@ export function parseMarkdownFrontmatterBlock(content: string): MarkdownFrontmat
     }
   }
 
-  const parsed = yaml.load(yamlText)
+  const parsed = yaml.load(yamlText, asWritten ? { schema: YAML_AS_WRITTEN_BLOCK } : undefined)
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error('Frontmatter must be a YAML object.')
   }

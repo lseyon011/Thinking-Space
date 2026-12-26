@@ -1,7 +1,9 @@
 // Creating a day's todo note and ticking one of its checkboxes (todosOrch).
 // Uses VaultFS abstraction — works on web (via backend) or Capacitor (local fs).
 
+import { readIfThereBlock } from '@/services/lego_blocks/integrations/readIfThereBlock'
 import type { VaultFS } from '@/services/lego_blocks/integrations/fsBlock'
+import { rewriteNoteBlock } from '@/services/lego_blocks/units/noteRewriteBlock'
 import { createNote, generateKey, parseNote, stringifyNote, NODE_TYPE_LEVEL } from '@/services/lego_blocks/units/yamlNoteBlock'
 
 const CHECKBOX_RE = /^- \[([ xX])\] (.+)$/
@@ -27,14 +29,11 @@ export async function toggleTodo(
     const m = line.trim().match(CHECKBOX_RE)
     if (!m) throw new Error(`Line ${lineNumber} is not a checkbox line`)
 
-    const leading = line.slice(0, line.length - line.trimStart().length)
     const wasChecked = m[1].toLowerCase() === 'x'
     resultText = m[2].trim()
     resultChecked = !wasChecked
 
-    lines[lineNumber - 1] = wasChecked
-      ? `${leading}- [ ] ${resultText}`
-      : `${leading}- [x] ${resultText}`
+    lines[lineNumber - 1] = line.replace(/\[[ xX]\]/, wasChecked ? '[ ]' : '[x]')
 
     return lines.join('\n')
   })
@@ -70,9 +69,9 @@ export async function createTodo(
   const now = new Date().toISOString()
   const defaultTitle = `Todos ${dateStr}`
   const todoKeyBase = generateKey(`${folderPath}-${dateStr}-todos`) || generateKey(`${dateStr}-todos`) || 'todos'
-  const fileExists = await fs.exists(filePath)
-  if (fileExists) {
-    const existing = await fs.read(filePath)
+  const existing = await readIfThereBlock(fs, filePath)
+  const fileExists = existing !== null
+  if (existing !== null) {
     const parsed = parseNote(existing)
 
     if (parsed) {
@@ -104,7 +103,7 @@ export async function createTodo(
       let body = note.body
       if (body && !body.endsWith('\n')) body += '\n'
       note.body = body + newLines.join('\n') + '\n'
-      content = stringifyNote(note)
+      content = rewriteNoteBlock(existing, note)
     } else {
       let legacyBody = existing
       if (legacyBody && !legacyBody.endsWith('\n')) legacyBody += '\n'
@@ -131,7 +130,7 @@ export async function createTodo(
     content = stringifyNote(note)
   }
 
-  await fs.write(filePath, content)
+  await fs.write(filePath, content, { expected: existing })
 
   return {
     output_path: filePath,

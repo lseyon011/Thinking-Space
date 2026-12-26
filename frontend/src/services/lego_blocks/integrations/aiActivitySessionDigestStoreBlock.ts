@@ -1,4 +1,4 @@
-import { getVaultFS, type VaultFS } from '@/services/lego_blocks/integrations/fsBlock'
+import { getVaultFS } from '@/services/lego_blocks/integrations/fsBlock'
 import {
   AI_ACTIVITY_SESSION_DIGEST_CACHE_TASK_ID,
   parseProjectSessionDigestJsonBlock,
@@ -16,7 +16,12 @@ import {
   readIntelligenceCacheBlock,
   writeIntelligenceCacheBlock,
 } from '@/services/lego_blocks/integrations/intelligence/intelligenceCacheBlock'
+import { changeFileBlock } from '@/services/lego_blocks/integrations/changeFileBlock'
+import { readIfThereBlock } from '@/services/lego_blocks/integrations/readIfThereBlock'
+import { readOnceBlock, type ReadFolderBlock } from '@/services/lego_blocks/integrations/readOnceBlock'
 import { getVaultWriteAiActivityEnabled } from '@/services/lego_blocks/units/vaultWritePrefsBlock'
+
+const digestFiles = readOnceBlock(parseProjectSessionDigestMarkdownBlock)
 
 // Two-tier store for per-session digests:
 //   fast path: intelligence-cache sidecar JSON
@@ -31,19 +36,6 @@ import { getVaultWriteAiActivityEnabled } from '@/services/lego_blocks/units/vau
 // record does not exist — no second guess, no `legacy` parameter threaded
 // through every caller.
 
-async function ensureVaultDir(fs: VaultFS, dir: string): Promise<void> {
-  const segments = dir.split('/').filter(Boolean)
-  let prefix = ''
-  for (const seg of segments) {
-    prefix = prefix ? `${prefix}/${seg}` : seg
-    try {
-      if (!(await fs.exists(prefix))) await fs.mkdir(prefix)
-    } catch {
-      // Concurrent create or already-exists — fine.
-    }
-  }
-}
-
 async function readFromCache(
   projectId: string,
   sessionId: string,
@@ -57,29 +49,37 @@ async function readFromCache(
   return parseProjectSessionDigestJsonBlock(rec.valueJson)
 }
 
-async function readFromVault(
+/** Null when there is no such file. One that is there and cannot be read throws: whoever writes next must not take it for missing. */
+async function readBeforeWriting(
   projectId: string,
   sessionId: string,
 ): Promise<ProjectSessionDigest | null> {
   const fs = getVaultFS()
   if (!fs) return null
   const relPath = sessionDigestVaultRelPathBlock(projectId, sessionId)
+  const text = await readIfThereBlock(fs, relPath)
+  return text === null ? null : parseProjectSessionDigestMarkdownBlock(text)
+}
+
+/** For showing: null for any reason, so nobody is asked why. Most sittings have no digest at a start, and being sure of it took three requests each. */
+const readFromVault = async (projectId: string, sessionId: string): Promise<ProjectSessionDigest | null> => {
   try {
-    if (!(await fs.exists(relPath))) return null
-    return parseProjectSessionDigestMarkdownBlock(await fs.read(relPath))
+    return parseProjectSessionDigestMarkdownBlock(await getVaultFS().read(sessionDigestVaultRelPathBlock(projectId, sessionId)))
   } catch {
     return null
   }
 }
 
+/** The lines on the file as it is at that moment stay on it. */
 async function writeToVault(digest: ProjectSessionDigest): Promise<void> {
   if (!(await getVaultWriteAiActivityEnabled())) return
-  const fs = getVaultFS()
-  if (!fs) return
   const relPath = sessionDigestVaultRelPathBlock(digest.projectId, digest.sessionId)
   try {
-    await ensureVaultDir(fs, relPath.slice(0, relPath.lastIndexOf('/')))
-    await fs.write(relPath, stringifyProjectSessionDigestMarkdownBlock(digest))
+    await changeFileBlock(relPath, (text) => {
+      const filed = text === null ? null : parseProjectSessionDigestMarkdownBlock(text)
+      return stringifyProjectSessionDigestMarkdownBlock(filed ? { ...digest, undertaking: filed.undertaking } : digest)
+    })
+    digestFiles.forget(getVaultFS(), relPath)
   } catch {
     // Vault write is best-effort — cache remains the source of truth.
   }
@@ -94,6 +94,19 @@ async function writeToCache(digest: ProjectSessionDigest): Promise<void> {
     model: digest.model || 'unknown',
     generatedAt: digest.generatedAt,
     valueJson: stringifyProjectSessionDigestJsonBlock(digest),
+  })
+}
+
+/** This device's copy of a record that is no longer there says nothing from now on: it would be written to the file again. */
+async function forgetInCache(digest: ProjectSessionDigest, projectId: string): Promise<void> {
+  if (!intelligenceCacheAvailableBlock()) return
+  await writeIntelligenceCacheBlock({
+    taskId: AI_ACTIVITY_SESSION_DIGEST_CACHE_TASK_ID,
+    cacheKey: sessionDigestCacheKeyBlock(projectId, digest.sessionId),
+    providerId: 'ai-activity-session-digest',
+    model: digest.model || 'unknown',
+    generatedAt: digest.generatedAt,
+    valueJson: 'null',
   })
 }
 
@@ -112,9 +125,19 @@ export async function getProjectSessionDigestBlock(
   return null
 }
 
+/** Store a derived record. The lines on the file stay: the person can have changed them on another device since this one last looked. */
 export async function putProjectSessionDigestBlock(digest: ProjectSessionDigest): Promise<void> {
-  await writeToCache(digest)
-  await writeToVault(digest)
+  let filed: ProjectSessionDigest | null
+  try {
+    filed = await readBeforeWriting(digest.projectId, digest.sessionId)
+  } catch {
+    // Its lines are not known now, so the file is left as it is.
+    await writeToCache(digest)
+    return
+  }
+  const next = filed ? { ...digest, undertaking: filed.undertaking } : digest
+  await writeToCache(next)
+  await writeToVault(next)
 }
 
 /** Every project with at least one stored session digest. The queue spans
@@ -123,7 +146,9 @@ export async function listSessionProjectsBlock(): Promise<string[]> {
   const fs = getVaultFS()
   try {
     return (await fs.list(SESSIONS_ROOT)).folders.slice().sort((a, b) => a.localeCompare(b))
-  } catch {
+  } catch (error) {
+    // There and out of reach is not the same as none yet.
+    if (await fs.exists(SESSIONS_ROOT).catch(() => true)) throw error
     return []
   }
 }
@@ -148,10 +173,10 @@ export async function patchSessionUndertakingBlock(
   sessionId: string,
   undertaking: string[],
 ): Promise<ProjectSessionDigest | null> {
-  const existing = await getProjectSessionDigestBlock(projectId, sessionId)
-  if (!existing) return null
-  const next: ProjectSessionDigest = { ...existing, undertaking }
-  await writeToCache(next)
+  // The file first: this device's own copy can be older than what another one wrote.
+  const known = await readBeforeWriting(projectId, sessionId) ?? await readFromCache(projectId, sessionId)
+  if (!known) return null
+  let next: ProjectSessionDigest = { ...known, undertaking }
 
   // Writes the vault file DIRECTLY, deliberately bypassing
   // `getVaultWriteAiActivityEnabled`. That preference governs whether *derived*
@@ -160,17 +185,57 @@ export async function patchSessionUndertakingBlock(
   // is a human judgment with no other source, so honouring the mirror
   // preference here would silently discard the one field in this record that
   // nothing can reconstruct.
-  const fs = getVaultFS()
-  if (!fs) return next
+  // The index is read from the file, so a write that fails is said out loud: the
+  // person would otherwise read "Filed" about something that did not happen.
   const relPath = sessionDigestVaultRelPathBlock(projectId, sessionId)
-  try {
-    await ensureVaultDir(fs, relPath.slice(0, relPath.lastIndexOf('/')))
-    await fs.write(relPath, stringifyProjectSessionDigestMarkdownBlock(next))
-  } catch {
-    // Cache still holds it; surfacing a throw here would abort a disposition
-    // the ledger has already recorded.
-  }
+  await changeFileBlock(relPath, (text) => {
+    next = { ...((text === null ? null : parseProjectSessionDigestMarkdownBlock(text)) ?? known), undertaking }
+    return stringifyProjectSessionDigestMarkdownBlock(next)
+  })
+  digestFiles.forget(getVaultFS(), relPath)
+  await writeToCache(next)
   return next
+}
+
+/**
+ * Put a session's record under another project: one record, in one place. The new file is written and
+ * read back before the old one goes, and `takeAway` moves that to the Trash. Throws, with the old one
+ * where it was, when any of it is not certain; done again, it goes on from there.
+ */
+export async function moveProjectSessionDigestBlock(
+  fromProjectId: string,
+  sessionId: string,
+  toProjectId: string,
+  takeAway: (relPath: string) => Promise<unknown>,
+): Promise<void> {
+  const from = sessionDigestVaultRelPathBlock(fromProjectId, sessionId)
+  const to = sessionDigestVaultRelPathBlock(toProjectId, sessionId)
+  // By the files: two spellings of a project can name one folder.
+  if (from === to) throw new Error(`This session is under ${toProjectId} already.`)
+  const fs = getVaultFS()
+  const text = await readIfThereBlock(fs, from)
+  const known = text === null ? await readFromCache(fromProjectId, sessionId) : parseProjectSessionDigestMarkdownBlock(text)
+  if (!known) throw new Error(`Session not found: ${sessionId}`)
+
+  let written = ''
+  let next = { ...known, projectId: toProjectId }
+  // Written whatever the preference for mirroring says, as an assignment is: the person asked for it.
+  await changeFileBlock(to, (now) => {
+    const filed = now === null ? null : parseProjectSessionDigestMarkdownBlock(now)
+    next = { ...known, projectId: toProjectId, undertaking: [...new Set([...(filed?.undertaking ?? []), ...known.undertaking])] }
+    written = stringifyProjectSessionDigestMarkdownBlock(next)
+    return written
+  })
+  digestFiles.forget(fs, to)
+  if (await readIfThereBlock(fs, to) !== written) throw new Error('The record under the new project could not be read back, so the old one was left.')
+  await writeToCache(next)
+
+  if (text !== null) {
+    if (await readIfThereBlock(fs, from) !== text) throw new Error('The old record was changed meanwhile, so it was left. Move the session again.')
+    await takeAway(from)
+    digestFiles.forget(fs, from)
+  }
+  await forgetInCache(known, fromProjectId)
 }
 
 /**
@@ -181,29 +246,16 @@ export async function patchSessionUndertakingBlock(
  * another device. Missing directory reads as "no digests yet", not an error —
  * a project the user has never opened an AI session in is the normal case.
  */
-export async function listProjectSessionDigestsBlock(
+export async function readProjectSessionDigestsBlock(
   projectId: string,
-): Promise<ProjectSessionDigest[]> {
+): Promise<ReadFolderBlock<ProjectSessionDigest>> {
   const fs = getVaultFS()
-  if (!fs) return []
+  if (!fs) return { values: [], unread: [] }
   const dir = sessionDigestProjectDirBlock(projectId)
-  let names: string[] = []
-  try {
-    names = (await fs.list(dir)).files.filter(name => name.endsWith('.md'))
-  } catch {
-    // Missing directory reads as "no digests yet", not an error — a project the
-    // user has never run an AI session in is the normal case.
-    return []
-  }
-  const out: ProjectSessionDigest[] = []
-  for (const name of names) {
-    try {
-      const parsed = parseProjectSessionDigestMarkdownBlock(await fs.read(`${dir}/${name}`))
-      if (parsed) out.push(parsed)
-    } catch {
-      // One unreadable record must not blank the whole project's history.
-    }
-  }
-  out.sort((a, b) => Date.parse(a.startedIso) - Date.parse(b.startedIso))
-  return out
+  const { values, unread } = await digestFiles.folder(fs, dir, '.md')
+  return { values: values.sort((a, b) => Date.parse(a.startedIso) - Date.parse(b.startedIso)), unread }
 }
+
+/** Those that can be read; for who can do without the rest. */
+export const listProjectSessionDigestsBlock = async (projectId: string): Promise<ProjectSessionDigest[]> =>
+  (await readProjectSessionDigestsBlock(projectId)).values

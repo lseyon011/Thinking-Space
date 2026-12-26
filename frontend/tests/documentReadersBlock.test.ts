@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { decodeDocumentProblemBlock, DocumentProblemBlock, encodeDocumentProblemBlock } from '@/services/lego_blocks/units/documentProblemBlock'
+import { decodeDocumentProblemBlock, DocumentError, encodeDocumentProblemBlock } from '@/services/lego_blocks/units/documentProblemBlock'
 import { decryptOfficeFileBlock, isEncryptedOfficeFileBlock, OfficePasswordBlock } from '@/services/lego_blocks/units/officeDecryptBlock'
 import { readPdfTextPositionsBlock, type PdfJsLikeBlock } from '@/services/lego_blocks/units/pdfTextPositionsBlock'
 import { readSheetRowsBlock } from '@/services/lego_blocks/units/sheetRowsBlock'
@@ -20,7 +20,7 @@ const problemOf = async (work: Promise<unknown> | (() => unknown)) => {
   try {
     await (typeof work === 'function' ? work() : work)
   } catch (error) {
-    return (error as DocumentProblemBlock).problem
+    return (error as DocumentError).problem
   }
   return 'none'
 }
@@ -61,6 +61,19 @@ describe('spreadsheets', () => {
   it('reads CSV as written, every cell text', () => {
     const read = readSheetRowsBlock(new TextEncoder().encode('day,amount\n2026-04-01,0012.50\n'))
     expect(read.sheets[0].rows).toEqual([['day', 'amount'], ['2026-04-01', '0012.50']])
+  })
+})
+
+describe('spreadsheets other programs made', () => {
+  it('reads the days of a workbook that counts them from 1904', () => {
+    expect(readSheetRowsBlock(file('days-from-1904.xlsx')).sheets[0].rows).toEqual([['2026-12-03', '2026-12-03T10:00:00', 12.5]])
+  })
+  it('keeps the accents of a CSV that is not UTF-8', () => {
+    const words = 'Date,Details\n2026-12-03,Caf\u00e9 M\u00fcller\n'
+    const rows = [['Date', 'Details'], ['2026-12-03', 'Caf\u00e9 M\u00fcller']]
+    const windows = Uint8Array.from(words, letter => letter.charCodeAt(0))
+    const wide = new Uint8Array(new Uint16Array([0xfeff, ...Array.from(words, letter => letter.charCodeAt(0))]).buffer)
+    for (const bytes of [windows, wide, new TextEncoder().encode(words)]) expect(readSheetRowsBlock(bytes).sheets[0].rows).toEqual(rows)
   })
 })
 
@@ -123,7 +136,7 @@ describe('zips', () => {
 
 describe('problems across processes', () => {
   it('survives being sent as text, even with Electron\'s words in front', () => {
-    const sent = encodeDocumentProblemBlock(new DocumentProblemBlock('needs-password', 'None of the saved passwords opens this PDF.'))
+    const sent = encodeDocumentProblemBlock(new DocumentError('needs-password', 'None of the saved passwords opens this PDF.'))
     const back = decodeDocumentProblemBlock(new Error(`Error invoking remote method 'tabDocuments:read': Error: ${sent}`))
     expect(back.problem).toBe('needs-password')
     expect(back.message).toBe('None of the saved passwords opens this PDF.')

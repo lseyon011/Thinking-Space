@@ -10,7 +10,7 @@ import { dump as dumpYaml, load as loadYaml } from 'js-yaml'
 /** The fixed list of op kinds; each has one standard 3D shape in the engine. */
 export const MODEL_OP_KINDS = [
   'input', 'embed', 'patchify', 'position', 'norm', 'linear', 'attention',
-  'memory', 'mlp', 'act', 'add', 'join', 'unembed', 'output',
+  'memory', 'mlp', 'act', 'add', 'blend', 'smear', 'join', 'unembed', 'output',
 ] as const
 export type ModelOpKind = (typeof MODEL_OP_KINDS)[number]
 
@@ -51,6 +51,12 @@ export interface ModelOpBlock {
   act?: string
   /** An MLP whose bent layer multiplies a second layer. */
   gated?: boolean
+  /** act only: the bend is a softcap, cap x tanh(number / cap). */
+  cap?: number
+  /** blend only: the second input is taken away. */
+  minus?: boolean
+  /** attention with a value table (a second input) only: a head's share of the table's row is this times a sigmoid. */
+  gate_max?: number
 }
 
 export interface ModelRepeatBlock {
@@ -148,6 +154,7 @@ export interface ModelValueSliceBlock {
 /** The likeliest next tokens on one pass. */
 export interface ModelTopPassBlock {
   'unembed.top'?: number[][]
+  'softcap.top'?: number[][]
   'output.top'?: number[][]
   'unembed.top.weight'?: number[][]
   labels?: string[]
@@ -180,7 +187,7 @@ export interface ModelValues {
   attention_scores_row_ids?: Record<string, Record<string, number[]>>
   attention_scores_col_ids?: Record<string, Record<string, number[]>>
   /** Each head's own columns of the queries, keys and values: the rows of the `<op>.q` slice, the first drawn columns of that head. Head 0 equals the slices. */
-  attention_heads?: Record<string, Record<string, { q?: number[][]; k?: number[][]; v?: number[][] }>>
+  attention_heads?: Record<string, Record<string, { q?: number[][]; k?: number[][]; v?: number[][]; v_sum?: number[][] }>>
   row_lengths?: Record<string, number[]>
   reply?: string
   /** Optional extras the engine reads when present. */
@@ -219,12 +226,12 @@ const list = (value: unknown): unknown[] => value === undefined || value === nul
 const ids = (value: unknown): string[] => list(value).map(str).filter((s): s is string => s !== null)
 const isPositiveInt = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value > 0
 
-const ELEMENTWISE_KINDS: ReadonlySet<ModelOpKind> = new Set(['norm', 'act', 'add', 'position'])
+const ELEMENTWISE_KINDS: ReadonlySet<ModelOpKind> = new Set(['norm', 'act', 'add', 'position', 'blend', 'smear'])
 // Kinds that keep every axis but the last (the features) from input to output.
 const LEADING_KEPT_KINDS: ReadonlySet<ModelOpKind> = new Set(['linear', 'mlp', 'attention', 'unembed'])
 
 /**
- * The shape rules the kinds carry: a norm, act, add or position keeps its
+ * The shape rules the kinds carry: a norm, act, add, position, blend or smear keeps its
  * shape; a linear, mlp, attention or unembed keeps every axis but the last.
  * The parser runs it on a file; modelDiagramComposeBlock runs it again on an
  * expanded spec, where a caller's sizes have been set into a used model.
@@ -259,23 +266,15 @@ export function checkModelSpecShapesBlock(spec: Pick<ModelSpec, 'axes' | 'tensor
   return problems
 }
 
-/**
- * Parse and check `<model>.model.yaml`. Refuses an unknown kind, a missing
- * tensor or op, a shape that disagrees, or a step naming no id.
- */
-export function parseModelSpecBlock(source: string): ModelParseResultBlock<ModelSpec> {
-  let raw: unknown
-  try {
-    raw = loadYaml(source)
-  } catch (error) {
-    return { ok: false, problems: [{ at: 'file', message: `The YAML does not parse: ${(error as Error).message.split('\n')[0]}` }] }
-  }
-  if (!isObject(raw)) return { ok: false, problems: [{ at: 'file', message: 'The file is not a mapping of fields.' }] }
+/** What the readers of one file share: its axes and tensors so far, and where a fault is written down. */
+interface ReadingBlock {
+  axes: Record<string, number>
+  tensorById: Map<string, ModelTensorBlock>
+  problem: (at: string, message: string) => void
+}
+type RawBlock = Record<string, unknown>
 
-  const problems: ModelFormatProblemBlock[] = []
-  const problem = (at: string, message: string) => problems.push({ at, message })
-
-  // source
+function readSource(raw: RawBlock, { problem }: ReadingBlock): ModelSourceBlock {
   const rawSource = isObject(raw.source) ? raw.source : {}
   const modelSource: ModelSourceBlock = {
     model: str(rawSource.model) ?? str(rawSource.id) ?? '',
@@ -284,26 +283,30 @@ export function parseModelSpecBlock(source: string): ModelParseResultBlock<Model
     date: str(rawSource.date),
   }
   if (!modelSource.model) problem('source', 'No model id is given (source.model).')
+  return modelSource
+}
 
-  // axes
-  const axes: Record<string, number> = {}
+function readAxes(raw: RawBlock, { axes, problem }: ReadingBlock) {
   if (!isObject(raw.axes)) problem('axes', 'No axes are given.')
   else for (const [name, size] of Object.entries(raw.axes)) {
     if (isPositiveInt(size)) axes[name] = size
     else problem(`axes.${name}`, `The axis "${name}" has size ${JSON.stringify(size)}, which is not a positive whole number.`)
   }
+}
 
-  const axisRefs = (value: unknown, at: string): ModelAxisRefBlock[] => list(value).map((axis, i) => {
+function readAxisRefs({ axes, problem }: ReadingBlock, value: unknown, at: string): ModelAxisRefBlock[] {
+  return list(value).map((axis, i) => {
     if (isPositiveInt(axis)) return axis
     const name = str(axis)
     if (name === null) { problem(at, `Axis ${i + 1} is neither a name nor a size.`); return 0 }
     if (!(name in axes)) problem(at, `The axis "${name}" is not one of the model's axes.`)
     return name
   })
+}
 
-  // tensors
+function readTensors(raw: RawBlock, reading: ReadingBlock): ModelTensorBlock[] {
+  const { tensorById, problem } = reading
   const tensors: ModelTensorBlock[] = []
-  const tensorById = new Map<string, ModelTensorBlock>()
   list(raw.tensors).forEach((t, i) => {
     const id = isObject(t) ? str(t.id) : null
     const at = `tensors[${i}]${id ? ` ${id}` : ''}`
@@ -311,7 +314,7 @@ export function parseModelSpecBlock(source: string): ModelParseResultBlock<Model
     if (tensorById.has(id)) { problem(at, `The tensor id "${id}" is used twice.`); return }
     const role = str(t.role)
     if (role !== 'activation' && role !== 'weight') problem(at, `The role "${role ?? ''}" is neither activation nor weight.`)
-    const tensor: ModelTensorBlock = { id, axes: axisRefs(t.axes, at), role: role === 'weight' ? 'weight' : 'activation' }
+    const tensor: ModelTensorBlock = { id, axes: readAxisRefs(reading, t.axes, at), role: role === 'weight' ? 'weight' : 'activation' }
     if (tensor.axes.length === 0) problem(at, `The tensor "${id}" has no axes.`)
     const note = str(t.note)
     if (note) tensor.note = note
@@ -319,8 +322,10 @@ export function parseModelSpecBlock(source: string): ModelParseResultBlock<Model
     tensorById.set(id, tensor)
   })
   if (tensors.length === 0) problem('tensors', 'No tensors are given.')
+  return tensors
+}
 
-  // blocks (read before ops so an op's `block` can be checked)
+function readBlocks(raw: RawBlock, { problem }: ReadingBlock) {
   const blocks: ModelRepeatBlock[] = []
   const blockById = new Map<string, ModelRepeatBlock>()
   list(raw.blocks).forEach((b, i) => {
@@ -338,11 +343,114 @@ export function parseModelSpecBlock(source: string): ModelParseResultBlock<Model
     blocks.push(block)
     blockById.set(id, block)
   })
+  return { blocks, blockById }
+}
 
-  // ops
+/** A call of another model: read here, expanded by modelDiagramComposeBlock, never drawn as it stands. */
+function readUse(o: RawBlock, id: string, at: string, place: number, { axes, tensorById, problem }: ReadingBlock): ModelUseBlock {
+  const model = str(o.model)
+  if (!model) problem(at, 'A use names no model ("model").')
+  const use: ModelUseBlock = { id, model: model ?? '', with: {}, in: ids(o.in), out: ids(o.out), repeat: 1, at: place }
+  if (o.with !== undefined && !isObject(o.with)) problem(at, '"with" is a mapping from the called model\'s axes to sizes or to this model\'s axes.')
+  for (const [axis, value] of Object.entries(isObject(o.with) ? o.with : {})) {
+    if (isPositiveInt(value)) use.with[axis] = value
+    else if (typeof value === 'string' && value.trim()) {
+      use.with[axis] = value.trim()
+      if (!(value.trim() in axes)) problem(at, `"with" sets "${axis}" to "${value.trim()}", which is not one of this model's axes.`)
+    } else problem(at, `"with" sets "${axis}" to ${JSON.stringify(value)}, which is neither a size nor an axis name.`)
+  }
+  for (const [field, refs] of [['in', use.in], ['out', use.out]] as const) {
+    for (const ref of refs) {
+      const tensor = tensorById.get(ref)
+      if (!tensor) problem(at, `"${field}" names the tensor "${ref}", which is not in tensors.`)
+      else if (tensor.role !== 'activation') problem(at, `"${field}" names "${ref}", which is a weight.`)
+    }
+  }
+  if (use.out.length === 0) problem(at, `The use "${id}" has no output tensor.`)
+  if (o.repeat !== undefined) {
+    if (isPositiveInt(o.repeat)) use.repeat = o.repeat
+    else problem(at, `The repeat ${JSON.stringify(o.repeat)} is not a positive whole number.`)
+  }
+  const useName = str(o.name)
+  if (useName) use.name = useName
+  const useNote = str(o.note)
+  if (useNote) use.note = useNote
+  const usePattern = str(o.pattern)
+  if (usePattern) use.pattern = usePattern
+  return use
+}
+
+/** An op, and what holds for an op of any kind. */
+function readOp(o: RawBlock, id: string, at: string, blockById: Map<string, ModelRepeatBlock>, reading: ReadingBlock): ModelOpBlock {
+  const { tensorById, problem } = reading
+  const kind = str(o.kind) ?? ''
+  if (!OP_KINDS.has(kind)) problem(at, `The kind "${kind}" is not one of the known kinds (${MODEL_OP_KINDS.join(', ')}).`)
+  const op: ModelOpBlock = { id, kind: kind as ModelOpKind, in: ids(o.in), out: ids(o.out), weights: ids(o.weights) }
+  for (const [field, refs] of [['in', op.in], ['out', op.out], ['weights', op.weights]] as const) {
+    for (const ref of refs) {
+      const tensor = tensorById.get(ref)
+      if (!tensor) problem(at, `"${field}" names the tensor "${ref}", which is not in tensors.`)
+      else if (field === 'weights' && tensor.role !== 'weight') problem(at, `"weights" names "${ref}", whose role is ${tensor.role}.`)
+    }
+  }
+  if (op.out.length === 0 && kind !== 'output') problem(at, `The op "${id}" has no output tensor.`)
+  const block = str(o.block)
+  if (block) {
+    op.block = block
+    if (!blockById.has(block)) problem(at, `"block" names "${block}", which is not in blocks.`)
+  }
+  const note = str(o.note)
+  if (note) op.note = note
+  const opName = str(o.name)
+  if (opName) op.name = opName
+  const act = str(o.act)
+  if (act) op.act = act
+  if (o.gated === true) op.gated = true
+  if (o.minus === true) op.minus = true
+  readOpOfItsKind(o, op, at, reading)
+  return op
+}
+
+/** The fields only some kinds have, and what each kind asks for. */
+function readOpOfItsKind(o: RawBlock, op: ModelOpBlock, at: string, reading: ReadingBlock) {
+  const { problem } = reading
+  const { kind } = op
+  for (const field of ['cap', 'gate_max'] as const) {
+    const value = o[field]
+    if (value === undefined) continue
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) op[field] = value
+    else problem(at, `"${field}" is ${JSON.stringify(value)}, which is not a number above 0.`)
+  }
+  if (op.cap && kind !== 'act') problem(at, `"cap" is for an act, and this is a ${kind}.`)
+  if (op.minus && kind !== 'blend') problem(at, `"minus" is for a blend, and this is a ${kind}.`)
+  if (op.gate_max && (kind !== 'attention' || op.in.length < 2)) problem(at, '"gate_max" is for an attention op with a second input, the value table\'s rows.')
+  if (kind === 'blend' && op.in.length !== 2) problem(at, `A blend reads two inputs, and this one has ${op.in.length}.`)
+  if (kind === 'smear' && op.in.length !== 1) problem(at, `A smear reads one input, and this one has ${op.in.length}.`)
+  if (kind === 'attention') {
+    const mask = str(o.mask) ?? 'none'
+    if (mask !== 'causal' && mask !== 'none') problem(at, `The mask "${mask}" is neither causal nor none.`)
+    op.mask = mask === 'causal' ? 'causal' : 'none'
+    if (!isPositiveInt(o.heads)) problem(at, 'An attention op needs "heads", a positive whole number.')
+    else op.heads = o.heads
+    const kvHeads = o.kv_heads === undefined ? o.heads : o.kv_heads
+    if (!isPositiveInt(kvHeads)) problem(at, '"kv_heads" is not a positive whole number.')
+    else {
+      op.kv_heads = kvHeads
+      if (op.heads && op.heads % kvHeads !== 0) problem(at, `${op.heads} heads do not divide evenly over ${kvHeads} kv_heads.`)
+    }
+  }
+  if (kind === 'memory') {
+    if (o.state === undefined) problem(at, 'A memory op needs "state", the shape of its running state.')
+    else op.state = readAxisRefs(reading, o.state, `${at} state`)
+  }
+}
+
+const OP_KINDS = new Set<string>(MODEL_OP_KINDS)
+
+function readOps(raw: RawBlock, blockById: Map<string, ModelRepeatBlock>, reading: ReadingBlock) {
+  const { problem } = reading
   const ops: ModelOpBlock[] = []
   const opById = new Map<string, ModelOpBlock>()
-  const kinds = new Set<string>(MODEL_OP_KINDS)
   const uses: ModelUseBlock[] = []
   const useById = new Map<string, ModelUseBlock>()
   list(raw.ops).forEach((o, i) => {
@@ -350,87 +458,22 @@ export function parseModelSpecBlock(source: string): ModelParseResultBlock<Model
     const at = `ops[${i}]${id ? ` ${id}` : ''}`
     if (!isObject(o) || !id) { problem(at, 'An op has no id.'); return }
     if (opById.has(id) || blockById.has(id) || useById.has(id)) { problem(at, `The id "${id}" is used twice.`); return }
-    const kind = str(o.kind) ?? ''
-    if (kind === 'use') {
-      // A call of another model: read here, expanded by modelDiagramComposeBlock, never drawn as it stands.
-      const model = str(o.model)
-      if (!model) problem(at, 'A use names no model ("model").')
-      const use: ModelUseBlock = { id, model: model ?? '', with: {}, in: ids(o.in), out: ids(o.out), repeat: 1, at: ops.length }
-      if (o.with !== undefined && !isObject(o.with)) problem(at, '"with" is a mapping from the called model\'s axes to sizes or to this model\'s axes.')
-      for (const [axis, value] of Object.entries(isObject(o.with) ? o.with : {})) {
-        if (isPositiveInt(value)) use.with[axis] = value
-        else if (typeof value === 'string' && value.trim()) {
-          use.with[axis] = value.trim()
-          if (!(value.trim() in axes)) problem(at, `"with" sets "${axis}" to "${value.trim()}", which is not one of this model's axes.`)
-        } else problem(at, `"with" sets "${axis}" to ${JSON.stringify(value)}, which is neither a size nor an axis name.`)
-      }
-      for (const [field, refs] of [['in', use.in], ['out', use.out]] as const) {
-        for (const ref of refs) {
-          const tensor = tensorById.get(ref)
-          if (!tensor) problem(at, `"${field}" names the tensor "${ref}", which is not in tensors.`)
-          else if (tensor.role !== 'activation') problem(at, `"${field}" names "${ref}", which is a weight.`)
-        }
-      }
-      if (use.out.length === 0) problem(at, `The use "${id}" has no output tensor.`)
-      if (o.repeat !== undefined) {
-        if (isPositiveInt(o.repeat)) use.repeat = o.repeat
-        else problem(at, `The repeat ${JSON.stringify(o.repeat)} is not a positive whole number.`)
-      }
-      const useName = str(o.name)
-      if (useName) use.name = useName
-      const useNote = str(o.note)
-      if (useNote) use.note = useNote
-      const usePattern = str(o.pattern)
-      if (usePattern) use.pattern = usePattern
+    if (str(o.kind) === 'use') {
+      const use = readUse(o, id, at, ops.length, reading)
       uses.push(use)
       useById.set(id, use)
       return
     }
-    if (!kinds.has(kind)) problem(at, `The kind "${kind}" is not one of the known kinds (${MODEL_OP_KINDS.join(', ')}).`)
-    const op: ModelOpBlock = { id, kind: kind as ModelOpKind, in: ids(o.in), out: ids(o.out), weights: ids(o.weights) }
-    for (const [field, refs] of [['in', op.in], ['out', op.out], ['weights', op.weights]] as const) {
-      for (const ref of refs) {
-        const tensor = tensorById.get(ref)
-        if (!tensor) problem(at, `"${field}" names the tensor "${ref}", which is not in tensors.`)
-        else if (field === 'weights' && tensor.role !== 'weight') problem(at, `"weights" names "${ref}", whose role is ${tensor.role}.`)
-      }
-    }
-    if (op.out.length === 0 && kind !== 'output') problem(at, `The op "${id}" has no output tensor.`)
-    const block = str(o.block)
-    if (block) {
-      op.block = block
-      if (!blockById.has(block)) problem(at, `"block" names "${block}", which is not in blocks.`)
-    }
-    const note = str(o.note)
-    if (note) op.note = note
-    const opName = str(o.name)
-    if (opName) op.name = opName
-    const act = str(o.act)
-    if (act) op.act = act
-    if (o.gated === true) op.gated = true
-    if (kind === 'attention') {
-      const mask = str(o.mask) ?? 'none'
-      if (mask !== 'causal' && mask !== 'none') problem(at, `The mask "${mask}" is neither causal nor none.`)
-      op.mask = mask === 'causal' ? 'causal' : 'none'
-      if (!isPositiveInt(o.heads)) problem(at, 'An attention op needs "heads", a positive whole number.')
-      else op.heads = o.heads
-      const kvHeads = o.kv_heads === undefined ? o.heads : o.kv_heads
-      if (!isPositiveInt(kvHeads)) problem(at, '"kv_heads" is not a positive whole number.')
-      else {
-        op.kv_heads = kvHeads
-        if (op.heads && op.heads % kvHeads !== 0) problem(at, `${op.heads} heads do not divide evenly over ${kvHeads} kv_heads.`)
-      }
-    }
-    if (kind === 'memory') {
-      if (o.state === undefined) problem(at, 'A memory op needs "state", the shape of its running state.')
-      else op.state = axisRefs(o.state, `${at} state`)
-    }
+    const op = readOp(o, id, at, blockById, reading)
     ops.push(op)
     opById.set(id, op)
   })
   if (ops.length === 0 && uses.length === 0) problem('ops', 'No ops are given.')
+  return { ops, opById, uses, useById }
+}
 
-  // Blocks name real ops, and an op claims at most the block it sits in.
+/** Blocks name real ops, and an op claims at most the block it sits in. */
+function checkBlockOps(blocks: ModelRepeatBlock[], opById: Map<string, ModelOpBlock>, { problem }: ReadingBlock) {
   for (const block of blocks) {
     for (const opId of block.ops) {
       const op = opById.get(opId)
@@ -438,14 +481,13 @@ export function parseModelSpecBlock(source: string): ModelParseResultBlock<Model
       else if (op.block && op.block !== block.id) problem(`blocks ${block.id}`, `The op "${opId}" says it is in the block "${op.block}".`)
     }
   }
+}
 
-  // Shapes agree where a kind says they must.
+/** The main stream and the towers' own. Each names activations, and keeps one width all along. */
+function readStreams(raw: RawBlock, { axes, tensorById, problem }: ReadingBlock) {
   const size = (axis: ModelAxisRefBlock): number | null => typeof axis === 'number' ? axis : axes[axis] ?? null
   const shapeOf = (id: string): Array<number | null> | null => tensorById.get(id)?.axes.map(size) ?? null
   const show = (id: string) => `${id} [${(tensorById.get(id)?.axes ?? []).join(', ')}]`
-  problems.push(...checkModelSpecShapesBlock({ axes, tensors, ops }))
-
-  // Each stream names activations, and keeps one width all along.
   const checkStream = (at: string, line: string[]) => {
     for (const id of line) {
       const tensor = tensorById.get(id)
@@ -469,23 +511,28 @@ export function parseModelSpecBlock(source: string): ModelParseResultBlock<Model
     streams[tower] = ids(line)
     checkStream(`streams.${tower}`, streams[tower])
   }
+  return { stream, streams }
+}
 
-  // Steps name a real op or block, and say something.
+/** Steps name a real op or block, and say something. */
+function readSteps(raw: RawBlock, isKnown: (id: string) => boolean, { problem }: ReadingBlock): ModelStepBlock[] {
   const steps: ModelStepBlock[] = []
   list(raw.steps).forEach((s, i) => {
     const at = `steps[${i}]`
     const id = isObject(s) ? str(s.id) ?? str(s.op) ?? str(s.block) : null
     const text = isObject(s) ? str(s.text) ?? str(s.say) : null
     if (!id) { problem(at, `Step ${i + 1} names no id.`); return }
-    if (!opById.has(id) && !blockById.has(id) && !useById.has(id)) problem(at, `Step ${i + 1} names "${id}", which is neither an op nor a block.`)
+    if (!isKnown(id)) problem(at, `Step ${i + 1} names "${id}", which is neither an op nor a block.`)
     if (!text) problem(at, `Step ${i + 1} (${id}) has no sentence.`)
     const stepName = isObject(s) ? str(s.name) : null
     steps.push(stepName ? { id, name: stepName, text: text ?? '' } : { id, text: text ?? '' })
   })
   if (steps.length === 0) problem('steps', 'No steps are given.')
+  return steps
+}
 
-  // The signature, when the file gives one: the axes a caller may set, and the ports.
-  const value: ModelSpec = { source: modelSource, axes, tensors, ops, blocks, stream, streams, steps }
+/** The signature, when the file gives one: the axes a caller may set, and the ports. */
+function readSignature(raw: RawBlock, value: ModelSpec, { axes, tensorById, problem }: ReadingBlock) {
   if (raw.params !== undefined) {
     value.params = ids(raw.params)
     for (const name of value.params) if (!(name in axes)) problem('params', `"params" names "${name}", which is not one of the model's axes.`)
@@ -501,6 +548,39 @@ export function parseModelSpecBlock(source: string): ModelParseResultBlock<Model
       if (ports.indexOf(ref) !== i) problem(field, `"${field}" names "${ref}" twice.`)
     })
   }
+}
+
+/**
+ * Parse and check `<model>.model.yaml`. Refuses an unknown kind, a missing
+ * tensor or op, a shape that disagrees, or a step naming no id.
+ */
+export function parseModelSpecBlock(source: string): ModelParseResultBlock<ModelSpec> {
+  let raw: unknown
+  try {
+    raw = loadYaml(source)
+  } catch (error) {
+    return { ok: false, problems: [{ at: 'file', message: `The YAML does not parse: ${(error as Error).message.split('\n')[0]}` }] }
+  }
+  if (!isObject(raw)) return { ok: false, problems: [{ at: 'file', message: 'The file is not a mapping of fields.' }] }
+
+  const problems: ModelFormatProblemBlock[] = []
+  const problem = (at: string, message: string) => problems.push({ at, message })
+
+  const reading: ReadingBlock = { axes: {}, tensorById: new Map(), problem }
+  const modelSource = readSource(raw, reading)
+  readAxes(raw, reading)
+  const tensors = readTensors(raw, reading)
+  // before the ops, so an op's `block` can be checked
+  const { blocks, blockById } = readBlocks(raw, reading)
+  const { ops, opById, uses, useById } = readOps(raw, blockById, reading)
+  checkBlockOps(blocks, opById, reading)
+  // Shapes agree where a kind says they must.
+  problems.push(...checkModelSpecShapesBlock({ axes: reading.axes, tensors, ops }))
+  const { stream, streams } = readStreams(raw, reading)
+  const steps = readSteps(raw, id => opById.has(id) || blockById.has(id) || useById.has(id), reading)
+
+  const value: ModelSpec = { source: modelSource, axes: reading.axes, tensors, ops, blocks, stream, streams, steps }
+  readSignature(raw, value, reading)
   if (uses.length > 0) value.uses = uses
 
   if (problems.length > 0) return { ok: false, problems }
@@ -562,7 +642,7 @@ export function serializeModelSpecBlock(spec: ModelSpec, header: string[] = []):
     if (!op) continue
     lines.push(`  - ${flow(kept({
       id: op.id, name: op.name, kind: op.kind, in: op.in, out: op.out, weights: op.weights, block: op.block,
-      mask: op.mask, heads: op.heads, kv_heads: op.kv_heads, state: op.state, act: op.act, gated: op.gated, note: op.note,
+      mask: op.mask, heads: op.heads, kv_heads: op.kv_heads, state: op.state, act: op.act, gated: op.gated, cap: op.cap, minus: op.minus, gate_max: op.gate_max, note: op.note,
     }))}`)
   }
   if (spec.blocks.length > 0) {
@@ -677,11 +757,11 @@ export function parseModelValuesBlock(source: string, input: string, spec: Model
   for (const [opId, heads] of Object.entries(isObject(raw.attention_heads) ? raw.attention_heads : {})) {
     if (!attentionOps.has(opId)) { problem(`attention_heads.${opId}`, `"${opId}" is not an attention op in the spec.`); continue }
     if (!isObject(heads)) { problem(`attention_heads.${opId}`, 'Each head\'s columns are given by head index.'); continue }
-    const out: Record<string, { q?: number[][]; k?: number[][]; v?: number[][] }> = {}
+    const out: NonNullable<ModelValues['attention_heads']>[string] = {}
     for (const [head, parts] of Object.entries(heads)) {
       if (!isObject(parts)) { problem(`attention_heads.${opId}.${head}`, 'A head holds { q, k, v }, each a list of rows.'); continue }
-      const one: { q?: number[][]; k?: number[][]; v?: number[][] } = {}
-      for (const p of ['q', 'k', 'v'] as const) {
+      const one: (typeof out)[string] = {}
+      for (const p of ['q', 'k', 'v', 'v_sum'] as const) {
         if (parts[p] === undefined) continue
         if (!Array.isArray(parts[p]) || !(parts[p] as unknown[]).every(Array.isArray)) { problem(`attention_heads.${opId}.${head}.${p}`, 'A list of rows of numbers.'); continue }
         one[p] = parts[p] as number[][]

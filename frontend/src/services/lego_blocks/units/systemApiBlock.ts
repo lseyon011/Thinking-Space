@@ -1,0 +1,17 @@
+import type { LocalModelControlApiBlock } from './localModelControlTypesBlock'
+import type { SettingsQueueApiBlock } from './settingsQueueApiBlock'
+
+/** What the desktop app tells a window about the computer it runs on (main: `systemIpcBlock.ts`). */
+export interface SystemApiBlock extends SettingsQueueApiBlock, LocalModelControlApiBlock {
+  powerStateGet?(): Promise<{ onBattery: boolean; lowPowerMode: boolean; known: boolean }>
+  /** The first name on the Mac's account; null when there is none. */
+  accountFirstNameGet?(): Promise<string | null>
+  /** The window's own zoom as Chromium counts it: 0 is 100%, each level a fifth larger. The View menu's value. */
+  appZoomGet?(): number
+  /** Kept within bounds by the desktop's side too. */
+  appZoomSet?(level: number): void
+  /** Whether two fingers may magnify this window; false also brings it back to normal size at once. */
+  appPinchZoomSet?(on: boolean): void
+  systemSelectionColorGet?(): Promise<string | null>
+  onSystemSelectionColorChanged?(handler: (color: string) => void): () => void
+}

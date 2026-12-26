@@ -6,6 +6,8 @@
 // uses and for the same two reasons: an append rewrites a few lines rather
 // than a history, and two devices never write the same file.
 
+import { addLinesBlock, changeFileBlock } from '@/services/lego_blocks/integrations/changeFileBlock'
+import { readOnceBlock } from '@/services/lego_blocks/integrations/readOnceBlock'
 import type { VaultFS } from '@/services/lego_blocks/integrations/fsBlock'
 import {
   parseReadingReviewLogBlock,
@@ -16,29 +18,16 @@ import {
 
 export const READING_REVIEW_DIR_BLOCK = 'reading/review'
 
-const DAY_FILE_PATTERN_BLOCK = /^(?:\.)?(\d{4}-\d{2}-\d{2}\.[0-9a-f]{6,}\.jsonl)(?:\.icloud)?$/
+const DAY_FILE_PATTERN_BLOCK = /(?:^|\/)\d{4}-\d{2}-\d{2}\.[0-9a-f]{6,}\.jsonl$/
 
+/** A day that is over does not change: only the files that did are read at the next look. */
+const dayFiles = readOnceBlock((text, path) => (DAY_FILE_PATTERN_BLOCK.test(path) ? parseReadingReviewLogBlock(text) : null))
+
+/** Throws when the folder or a day in it cannot be read: without its answers, what was answered would come up again. */
 export async function readReadingReviewEventsBlock(fs: VaultFS): Promise<ReadingReviewEventBlock[]> {
-  let names: string[]
-  try {
-    if (!(await fs.exists(READING_REVIEW_DIR_BLOCK))) return []
-    names = (await fs.list(READING_REVIEW_DIR_BLOCK)).files
-  } catch {
-    return []
-  }
-  const files = new Set<string>()
-  for (const name of names) {
-    const match = DAY_FILE_PATTERN_BLOCK.exec(name)
-    if (match) files.add(match[1])
-  }
-  const logs = await Promise.all([...files].map(async (file) => {
-    try {
-      return parseReadingReviewLogBlock(await fs.read(`${READING_REVIEW_DIR_BLOCK}/${file}`))
-    } catch {
-      return []
-    }
-  }))
-  return logs.flat()
+  const { values, unread } = await dayFiles.folder(fs, READING_REVIEW_DIR_BLOCK, '.jsonl')
+  if (unread.length > 0) throw unread[0].error
+  return values.flat()
 }
 
 /** Throws when the write fails, so the caller can say the review was not saved. */
@@ -47,21 +36,6 @@ export async function appendReadingReviewEventBlock(
   install: string,
   event: ReadingReviewEventBlock,
 ): Promise<void> {
-  let prefix = ''
-  for (const segment of READING_REVIEW_DIR_BLOCK.split('/')) {
-    prefix = prefix ? `${prefix}/${segment}` : segment
-    try {
-      if (!(await fs.exists(prefix))) await fs.mkdir(prefix)
-    } catch {
-      // Concurrent create or already-exists.
-    }
-  }
   const path = `${READING_REVIEW_DIR_BLOCK}/${readingReviewDayKeyBlock(event.at)}.${install}.jsonl`
-  let existing: ReadingReviewEventBlock[] = []
-  try {
-    if (await fs.exists(path)) existing = parseReadingReviewLogBlock(await fs.read(path))
-  } catch {
-    existing = []
-  }
-  await fs.write(path, serializeReadingReviewLogBlock([...existing, event]))
+  await changeFileBlock(path, now => addLinesBlock(now, [serializeReadingReviewLogBlock([event]).trimEnd()]), fs)
 }

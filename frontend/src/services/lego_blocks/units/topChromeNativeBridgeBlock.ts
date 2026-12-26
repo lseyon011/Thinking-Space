@@ -5,6 +5,21 @@ export interface NativeTopChromeTabBridgeItem {
   id: string
   label: string
   active: boolean
+  /** What its card draws an icon for: the page's address, or `file:pdf` and the like (tabPlaceBlock). */
+  place: string
+}
+
+/** One personal tab's row in the native rail. */
+export interface NativePersonalTabBridgeItem {
+  /** Its address, `/tab/<id>`. */
+  id: string
+  label: string
+  /** Drawn as text when given, else `iconPng`. */
+  iconText?: string
+  /** The icon as a PNG (base64, no prefix), one colour on clear: the native side tints it. */
+  iconPng?: string
+  /** Right after New Note, instead of after the app's own pages. */
+  front: boolean
 }
 
 export interface TopChromeStateBlock {
@@ -14,13 +29,9 @@ export interface TopChromeStateBlock {
   topBarCollapsed?: boolean
   bottomBarCollapsed?: boolean
   showSearch?: boolean
-  showTools?: boolean
-  toolsBadgeCount?: number
   canToggleSidebar?: boolean
   sidebarToggleActive?: boolean
   sidebarToggleLabel?: string
-  canToggleHeader?: boolean
-  headerToggleLabel?: string
   tabs?: NativeTopChromeTabBridgeItem[]
   bottomBarHidden?: boolean
   canRefresh?: boolean
@@ -30,20 +41,12 @@ export interface TopChromeStateBlock {
   /** Processed/total file counts for the in-flight sync; 0 = indeterminate. */
   syncCompleted?: number
   syncTotal?: number
-  canSync?: boolean
-  canRebuild?: boolean
-  canGitCommit?: boolean
-  canGitPush?: boolean
-  /** User-configured label for the Webull tab in the native iPhone rail. */
-  webullTabLabel?: string
-  /** User-configured text glyph for the Webull tab icon (Settings → Webull tab
-   *  icon text, e.g. "f9"). Empty string means unset — the native side falls
-   *  back to the Webull-horns mark, mirroring Electron's WebullNavIcon. */
-  webullTabIconText?: string
   /** Comma-joined route ids of the optional rail tabs this build has (the
-   *  private folder's Textbooks and si-research). The native rail lists them
+   *  private folder's Reading). The native rail lists them
    *  only when named here; an empty string means the build has none. */
   optionalNavItemIds?: string
+  /** The person's own tabs, in rail order. The native rail keeps the last list it was given, so its rows are there at launch. */
+  personalTabs?: NativePersonalTabBridgeItem[]
   /** True when the content under the status bar is dark (night backdrop or
    *  dark app theme) — flips the native status-bar glyphs + top scrim. */
   topBarDark?: boolean
@@ -52,6 +55,15 @@ export interface TopChromeStateBlock {
    *  scrolls beneath it; over an opaque page it has nothing to refract and
    *  reads as a grey smudge with a feathered edge (New Note, 2026-08-02). */
   topScrimHidden?: boolean
+  /** False while the page has its own way to put the keyboard away, such as Search's Cancel: no blue ✓ over what stands above the keys. */
+  keyboardDone?: boolean
+  /** A menu or small panel of the page is open: a touch on the bars then only closes it. */
+  menuOpen?: boolean
+  /** The theme's page colour, `#rrggbb` (useThemeSurfaceColorBlock): the top veil's base, so it
+   *  lands on the page in every theme instead of the blur's own grey. '' = none (the bare blur). */
+  topScrimColor?: string
+  /** Theme and light or dark, as drawn: a tab card shows only a picture taken in this look. */
+  pageLook?: string
 }
 
 export type TopChromeEventPayload = {
@@ -65,15 +77,11 @@ export type TopChromeEventPayload = {
 export type TopChromeEventName =
   | 'topChromeMenuTap'
   | 'topChromeSearchTap'
-  | 'topChromeOpenDebugTap'
   | 'topChromeRefreshTap'
-  | 'topChromeSyncTap'
-  | 'topChromeRebuildTap'
-  | 'topChromeGitCommitTap'
-  | 'topChromeGitPushTap'
-  | 'topChromeHeaderToggleTap'
   | 'topChromeSidebarToggleTap'
   | 'topChromeCreateTap'
+  | 'topChromeNewTabTap'
+  | 'topChromePressOutside'
   | 'topChromeExpandBottomTap'
   | 'topChromeSelectTab'
   | 'topChromeCloseTab'
@@ -82,7 +90,8 @@ export type TopChromeEventName =
   | 'topChromeNavDidFinish'
 
 interface TopChromePluginBlock {
-  setState(options: Omit<TopChromeStateBlock, 'tabs'> & { tabsPayload?: string }): Promise<void>
+  /** What is left out stays as it was last told. */
+  setState(options: Partial<Omit<TopChromeStateBlock, 'tabs' | 'personalTabs'>> & { tabsPayload?: string; personalTabsPayload?: string }): Promise<void>
   show(): Promise<void>
   hide(): Promise<void>
   addListener(
@@ -95,16 +104,39 @@ interface TopChromePluginBlock {
   popNavigation(): Promise<void>
   didCommitNavigation(options: { path: string }): Promise<void>
   setNavigationStack(options: { stack: string[] }): Promise<void>
+  leavingTab(options: { tabId: string; covered: boolean }): Promise<{ at: number }>
+  forgetTabPicture(options: { tabId: string }): Promise<void>
 }
 
 const TopChrome = registerPlugin<TopChromePluginBlock>('TopChrome')
 
+/** The person's tabs as last told. Their icons are pictures: with every step of a sync's count they were most of what crossed. */
+let personalTabsTold = ''
+
 export async function setTopChromeStateBlock(options: TopChromeStateBlock): Promise<void> {
-  const { tabs, ...rest } = options
-  await TopChrome.setState({
-    ...rest,
-    tabsPayload: JSON.stringify(tabs ?? []),
-  })
+  const { tabs, personalTabs, ...rest } = options
+  const personalTabsPayload = personalTabs ? JSON.stringify(personalTabs) : personalTabsTold
+  const isNews = personalTabsPayload !== personalTabsTold
+  personalTabsTold = personalTabsPayload
+  try {
+    await TopChrome.setState({
+      ...rest,
+      tabsPayload: JSON.stringify(tabs ?? []),
+      ...(isNews ? { personalTabsPayload } : {}),
+    })
+  } catch (error) {
+    if (isNews) personalTabsTold = '' // it may not have come: told again with the next word
+    throw error
+  }
+}
+
+/** Only this one word: the rest of the chrome stays as it was last told. */
+export async function setKeyboardDoneShownBlock(shown: boolean): Promise<void> {
+  await TopChrome.setState({ keyboardDone: shown })
+}
+
+export async function setMenuOpenBlock(open: boolean): Promise<void> {
+  await TopChrome.setState({ menuOpen: open })
 }
 
 export async function showTopChromeBlock(): Promise<void> {
@@ -120,6 +152,15 @@ export async function addTopChromeListenerBlock(
   handler: (payload: TopChromeEventPayload) => void,
 ): Promise<PluginListenerHandle> {
   return TopChrome.addListener(eventName, handler)
+}
+
+/** Said before the next tab is drawn: the shell takes the card's picture of this one. Answers when it did (`Date.now()`), or 0 when it had it already. */
+export async function leavingNativeTabBlock(tabId: string, covered: boolean): Promise<number> {
+  return (await TopChrome.leavingTab({ tabId, covered })).at
+}
+
+export async function forgetNativeTabPictureBlock(tabId: string): Promise<void> {
+  await TopChrome.forgetTabPicture({ tabId })
 }
 
 // MARK: - Native push navigation bridge (iPhone shell)

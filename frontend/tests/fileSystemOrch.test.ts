@@ -1,3 +1,5 @@
+// Loaded with the file, where no time limit applies; the imports inside the tests then return at once.
+import '@/services/orchestrators/fileSystemOrch'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ListedFiles, VaultEntry, VaultFS, VaultStat } from '@/services/lego_blocks/integrations/fsBlock'
 
@@ -102,5 +104,19 @@ describe('fileSystemOrch listFiles', () => {
     expect(files).toHaveLength(1205)
     expect(files).toContain('notes/note-1204.md')
     expect(files).not.toContain('notes/diagram.excalidraw.md')
+  })
+})
+
+describe('fileSystemOrch listFolderEntries', () => {
+  it('says of the vault and of a folder in it that they could not be read; one that is not there is empty', async () => {
+    const { listFolderEntries } = await import('@/services/orchestrators/fileSystemOrch')
+    const list = vi.spyOn(fakeFs, 'list').mockImplementation(async path => { if (path === 'Areas') throw new Error('Operation timed out'); if (path) throw new Error('ENOENT: no such file or directory'); return { files: [], folders: ['Areas'] } })
+    const stat = vi.spyOn(fakeFs, 'stat').mockImplementation(async (path) => { if (path === 'Areas') return { size: 0, mtime: 1 }; throw new Error('ENOENT: no such file or directory') })
+    await expect(listFolderEntries('Areas')).rejects.toThrow('timed out')
+    expect(await listFolderEntries('Gone')).toEqual({ folders: [], files: [] })
+    list.mockRejectedValue(new Error('ENOENT: no such file or directory'))
+    await expect(listFolderEntries('')).rejects.toThrow('ENOENT')
+    list.mockRestore()
+    stat.mockRestore()
   })
 })

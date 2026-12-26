@@ -1,119 +1,91 @@
 import { useLocation, useNavigate } from 'react-router-dom'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import {
-  Menu,
-  Settings as SettingsIcon,
-} from 'lucide-react'
-// The two homes are the first screen, so they are the only pages in the entry.
-import { preloadWhenIdleBlock } from './components/lego_blocks/units/PreloadableComponentBlock'
-import { PRELOADED_PAGES } from '@/components/lego_blocks/units/appPagesBlock'
-
-import { isPersonalTabRouteBlock } from './components/lego_blocks/units/personalTabManifestBlock'
-import VaultSetup from './components/orchestrators/VaultSetupOrch'
-import { type AppWorkspaceTabBlockModel } from './components/lego_blocks/units/AppTabsBlock'
-import {
-  logPerfTraceBootBanner,
-  measureFrameAndSettle,
-  perfReport,
-  perfTraceEnabled,
-} from './services/lego_blocks/units/perfTraceBlock'
-import RuntimeErrorBoundaryBlock from './components/lego_blocks/integrations/RuntimeErrorBoundaryBlock'
-import RuntimeErrorSurfaceBlock from './components/lego_blocks/integrations/RuntimeErrorSurfaceBlock'
-import DebugPanelBlock from './components/lego_blocks/integrations/DebugPanelBlock'
-import AiRunsPanelBlock from './components/lego_blocks/integrations/AiRunsPanelBlock'
-import { useAiEngineStatusBlock } from './components/lego_blocks/hooks/shared/useAiEngineStatusBlock'
-import { describeEngineStateBlock } from './services/lego_blocks/units/intelligence/engineStatusBlock'
-import BackgroundActivityBannerBlock from './components/lego_blocks/integrations/BackgroundActivityBannerBlock'
-import { useWorkspaceTabHistoryBlock } from './components/lego_blocks/hooks/useWorkspaceTabHistoryBlock'
-import { useAmbientSyncActivityBlock } from './components/lego_blocks/hooks/useAmbientSyncActivityBlock'
-import { startStallDetector } from './services/lego_blocks/units/mainThreadStallBlock'
-import DebugToastBlock from './components/lego_blocks/units/DebugToastBlock'
-import CommandPaletteOrch, { type CommandItem } from './components/orchestrators/CommandPaletteOrch'
-import { useUILayoutBlock } from './components/lego_blocks/hooks/shared/useUILayoutBlock'
-import { useWorkspaceProfileBlock } from './components/lego_blocks/hooks/useWorkspaceProfileBlock'
-import {
-  applyNavRailPrefsBlock,
-} from './services/lego_blocks/units/navRailPrefsBlock'
-import { useF9AppSyncBlock } from './personal_extension/components/lego_blocks/hooks/useF9AppSyncBlock'
-import { useAppFrontTriggerBlock } from './personal_extension/components/lego_blocks/hooks/useAppFrontTriggerBlock'
-import { privateResearchSyncDueBlock } from './personal_extension/components/lego_blocks/units/privatePersonalBlock'
-import { useVaultSyncBlock } from './components/lego_blocks/hooks/useVaultSyncBlock'
-import { deriveAdaptiveShellStateBlock } from './services/lego_blocks/integrations/uiNavigationBlock'
-import { isElectron, setVaultRoot } from './services/orchestrators/runtimeOrch'
-import { startProjectsMirrorOrch } from './services/orchestrators/projectsMirrorOrch'
-import { isRouteHiddenBlock } from '@/services/lego_blocks/units/hiddenSurfacesBlock'
-import { dispatchGlobalSyncRefreshBlock } from '@/services/lego_blocks/units/globalSyncRefreshBlock'
-import {
-  isGitSyncToolsSupportedOrch,
-} from '@/services/orchestrators/gitSyncToolsOrch'
-import {
-  getStoredVaultRoot,
-} from './services/orchestrators/storageOrch'
-import {
-  getTabLabel,
-} from './services/lego_blocks/integrations/workspaceTabsBlock'
-import { useWorkspaceTabsOrch } from './components/orchestrators/useWorkspaceTabsOrch'
-import {
-  getWindowContextBlock,
-  subscribeWindowContextBlock,
-  type WindowContextBlock,
-} from './services/lego_blocks/units/windowContextBlock'
-import {
-  type SchedulerSettingsBlock,
-} from './services/orchestrators/schedulerSettingsOrch'
-import {
-  readSchedulerSettingsBlock,
-} from './services/lego_blocks/integrations/schedulerSettingsBlock'
-import {
-  BROWSER_VAULT_ROOT_BLOCK,
-  hasBrowserVaultFSBlock,
-  isCapacitorNative,
-} from '@/services/lego_blocks/integrations/fsBlock'
-import { readUserProfileOrch } from './services/orchestrators/userProfileOrch'
-import { initAiActivityPrefsRoamingOrch } from '@/services/orchestrators/vaultUiPreferencesOrch'
-import {
-  formatRuntimeErrorReportForClipboardBlock,
-  formatRuntimeErrorReportsForClipboardBlock,
-} from '@/services/lego_blocks/units/runtimeErrorBlock'
-import { folderPickerPluginBlock } from '@/services/lego_blocks/units/folderPickerPluginBlock'
-import { useRuntimeErrorsAndDebugLogBlock } from '@/components/lego_blocks/hooks/shared/useRuntimeErrorsAndDebugLogBlock'
-import { useGitActionsBlock } from '@/components/lego_blocks/hooks/shared/useGitActionsBlock'
-import { useSidebarChromeStatesBlock } from '@/components/lego_blocks/hooks/shared/useSidebarChromeStatesBlock'
-import AppSyncPanelBlock from '@/components/lego_blocks/integrations/AppSyncPanelBlock'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import CommandPaletteOrch from '@/components/orchestrators/CommandPaletteOrch'
+import VaultSetup from '@/components/orchestrators/VaultSetupOrch'
+import { useWorkspaceTabsOrch } from '@/components/orchestrators/useWorkspaceTabsOrch'
+import AppDesktopRailBlock from '@/components/lego_blocks/integrations/AppDesktopRailBlock'
+import AppErrorFrameBlock from '@/components/lego_blocks/integrations/AppErrorFrameBlock'
 import AppGitCommitDialogBlock from '@/components/lego_blocks/integrations/AppGitCommitDialogBlock'
 import AppMobileDrawerBlock from '@/components/lego_blocks/integrations/AppMobileDrawerBlock'
+import AppRoutesBlock from '@/pages/AppRoutesBlock'
 import AppTopBarBlock from '@/components/lego_blocks/integrations/AppTopBarBlock'
-import AppDesktopRailBlock from '@/components/lego_blocks/integrations/AppDesktopRailBlock'
-import AppRoutesBlock from '@/components/lego_blocks/integrations/AppRoutesBlock'
+import BackgroundActivityBannerBlock from '@/components/lego_blocks/integrations/BackgroundActivityBannerBlock'
+import BackgroundSyncBlock from '@/components/lego_blocks/integrations/BackgroundSyncBlock'
+import VaultAwayBannerBlock from '@/components/lego_blocks/integrations/VaultAwayBannerBlock'
+import { useAiEngineStatusBlock } from '@/components/lego_blocks/hooks/shared/useAiEngineStatusBlock'
+import { useAppPlacesBlock } from '@/components/lego_blocks/hooks/shared/useAppPlacesBlock'
+import { useAppShortcutsBlock } from '@/components/lego_blocks/hooks/shared/useAppShortcutsBlock'
+import { useDrawerGesturesBlock } from '@/components/lego_blocks/hooks/shared/useDrawerGesturesBlock'
+import { useGitActionsBlock } from '@/components/lego_blocks/hooks/shared/useGitActionsBlock'
 import { useNativeChromeBridgeBlock } from '@/components/lego_blocks/hooks/shared/useNativeChromeBridgeBlock'
 import { useNavRailEditBlock } from '@/components/lego_blocks/hooks/shared/useNavRailEditBlock'
-import { useTopBarLayoutBlock } from '@/components/lego_blocks/hooks/shared/useTopBarLayoutBlock'
-import { useVaultUiPreferencesBlock } from '@/components/lego_blocks/hooks/shared/useVaultUiPreferencesBlock'
-import { useDrawerGesturesBlock } from '@/components/lego_blocks/hooks/shared/useDrawerGesturesBlock'
+import { useRuntimeErrorsAndDebugLogBlock } from '@/components/lego_blocks/hooks/shared/useRuntimeErrorsAndDebugLogBlock'
 import { useSchedulerBlock } from '@/components/lego_blocks/hooks/shared/useSchedulerBlock'
-import { useAppShortcutsBlock } from '@/components/lego_blocks/hooks/shared/useAppShortcutsBlock'
-import { type NavItem, sameRuntimeErrorReport, TOOLS_NAV_ACTIVE_PATHS, PRIMARY_NAV_ITEMS, TOOLS_NAV_ITEM, VAULT_GRAPH_NAV_ITEM } from '@/components/lego_blocks/units/appShellPartsBlock'
-import { WebullNavIcon, WebullTextNavIcon } from '@/components/lego_blocks/units/appShellNavIconsBlock'
+import { useScrollbarActivityBlock } from '@/components/lego_blocks/hooks/shared/useScrollbarActivityBlock'
+import { useShellDocumentBlock } from '@/components/lego_blocks/hooks/shared/useShellDocumentBlock'
+import { useShellInsetsBlock } from '@/components/lego_blocks/hooks/shared/useShellInsetsBlock'
+import { useSidebarChromeStatesBlock } from '@/components/lego_blocks/hooks/shared/useSidebarChromeStatesBlock'
+import { useTabSwitchTimingBlock } from '@/components/lego_blocks/hooks/shared/useTabSwitchTimingBlock'
+import { useTopBarLayoutBlock } from '@/components/lego_blocks/hooks/shared/useTopBarLayoutBlock'
+import { useUILayoutBlock } from '@/components/lego_blocks/hooks/shared/useUILayoutBlock'
+import { useVaultBackgroundWorkBlock, useVaultSettingsInStepBlock } from '@/components/lego_blocks/hooks/shared/useVaultBackgroundWorkBlock'
+import { useShellTabLabelBlock } from '@/components/lego_blocks/hooks/shared/useShellTabLabelBlock'
+import { useNewNoteTabBlock } from '@/components/lego_blocks/hooks/shared/useNewNoteTabBlock'
+import { useAppRequestsBlock } from '@/components/lego_blocks/hooks/shared/useAppRequestsBlock'
+import { useLeftPlaceBlock } from '@/components/lego_blocks/hooks/shared/useLeftPlaceBlock'
+import { useVaultSetupGateBlock } from '@/components/lego_blocks/hooks/shared/useVaultSetupGateBlock'
+import { useVaultUiPreferencesBlock } from '@/components/lego_blocks/hooks/shared/useVaultUiPreferencesBlock'
+import { useAmbientSyncActivityBlock } from '@/components/lego_blocks/hooks/useAmbientSyncActivityBlock'
+import { useVaultSyncBlock } from '@/components/lego_blocks/hooks/useVaultSyncBlock'
+import { useWindowContextBlock } from '@/components/lego_blocks/hooks/shared/useWindowContextBlock'
+import { useWorkspaceProfileBlock } from '@/components/lego_blocks/hooks/useWorkspaceProfileBlock'
+import { noteRouteReplaceBlock, useWorkspaceTabHistoryBlock } from '@/components/lego_blocks/hooks/useWorkspaceTabHistoryBlock'
+import type { AppWorkspaceTabBlockModel } from '@/components/lego_blocks/units/AppTabsBlock'
+import ClosedUnexpectedlyBlock from '@/components/lego_blocks/units/ClosedUnexpectedlyBlock'
+// The dashboard is the only page in the entry; the rest load when it is idle, or before the first drawing (main.tsx).
+import { preloadWhenIdleBlock } from '@/components/lego_blocks/units/PreloadableComponentBlock'
+import { pagesToPreloadBlock } from '@/pages/appPagesBlock'
+import { PrivateTextbooksBlock } from '@/components/lego_blocks/units/privateFolderBlock'
+import { readSchedulerSettingsBlock } from '@/services/lego_blocks/integrations/schedulerSettingsBlock'
+import { shownFileNameBlock } from '@/services/lego_blocks/units/shownFileNameBlock'
+import { getTabLabel, ownTabNameBlock, tabCardBlock } from '@/services/lego_blocks/integrations/workspaceTabsBlock'
+import { deriveAppSurfaceBlock } from '@/services/lego_blocks/units/appSurfaceBlock'
+import { dispatchGlobalSyncRefreshBlock } from '@/services/lego_blocks/units/globalSyncRefreshBlock'
+import { isRouteHiddenBlock } from '@/services/lego_blocks/units/hiddenSurfacesBlock'
+import { describeEngineStateBlock } from '@/services/lego_blocks/units/intelligence/engineStatusBlock'
+import { startStallDetector } from '@/services/lego_blocks/units/mainThreadStallBlock'
+import { currentAddressBlock } from '@/services/lego_blocks/units/movedAddressesBlock'
+import { isGitSyncToolsSupportedOrch } from '@/services/orchestrators/gitSyncToolsOrch'
+import type { SchedulerSettingsBlock } from '@/services/orchestrators/schedulerSettingsOrch'
+
+// Not in the startup bundle: read from disk the first time the menu opens (STARTUP-PERFORMANCE.md).
+const AppSyncPanelBlock = lazy(() => import('@/components/lego_blocks/integrations/AppSyncPanelBlock'))
 
 function App() {
   const location = useLocation()
   const navigate = useNavigate()
-
-  // A link into a personal tool left out of the static web build goes home.
-  // Webull renders on a persistent surface outside <Routes>, so a route-level
-  // redirect would not catch it.
-  useEffect(() => {
-    if (isRouteHiddenBlock(location.pathname)) navigate('/', { replace: true })
-  }, [location.pathname, navigate])
-  const { layout } = useUILayoutBlock()
   const currentRoute = `${location.pathname}${location.search}${location.hash}`
+
+  // A link to a page that has moved goes on to where it is now; one into a personal
+  // tool this build leaves out goes home. Here, not as a <Route>: pages kept
+  // mounted are drawn outside <Routes>.
+  useEffect(() => {
+    const now = currentAddressBlock(currentRoute)
+    if (now !== currentRoute) {
+      noteRouteReplaceBlock(now)
+      navigate(now, { replace: true })
+      return
+    }
+    if (isRouteHiddenBlock(location.pathname)) navigate('/', { replace: true })
+  }, [currentRoute, location.pathname, navigate])
+
+  const { layout } = useUILayoutBlock()
+  const { phoneMode, isElectronDesktopSurface, isMacPlatform, isMacDesktopSurface, iPhoneMode, iPhoneHandsetMode, iPadNarrowMode, isCapacitorSurface, useNativeTopChrome } = deriveAppSurfaceBlock(layout)
   // Applies this window's profile accent to the shell (CSS var + data attr).
   useWorkspaceProfileBlock()
 
-
   useEffect(() => startStallDetector(), [])
-  useEffect(() => preloadWhenIdleBlock(PRELOADED_PAGES), [])
-
+  useEffect(() => preloadWhenIdleBlock(pagesToPreloadBlock()), [])
 
   const gitSyncToolsSupported = useMemo(() => isGitSyncToolsSupportedOrch(), [])
 
@@ -122,12 +94,13 @@ function App() {
   // Counts every ask to open ⌘K; asking while it is open clears what was typed.
   const [commandPaletteOpenCount, setCommandPaletteOpenCount] = useState(0)
   const [refreshRunning, setRefreshRunning] = useState(false)
-  const { thinkingSpaceGoogleWorkspaceChromeState, organizerSidebarChromeState, webullSidebarChromeState, siResearchSidebarChromeState, workspaceTabSidebarChromeState, toolsSidebarChromeState, readingSidebarChromeState, settingsSidebarChromeState } = useSidebarChromeStatesBlock()
+  const { thinkingSpaceGoogleWorkspaceChromeState, workspaceTabSidebarChromeState, schedulesSidebarChromeState, readingSidebarChromeState, settingsSidebarChromeState, showGoogleWorkspaceChromeControls, showWorkspaceTabSidebarChromeControl, showSchedulesSidebarChromeControl, showSettingsSidebarChromeControl, showReadingSidebarChromeControl, tabOwnsSidebarSwipe, showLeftAlignedGoogleWorkspaceChromeControls } = useSidebarChromeStatesBlock({ pathname: location.pathname, surface: layout.surface })
   const [syncPanelOpen, setSyncPanelOpen] = useState(false)
   const [schedulerSettings, setSchedulerSettings] = useState<SchedulerSettingsBlock>(
     () => readSchedulerSettingsBlock(),
   )
-  const { runtimeErrorReports, runtimeErrorCopiedToken, debugPanelOpen, setDebugPanelOpen, debugLogEntries, setDebugLogEntries, debugToast, setDebugToast, debugUnreadCount, setDebugUnreadCount, debugToastTimerRef, copyRuntimeErrorText, handleCopyRuntimeErrorReport, handleCopyAllRuntimeErrors, handleDismissRuntimeErrorReport, handleClearRuntimeErrors, handleFatalRuntimeError, openDebugPanel } = useRuntimeErrorsAndDebugLogBlock({ currentRoute })
+  const runtimeErrors = useRuntimeErrorsAndDebugLogBlock({ currentRoute })
+  const { debugUnreadCount, openDebugPanel } = runtimeErrors
   const [aiRunsOpen, setAiRunsOpen] = useState(false)
   // Probed once each time the ⋯ menu opens; otherwise only listening.
   const aiEngineStatus = useAiEngineStatusBlock(syncPanelOpen)
@@ -135,142 +108,15 @@ function App() {
   // The ⋯ dot: only when the engine is not taking work and that matters —
   // something is waiting on it, or a supervisor says it should be up.
   const aiEngineNeedsAttention = (aiEngineTone === 'waiting' || aiEngineTone === 'paused' || aiEngineTone === 'down')
-    && (aiEngineStatus.running + aiEngineStatus.queued > 0 || aiEngineStatus.supervised)
+    && (aiEngineStatus.running + aiEngineStatus.queued > 0 || (aiEngineStatus.supervised && !aiEngineStatus.engine.pausedBy))
   const appShellRef = useRef<HTMLDivElement | null>(null)
   const mainContentRef = useRef<HTMLElement | null>(null)
-  const scrollbarActivityTimeoutRef = useRef<number | null>(null)
-  const initialWindowContextRef = useRef<WindowContextBlock>(getWindowContextBlock())
-  const [windowContext, setWindowContext] = useState<WindowContextBlock>(initialWindowContextRef.current)
-  const currentRouteRef = useRef(currentRoute)
-  const [vaultSwitchHardRefreshPending, setVaultSwitchHardRefreshPending] = useState(false)
-  const [needsVaultSetup, setNeedsVaultSetup] = useState(() => {
-    const stored = getStoredVaultRoot()
-    if (!stored) return true
-    // On Capacitor, reject stale absolute paths from older versions
-    if (isCapacitorNative() && stored.startsWith('/')) return true
-    // A browser-opened folder has to be reconnected on every load before
-    // anything may touch the vault; the setup screen does that (silently when
-    // permission survived, from a click when it did not).
-    if (stored === BROWSER_VAULT_ROOT_BLOCK && !hasBrowserVaultFSBlock()) return true
-    return false
-  })
-  const { explorerIconStyle, explorerFolderColorRules, explorerSelectedColor, webullTabLabel, webullTabIconText, explorerFolderColorCss, handleExplorerIconStyleChange, handleExplorerSelectedColorChange, handleExplorerFolderColorRulesChange, handleWebullTabPreferencesChange } = useVaultUiPreferencesBlock({ needsVaultSetup, setSchedulerSettings })
-  const showGoogleWorkspaceChromeControls = location.pathname === '/thinking-space'
-    && thinkingSpaceGoogleWorkspaceChromeState.enabled
-  const showOrganizerSidebarChromeControl = (location.pathname === '/thinking-organizer' || location.pathname === '/file-organizer')
-    && organizerSidebarChromeState.enabled
-  const showOrganizerHeaderToggle = showOrganizerSidebarChromeControl && organizerSidebarChromeState.showHeaderToggle
-  const showWebullSidebarChromeControl = location.pathname === '/webull' && webullSidebarChromeState.enabled
-  const showSiResearchSidebarChromeControl = location.pathname === '/si-research' && siResearchSidebarChromeState.enabled
-  const showWorkspaceTabSidebarChromeControl = isPersonalTabRouteBlock(location.pathname) && workspaceTabSidebarChromeState.enabled
-  const showToolsSidebarChromeControl = toolsSidebarChromeState.enabled
-    && (TOOLS_NAV_ACTIVE_PATHS.includes(location.pathname) || location.pathname.startsWith('/ai/schedules/'))
-  const showSettingsSidebarChromeControl = location.pathname === '/settings' && settingsSidebarChromeState.enabled
-  // Reading and AI Textbooks share one side menu, so they share its button.
-  const showReadingSidebarChromeControl = readingSidebarChromeState.enabled && (location.pathname === '/reading' || location.pathname === '/textbooks')
-  // On Capacitor, each of these tabs owns its own edge-swipe gesture.
-  // Suppress the global nav-drawer swipe so they don't conflict.
-  const tabOwnsSidebarSwipe = showGoogleWorkspaceChromeControls
-    || showOrganizerSidebarChromeControl
-    || showWebullSidebarChromeControl
-    || showSiResearchSidebarChromeControl
-    || showWorkspaceTabSidebarChromeControl
-    || showToolsSidebarChromeControl
-    || showSettingsSidebarChromeControl
-  const isElectronDesktopSurface = layout.surface === 'electron' && layout.mode === 'desktop'
-  const isMacDesktopSurface = isElectronDesktopSurface
-    && typeof navigator !== 'undefined'
-    && /(Mac|iPhone|iPad|iPod)/i.test(navigator.platform || navigator.userAgent || '')
-  // Modifier glyph for rail tooltip shortcut hints (⌘N on mac, Ctrl+N elsewhere).
-  const isMacPlatform = typeof navigator !== 'undefined'
-    && /(Mac|iPhone|iPad|iPod)/i.test(navigator.platform || navigator.userAgent || '')
-  const shortcutHint = (digit: number) => (isMacPlatform ? ` (⌘${digit})` : ` (Ctrl+${digit})`)
-  const { navRailPrefs, railMenu, setRailMenu, railEditMode, setRailEditMode, railDraggedIdRef, suppressRailExitClickRef, startRailLongPress, cancelRailLongPress, allowHomeRailDrop, dropHomeRailAt, clearRailDraggedId, renderHomeRailItem } = useNavRailEditBlock({ location, shortcutHint })
-  // Keep the explorer collapse button in the same left-cluster position as every
-  // other surface's chrome button (was previously right-aligned off Electron
-  // desktop, which made it jump position on web/PWA). Capacitor still uses its
-  // own top-chrome menu variant.
-  const showLeftAlignedGoogleWorkspaceChromeControls = showGoogleWorkspaceChromeControls
-    && layout.surface !== 'capacitor-ios'
-    && layout.surface !== 'capacitor-android'
-  const showThinkingSpaceHeaderToggle = showGoogleWorkspaceChromeControls
-    && thinkingSpaceGoogleWorkspaceChromeState.showHeaderToggle
-  const resolvedWebullIcon = useMemo(() => {
-    if (!webullTabIconText) return WebullNavIcon
-    const text = webullTabIconText
-    return function ResolvedWebullTextIcon({ className = 'h-4 w-4' }: { className?: string }) {
-      return <WebullTextNavIcon text={text} className={className} />
-    }
-  }, [webullTabIconText])
-
-  const primaryNavItems = useMemo(
-    () => applyNavRailPrefsBlock(
-      PRIMARY_NAV_ITEMS.map(item =>
-        item.to === '/webull'
-          ? { ...item, label: webullTabLabel, icon: resolvedWebullIcon }
-          : item,
-      ),
-      navRailPrefs,
-    ),
-    [webullTabLabel, resolvedWebullIcon, navRailPrefs],
-  )
-  const toolsNavItems = useMemo(
-    () => applyNavRailPrefsBlock([TOOLS_NAV_ITEM, VAULT_GRAPH_NAV_ITEM], navRailPrefs),
-    [navRailPrefs],
-  )
-  const utilityNavItems = useMemo<NavItem[]>(
-    () => [{ to: '/settings', label: 'Settings', icon: SettingsIcon }],
-    [],
-  )
-
-  const baseCommandItems = useMemo<CommandItem[]>(() => ([
-    { to: '/', label: 'Home', group: 'Core', keywords: 'dashboard start' },
-    ...primaryNavItems.map(item => ({
-      to: item.to,
-      label: item.label,
-      group: 'Core' as const,
-      activePaths: item.activePaths,
-      keywords: (item.activePaths ?? []).join(' '),
-    })),
-    ...utilityNavItems.map(item => ({
-      to: item.to,
-      label: item.label,
-      group: 'Workspace' as const,
-      activePaths: item.activePaths,
-    })),
-    {
-      to: TOOLS_NAV_ITEM.to,
-      label: TOOLS_NAV_ITEM.label,
-      group: 'Tools' as const,
-      activePaths: TOOLS_NAV_ITEM.activePaths,
-    },
-    // Schedules left the Tools list; ⌘K is its door.
-    { to: '/ai/schedules', label: 'Schedules', group: 'Tools' as const, keywords: 'ai scheduled jobs automation' },
-  ] satisfies CommandItem[]).filter(item => !isRouteHiddenBlock(item.to)), [primaryNavItems, utilityNavItems])
-
-  const routeLabelByPath = useMemo(() => {
-    const entries = new Map<string, string>()
-    entries.set('/', 'Home')
-    entries.set('/tools', 'Tools')
-    entries.set('/file-organizer', 'Thinking Organizer')
-    baseCommandItems.forEach((item) => {
-      entries.set(item.to, item.label)
-    })
-    return entries
-  }, [baseCommandItems])
-
-  useEffect(() => {
-    return subscribeWindowContextBlock((nextContext) => {
-      setWindowContext((prev) => (
-        prev.browserWindowId === nextContext.browserWindowId
-          && prev.sessionId === nextContext.sessionId
-          && prev.isMainWindow === nextContext.isMainWindow
-          && prev.isBackgroundAuthority === nextContext.isBackgroundAuthority
-          ? prev
-          : nextContext
-      ))
-    })
-  }, [])
+  const windowContext = useWindowContextBlock()
+  const { needsVaultSetup, requestVaultSwitch, finishVaultSetup } = useVaultSetupGateBlock()
+  const { explorerIconStyle, explorerFolderColorRules, explorerSelectedColor, explorerFolderColorCss, handleExplorerIconStyleChange, handleExplorerSelectedColorChange, handleExplorerFolderColorRulesChange } = useVaultUiPreferencesBlock({ needsVaultSetup, setSchedulerSettings })
+  const shortcutHint = useCallback((digit: number) => (isMacPlatform ? ` (⌘${digit})` : ` (Ctrl+${digit})`), [isMacPlatform])
+  const { navRailPrefs, railMenu, setRailMenu, railEditMode, setRailEditMode, railDraggedIdRef, suppressRailExitClickRef, startRailLongPress, cancelRailLongPress, allowHomeRailDrop, dropHomeRailAt, clearRailDraggedId } = useNavRailEditBlock()
+  const { primaryNavItems, lowerNavItems, utilityNavItems, baseCommandItems, routeLabelByPath, placeLabelByPath } = useAppPlacesBlock(navRailPrefs)
 
   const {
     workspaceTabs,
@@ -278,18 +124,16 @@ function App() {
     activeWorkspaceTab,
     persistentRouteMounts,
     mountedTabIdSet,
-    isOrganizerRoute,
     isNewThoughtRoute,
     isThinkingSpaceRoute,
-    isWebullRoute,
     usesPersistentRouteSurface,
     activeThinkingSpaceTabIds: renderedPersistentThinkingSpaceTabIds,
-    activeOrganizerRoute,
-    derivedActiveWorkspaceTabLabel,
+    keptTabRoutes,
     activeWorkspaceTabLabel,
     pendingWorkspaceTabNavigationRef,
     tabSwitchPerfRef,
     handleCreateWorkspaceTab,
+    openPlaceInTab, goBackTo,
     handleSelectWorkspaceTab,
     handleCloseWorkspaceTab,
   } = useWorkspaceTabsOrch({
@@ -297,7 +141,6 @@ function App() {
     location,
     currentRoute,
     routeLabelByPath,
-    webullTabLabel,
   })
   // Back / forward through the active tab's own history (⌘[ / ⌘], mouse side buttons, the ‹ › pair).
   const workspaceTabIds = useMemo(() => workspaceTabs.map(tab => tab.id), [workspaceTabs])
@@ -308,128 +151,29 @@ function App() {
     pendingNavigationRef: pendingWorkspaceTabNavigationRef,
   })
   const getRecentNavigationVisits = navigationHistory.getRecentVisits
-  const organizerNavRoute = activeOrganizerRoute ?? '/thinking-organizer'
-  void derivedActiveWorkspaceTabLabel
-  void activeWorkspaceTab
 
-  useEffect(() => {
-    currentRouteRef.current = currentRoute
-  }, [currentRoute])
+  // A tab that stays loaded is come back to where it was left, not at its first page
+  // (Reading opens on its textbooks where this build has them: led there straight, not by way of a redirect)
+  const resolveWorkspaceNavigationRoute = useCallback((route: string) => keptTabRoutes[route] ?? (route === '/reading' && PrivateTextbooksBlock ? '/textbooks' : route), [keptTabRoutes])
 
-  const resolveWorkspaceNavigationRoute = useCallback((route: string) => (
-    route === '/thinking-organizer' ? organizerNavRoute : route
-  ), [organizerNavRoute])
-
+  const { namesPlaces, shellTabLabel } = useShellTabLabelBlock({ layout, currentRoute, placeLabelByPath, ownLabel: activeWorkspaceTabLabel })
   const workspaceTabItems = useMemo<AppWorkspaceTabBlockModel[]>(
     () => workspaceTabs.map(tab => ({
-      id: tab.id,
+      ...tabCardBlock(tab),
       label: tab.id === activeWorkspaceTabId
-        ? activeWorkspaceTabLabel
+        ? shellTabLabel
         : (typeof tab.label === 'string' && tab.label.trim().length > 0
-            ? tab.label
-            : getTabLabel(tab.route, routeLabelByPath, webullTabLabel)),
+            ? (namesPlaces ? shownFileNameBlock(ownTabNameBlock(tab.label)) : ownTabNameBlock(tab.label))
+            : getTabLabel(tab.route, routeLabelByPath)),
     })),
-    [activeWorkspaceTabId, activeWorkspaceTabLabel, routeLabelByPath, workspaceTabs, webullTabLabel],
+    [activeWorkspaceTabId, namesPlaces, shellTabLabel, routeLabelByPath, workspaceTabs],
   )
 
-  const shell = useMemo(() => deriveAdaptiveShellStateBlock(layout), [layout])
-  const keyboardVisible = layout.keyboardVisible
-  const forceCompactNavForIosKeyboard = layout.surface === 'capacitor-ios' && keyboardVisible
-  const compactNav = shell.compactNav || forceCompactNavForIosKeyboard
-  const showBottomNav = false
-  const phoneMode = layout.mode === 'phone'
-  const iPhoneMode = layout.surface === 'capacitor-ios' && phoneMode
-  // Native SwiftUI chrome on iPhone AND iPad (decided 2026-07-19): the web
-  // top bar never matched the native Liquid Glass language on iPad no matter
-  // how it was styled. Mirrors shouldUseNativeTopChrome in
-  // RootShellViewController.swift.
-  const useNativeTopChrome = layout.surface === 'capacitor-ios'
-  const iPhoneUserAgent = typeof navigator !== 'undefined' && /iPhone/i.test(navigator.userAgent || '')
-  const iPhoneHandsetMode = phoneMode && (iPhoneMode || iPhoneUserAgent)
-  const isCapacitorSurface = layout.surface === 'capacitor-ios' || layout.surface === 'capacitor-android'
+  const { compactNav, keyboardVisible, topInset, drawerBottomInset, mainStageStyle, commandPaletteTopPadding, commandPaletteBottomPadding } = useShellInsetsBlock(layout, useNativeTopChrome)
   const showCapacitorTopChromeMenu = compactNav && !drawerOpen && isCapacitorSurface && !useNativeTopChrome
-  const { topChromeLeftContentRef, syncPanelAnchor, syncToolsRef, topChromeMenuRef, syncPanelRef, syncToggleButtonRef, googleWorkspaceChromeLeftOffsetPx, activeSidebarChromeBlock, sidebarToggleShortcutHint, activeHeaderChromeBlock, headerToggleShortcutHint, inlineSidebarChromeButtons, capacitorMenuSidebarChromeButtons, leftAlignedSidebarChromeButtons, sidebarToggleLeftMarginPx, topChromeLeftWidth, topChromeRightWidth, topChromeBalancedWidth, topChromeRightAnchorInset, topChromePaddingLeft, topChromePaddingRight, updateSyncPanelAnchor } = useTopBarLayoutBlock({ iPhoneMode, isMacDesktopSurface, isMacPlatform, needsVaultSetup, organizerSidebarChromeState, phoneMode, readingSidebarChromeState, setSyncPanelOpen, settingsSidebarChromeState, showCapacitorTopChromeMenu, showGoogleWorkspaceChromeControls, showLeftAlignedGoogleWorkspaceChromeControls, showOrganizerSidebarChromeControl, showReadingSidebarChromeControl, showSettingsSidebarChromeControl, showSiResearchSidebarChromeControl, showToolsSidebarChromeControl, showWebullSidebarChromeControl, showWorkspaceTabSidebarChromeControl, siResearchSidebarChromeState, syncPanelOpen, thinkingSpaceGoogleWorkspaceChromeState, toolsSidebarChromeState, useNativeTopChrome, webullSidebarChromeState, workspaceTabSidebarChromeState })
-  const topInset = shell.topInset
-  const rightInset = shell.rightInset
-  const bottomInset = shell.bottomInset
-  const leftInset = shell.leftInset
-  const drawerBottomInset = shell.drawerBottomInset
-  const shouldUsePhoneSafeBottomPadding = layout.surface === 'capacitor-ios' && layout.mode === 'phone' && !keyboardVisible && !useNativeTopChrome
-  const mainBottomPadding = keyboardVisible
-    ? Math.max(0, Math.round(layout.keyboardInset))
-    : (shouldUsePhoneSafeBottomPadding ? Math.max(bottomInset, 14) : 0)
-  const mainStageStyle = useMemo<CSSProperties | undefined>(() => (
-    mainBottomPadding ? { paddingBottom: `${mainBottomPadding}px` } : undefined
-  ), [mainBottomPadding])
-  const commandPaletteTopPadding = Math.max(80, topInset + 56)
-  const commandPaletteBottomPadding = Math.max(16, bottomInset + 12)
-  const compactDrawerBaseOffset = layout.surface === 'capacitor-ios' ? 24 : 16
-  const compactDrawerTriggerBottom = Math.max(
-    bottomInset + (showBottomNav ? 72 : compactDrawerBaseOffset),
-    compactDrawerBaseOffset,
-  )
-  const compactDrawerTriggerLeft = Math.max(16, leftInset + 16)
-  const shellSafeAreaVars = useMemo<CSSProperties>(() => ({
-    '--ltm-safe-top': `${topInset}px`,
-    '--ltm-safe-right': `${rightInset}px`,
-    '--ltm-safe-bottom': `${bottomInset}px`,
-    '--ltm-safe-left': `${leftInset}px`,
-  }) as CSSProperties, [bottomInset, leftInset, rightInset, topInset])
-  // Mirror the safe-area insets onto the document root as well: fixed overlays
-  // that mount OUTSIDE .ltm-app-shell (BackgroundActivityBannerBlock, runtime
-  // error surface, portals) otherwise resolve `var(--ltm-safe-top, 0px)` to the
-  // 0px fallback and slide under the iOS status bar.
-  useEffect(() => {
-    const root = document.documentElement.style
-    root.setProperty('--ltm-safe-top', `${topInset}px`)
-    root.setProperty('--ltm-safe-right', `${rightInset}px`)
-    root.setProperty('--ltm-safe-bottom', `${bottomInset}px`)
-    root.setProperty('--ltm-safe-left', `${leftInset}px`)
-  }, [topInset, rightInset, bottomInset, leftInset])
-
-
-  useEffect(() => {
-    if (typeof document === 'undefined') return
-    const viewportMeta = document.querySelector('meta[name="viewport"]')
-    if (!(viewportMeta instanceof HTMLMetaElement)) return
-    const defaultViewport = 'width=device-width, initial-scale=1.0, viewport-fit=cover'
-    // Sheets portal to <body>, outside the shell, so the phone flag rides <html> too
-    document.documentElement.setAttribute('data-ltm-ios-phone', iPhoneHandsetMode ? 'true' : 'false')
-    if (!iPhoneHandsetMode) {
-      viewportMeta.setAttribute('content', defaultViewport)
-      return
-    }
-    viewportMeta.setAttribute(
-      'content',
-      'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover',
-    )
-    return () => {
-      viewportMeta.setAttribute('content', defaultViewport)
-    }
-  }, [iPhoneHandsetMode])
-
-  useEffect(() => {
-    if (typeof document === 'undefined') return
-    if (!isElectronDesktopSurface) return
-
-    const htmlElement = document.documentElement
-    const bodyElement = document.body
-    const rootElement = document.getElementById('root')
-    const previousHtmlBackground = htmlElement.style.backgroundColor
-    const previousBodyBackground = bodyElement.style.backgroundColor
-    const previousRootBackground = rootElement?.style.backgroundColor ?? ''
-
-    htmlElement.style.backgroundColor = 'transparent'
-    bodyElement.style.backgroundColor = 'transparent'
-    if (rootElement) rootElement.style.backgroundColor = 'transparent'
-
-    return () => {
-      htmlElement.style.backgroundColor = previousHtmlBackground
-      bodyElement.style.backgroundColor = previousBodyBackground
-      if (rootElement) rootElement.style.backgroundColor = previousRootBackground
-    }
-  }, [isElectronDesktopSurface])
-
+  const showNavigationButton = compactNav && !isCapacitorSurface
+  const { topChromeLeftContentRef, syncToolsRef, topChromeMenuRef, syncToggleButtonRef, googleWorkspaceChromeLeftOffsetPx, activeSidebarChromeBlock, sidebarToggleShortcutHint, activeHeaderChromeBlock, headerToggleShortcutHint, inlineSidebarChromeButtons, capacitorMenuSidebarChromeButtons, leftAlignedSidebarChromeButtons, sidebarToggleLeftMarginPx, topChromeLeftWidth, topChromeRightWidth, topChromeBalancedWidth, topChromeRightAnchorInset, topChromePaddingLeft, topChromePaddingRight } = useTopBarLayoutBlock({ iPhoneMode, isMacDesktopSurface, isMacPlatform, needsVaultSetup, phoneMode, readingSidebarChromeState, settingsSidebarChromeState, showCapacitorTopChromeMenu, showNavigationButton, showGoogleWorkspaceChromeControls, showLeftAlignedGoogleWorkspaceChromeControls, showReadingSidebarChromeControl, showSettingsSidebarChromeControl, showSchedulesSidebarChromeControl, showWorkspaceTabSidebarChromeControl, thinkingSpaceGoogleWorkspaceChromeState, schedulesSidebarChromeState, useNativeTopChrome, workspaceTabSidebarChromeState })
+  useShellDocumentBlock({ isIos: layout.surface === 'capacitor-ios', iPhoneHandsetMode, iPadNarrowMode, isElectronDesktopSurface })
 
   const openCommandPalette = useCallback(() => {
     setCommandPaletteOpenCount(count => count + 1)
@@ -440,30 +184,15 @@ function App() {
     setCommandPaletteOpen(false)
   }, [])
 
+  // The same function every time: the closed panel stays mounted, and a switch of place skips it
+  const closeAiRuns = useCallback(() => setAiRunsOpen(false), [])
+  const openAiRuns = useCallback(() => setAiRunsOpen(true), [])
 
   const handleRequestVaultSwitch = useCallback(() => {
     setDrawerOpen(false)
     setCommandPaletteOpen(false)
-    setVaultSwitchHardRefreshPending(true)
-    setNeedsVaultSetup(true)
-  }, [])
-
-  useEffect(() => {
-    if (needsVaultSetup) return
-    void readUserProfileOrch().catch((error) => {
-      console.warn('[App] Failed to warm user profile cache:', error)
-    })
-  }, [needsVaultSetup])
-
-  useEffect(() => {
-    if (!needsVaultSetup || !isElectron()) return
-    if (vaultSwitchHardRefreshPending) return
-    const persistedRoot = getStoredVaultRoot()?.trim()
-    if (!persistedRoot) return
-    setVaultRoot(persistedRoot)
-    setNeedsVaultSetup(false)
-  }, [needsVaultSetup, vaultSwitchHardRefreshPending])
-
+    requestVaultSwitch()
+  }, [requestVaultSwitch])
 
   const handleGlobalRefresh = useCallback(() => {
     if (refreshRunning) return
@@ -477,105 +206,27 @@ function App() {
     window.setTimeout(() => setRefreshRunning(false), 500)
   }, [refreshRunning])
 
+  const { gitActionRunning, lastGitCommitAt, lastGitPushAt, lastGitActionSummary, gitCommitDialogOpen, setGitCommitDialogOpen, gitCommitMessageDraft, setGitCommitMessageDraft, gitCommitMessageInputRef, openGitCommitDialog, runGitAction } = useGitActionsBlock({ needsVaultSetup, gitSyncToolsSupported })
 
+  const { openNewNote, openTodaysNote } = useNewNoteTabBlock({ openPlaceInTab, selectTab: handleSelectWorkspaceTab, tabs: workspaceTabItems, activeTabId: activeWorkspaceTabId, currentRoute, onPhone: iPhoneMode })
 
+  useTabSwitchTimingBlock(location.pathname, tabSwitchPerfRef)
 
-  const { gitActionRunning, lastGitCommitAt, lastGitPushAt, lastGitActionSummary, gitCommitDialogOpen, setGitCommitDialogOpen, gitCommitMessageDraft, setGitCommitMessageDraft, gitCommitMessageInputRef, openGitCommitDialog, runGitAction, handleNativeGitPush } = useGitActionsBlock({ needsVaultSetup, gitSyncToolsSupported })
+  useVaultSettingsInStepBlock(needsVaultSetup)
+  useLeftPlaceBlock({ currentRoute, goBackTo, needsVaultSetup })
 
-  const openNativeCreateSurface = useCallback(() => {
-    handleCreateWorkspaceTab()
-    // iPhone dock: the + means "create note". iPad pill: the + sits beside
-    // the tabs (Safari semantics) — plain new tab, which lands on Home.
-    if (iPhoneMode) {
-      navigate('/new-thought')
-    }
-  }, [handleCreateWorkspaceTab, iPhoneMode, navigate])
-
-
-  // Tab-switch perf tracing. Fires on ANY pathname change (catches tab
-  // strip, sidebar nav, command palette). Logged via perfTraceBlock — gated
-  // by `localStorage.thinkspc.perfTrace = '1'` or `?perfTrace=1`, so this is
-  // safe to leave in production paths and zero-cost when disabled.
-  const lastPathRef = useRef<string>(location.pathname)
-  useLayoutEffect(() => {
-    if (location.pathname === lastPathRef.current) return
-    const prevPath = lastPathRef.current
-    lastPathRef.current = location.pathname
-    if (!perfTraceEnabled()) {
-      tabSwitchPerfRef.current = null
-      return
-    }
-    const click = tabSwitchPerfRef.current
-    tabSwitchPerfRef.current = null
-    const commitAt = performance.now()
-    const startAt = click?.clickAt ?? commitAt
-    const renderMs = commitAt - startAt
-    const sourceLabel = click ? 'click→commit' : 'detect→commit'
-    void measureFrameAndSettle(commitAt).then(({ paintMs, settleMs, settleCapped, mutationCount, topMutators, byAncestor }) => {
-      const mutatorsLine = topMutators.length
-        ? '\n  top mutators:\n' +
-          topMutators.map(m =>
-            `    ${String(m.count).padStart(4)}×  ${m.target}  [${m.kinds}]`,
-          ).join('\n')
-        : ''
-      const ancestorsLine = byAncestor.length
-        ? '\n  by surface ancestor:\n' +
-          byAncestor.map(a => `    ${String(a.count).padStart(4)}×  ${a.ancestor}`).join('\n')
-        : ''
-      perfReport(`tab-switch ${prevPath} → ${location.pathname}`, {
-        [sourceLabel]: renderMs,
-        'commit→paint': paintMs,
-        'commit→settle': settleCapped
-          ? `${settleMs.toFixed(1)}ms (CAPPED — ongoing mutations)`
-          : settleMs,
-        mutations: `${mutationCount} total${mutatorsLine}${ancestorsLine}`,
-        total: settleMs + renderMs,
-      })
-    })
-  }, [location.pathname])
-
-  // Boot banner — only logs if perf tracing is enabled. Makes it obvious that
-  // the instrumented bundle is live without polluting normal sessions.
-  useEffect(() => {
-    logPerfTraceBootBanner()
-  }, [])
-
-
-  // On mount, restore security-scoped bookmark for picker-selected Capacitor vaults
-  useEffect(() => {
-    if (needsVaultSetup || !isCapacitorNative()) return
-    const stored = getStoredVaultRoot()
-    if (!stored?.startsWith('cap-picker:')) return
-
-    folderPickerPluginBlock.restoreBookmark().catch((err: unknown) => {
-      console.warn('[App] Failed to restore bookmark, re-prompting vault setup:', err)
-      setNeedsVaultSetup(true)
-    })
-  }, [needsVaultSetup])
-
-  // Roaming AI-activity prefs: pull the vault-synced values (ui.json) once
-  // the vault is ready, and install the write-through mirror so local
-  // changes ride vault sync to other devices.
-  useEffect(() => {
-    if (needsVaultSetup) return
-    void initAiActivityPrefsRoamingOrch()
-  }, [needsVaultSetup])
-
-  // After the bookmark effect above: effects run in order, and on iOS the first
+  // After useVaultSetupGateBlock: effects run in order, and on iOS the first
   // sync can only read the vault once access to its folder is restored.
-  const { syncActionRunning, lastSyncedAt, lastSyncAttemptAt, lastSyncSummary, runSyncAction } =
+  const { syncActionRunning, lastSyncedAt, lastSyncAttemptAt, lastSyncSummary, runSyncAction, startSyncAgain } =
     useVaultSyncBlock({ needsVaultSetup, isBackgroundAuthority: windowContext.isBackgroundAuthority })
-
 
   const handleNativeSync = useCallback(() => {
     void runSyncAction('sync')
   }, [runSyncAction])
 
-  const handleNativeRebuild = useCallback(() => {
-    void runSyncAction('rebuild')
-  }, [runSyncAction])
+  useAppRequestsBlock({ openAiRuns, openDebugPanel, openNewNote, openTodaysNote, runSyncAction, useNativeTopChrome })
 
-  const { handleDrawerTouchStart, handleDrawerTouchMove, handleDrawerTouchEnd } = useDrawerGesturesBlock({ commandPaletteOpen, compactNav, currentRoute, drawerOpen, iPhoneMode, keyboardVisible, setCommandPaletteOpen, setDrawerOpen, tabOwnsSidebarSwipe, useNativeTopChrome })
+  const drawerSwipeAway = useDrawerGesturesBlock({ commandPaletteOpen, compactNav, currentRoute, drawerOpen, iPhoneMode, keyboardVisible, setCommandPaletteOpen, setDrawerOpen, tabOwnsSidebarSwipe, useNativeTopChrome })
 
   useAppShortcutsBlock({
     activeHeaderChromeBlock,
@@ -589,91 +240,29 @@ function App() {
     primaryNavItems,
     resolveWorkspaceNavigationRoute,
     setCommandPaletteOpen,
-    toolsNavItems,
+    lowerNavItems,
   })
 
   const {
     running: ambientSyncRunning,
     completedCount: ambientSyncCompleted,
     totalCount: ambientSyncTotal,
-  } = useAmbientSyncActivityBlock()
+  } = useAmbientSyncActivityBlock(useNativeTopChrome)
 
-  // F9 sync, app-wide: what is due runs when the app comes to the front (lazy, idle, never on a timer)
-  useF9AppSyncBlock()
-  // The research tab's cluster sync, the same way (private folder; nothing without it)
-  useAppFrontTriggerBlock(privateResearchSyncDueBlock)
-  const { pageTopInsetMode, pageWantsPaperTopInset } = useNativeChromeBridgeBlock({ activeWorkspaceTabId, activeWorkspaceTabLabel, ambientSyncCompleted, ambientSyncRunning, ambientSyncTotal, appShellRef, compactNav, currentRoute, debugUnreadCount, drawerOpen, gitActionRunning, gitSyncToolsSupported, handleCloseWorkspaceTab, handleGlobalRefresh, handleNativeGitPush, handleNativeRebuild, handleNativeSync, handleSelectWorkspaceTab, iPhoneMode, isCapacitorSurface, isNewThoughtRoute, keyboardVisible, layout, location, navigate, needsVaultSetup, openCommandPalette, openDebugPanel, openGitCommitDialog, openNativeCreateSurface, organizerSidebarChromeState, refreshRunning, resolveWorkspaceNavigationRoute, setDrawerOpen, settingsSidebarChromeState, showGoogleWorkspaceChromeControls, showOrganizerHeaderToggle, showOrganizerSidebarChromeControl, showSettingsSidebarChromeControl, showSiResearchSidebarChromeControl, showThinkingSpaceHeaderToggle, showWebullSidebarChromeControl, showWorkspaceTabSidebarChromeControl, siResearchSidebarChromeState, syncActionRunning, thinkingSpaceGoogleWorkspaceChromeState, useNativeTopChrome, webullSidebarChromeState, webullTabIconText, webullTabLabel, workspaceTabItems, workspaceTabSidebarChromeState })
+  const { pageTopInsetMode, pageWantsPaperTopInset } = useNativeChromeBridgeBlock({ activeWorkspaceTabId, activeWorkspaceTabLabel: shellTabLabel, ambientSyncCompleted, ambientSyncRunning, ambientSyncTotal, appShellRef, compactNav, currentRoute, drawerOpen, handleCloseWorkspaceTab, handleGlobalRefresh, handleSelectWorkspaceTab, iPhoneMode, isCapacitorSurface, isNewThoughtRoute, keyboardVisible, layout, location, navigate, needsVaultSetup, openCommandPalette, openNewNote, handleCreateWorkspaceTab, refreshRunning, resolveWorkspaceNavigationRoute, setDrawerOpen, settingsSidebarChromeState, showGoogleWorkspaceChromeControls, showSettingsSidebarChromeControl, showWorkspaceTabSidebarChromeControl, thinkingSpaceGoogleWorkspaceChromeState, useNativeTopChrome, workspaceTabItems, workspaceTabSidebarChromeState })
 
-
-  // Keeps the vault-shared full-text index current (desktop only, one window).
-  // Loaded on demand: its first pass waits a minute anyway, so it has no
-  // business in the startup bundle.
-  useEffect(() => {
-    if (needsVaultSetup || !windowContext.isBackgroundAuthority) return
-    let stop: (() => void) | null = null
-    let cancelled = false
-    void import('./services/orchestrators/fullTextIndexOrch').then(({ startFullTextIndexerOrch }) => {
-      if (!cancelled) stop = startFullTextIndexerOrch()
-    })
-    return () => {
-      cancelled = true
-      stop?.()
-    }
-  }, [needsVaultSetup, windowContext.isBackgroundAuthority])
-
-  useEffect(() => {
-    if (needsVaultSetup || !windowContext.isBackgroundAuthority) return
-    return startProjectsMirrorOrch()
-  }, [needsVaultSetup, windowContext.isBackgroundAuthority])
+  useVaultBackgroundWorkBlock(!needsVaultSetup && windowContext.isBackgroundAuthority)
 
   const { handleSchedulerSettingsChange } = useSchedulerBlock({ lastSyncAttemptAt, lastSyncedAt, needsVaultSetup, runSyncAction, schedulerSettings, setSchedulerSettings, syncActionRunning, windowContext })
 
-
-
-  useEffect(() => {
-    const appShellNode = appShellRef.current
-    if (!appShellNode) return
-
-    const clearScrollbarActivityTimeout = () => {
-      if (scrollbarActivityTimeoutRef.current === null) return
-      window.clearTimeout(scrollbarActivityTimeoutRef.current)
-      scrollbarActivityTimeoutRef.current = null
-    }
-
-    const markScrollActivity = () => {
-      appShellNode.classList.add('ltm-scrollbar-scrolling')
-      clearScrollbarActivityTimeout()
-      scrollbarActivityTimeoutRef.current = window.setTimeout(() => {
-        appShellNode.classList.remove('ltm-scrollbar-scrolling')
-        scrollbarActivityTimeoutRef.current = null
-      }, 340)
-    }
-
-    appShellNode.addEventListener('scroll', markScrollActivity, { capture: true, passive: true })
-    return () => {
-      clearScrollbarActivityTimeout()
-      appShellNode.classList.remove('ltm-scrollbar-scrolling')
-      appShellNode.removeEventListener('scroll', markScrollActivity, true)
-    }
-  }, [])
-
+  useScrollbarActivityBlock(appShellRef, !needsVaultSetup)
 
   const appContent = needsVaultSetup ? (
-      <VaultSetup
-        onComplete={(vaultRoot) => {
-          setVaultRoot(vaultRoot)
-          if (vaultSwitchHardRefreshPending) {
-            window.location.reload()
-            return
-          }
-          setNeedsVaultSetup(false)
-        }}
-      />
+    <VaultSetup onComplete={finishVaultSetup} />
   ) : (
     <div
       ref={appShellRef}
       className="ltm-app-shell"
-      style={shellSafeAreaVars}
       data-ltm-mode={layout.mode}
       data-ltm-surface={layout.surface}
       data-ltm-route={location.pathname}
@@ -711,15 +300,17 @@ function App() {
             inlineSidebarChromeButtons={inlineSidebarChromeButtons}
             isMacPlatform={isMacPlatform}
             leftAlignedSidebarChromeButtons={leftAlignedSidebarChromeButtons}
-            location={location}
             navigationHistory={navigationHistory}
             needsVaultSetup={needsVaultSetup}
+            onFrame={layout.surface === 'electron' || (layout.surface === 'browser' && layout.mode === 'desktop')}
             openCommandPalette={openCommandPalette}
             phoneMode={phoneMode}
+            placeLabelByPath={placeLabelByPath}
             refreshRunning={refreshRunning}
             setDrawerOpen={setDrawerOpen}
             setSyncPanelOpen={setSyncPanelOpen}
             showCapacitorTopChromeMenu={showCapacitorTopChromeMenu}
+            showNavigationButton={showNavigationButton}
             sidebarToggleLeftMarginPx={sidebarToggleLeftMarginPx}
             sidebarToggleShortcutHint={sidebarToggleShortcutHint}
             syncToggleButtonRef={syncToggleButtonRef}
@@ -732,7 +323,6 @@ function App() {
             topChromePaddingRight={topChromePaddingRight}
             topChromeRightAnchorInset={topChromeRightAnchorInset}
             topChromeRightWidth={topChromeRightWidth}
-            updateSyncPanelAnchor={updateSyncPanelAnchor}
             useNativeTopChrome={useNativeTopChrome}
             workspaceTabItems={workspaceTabItems}
           />
@@ -743,22 +333,22 @@ function App() {
               clearRailDraggedId={clearRailDraggedId}
               compactNav={compactNav}
               dropHomeRailAt={dropHomeRailAt}
-              location={location}
               navRailPrefs={navRailPrefs}
               primaryNavItems={primaryNavItems}
               railDraggedIdRef={railDraggedIdRef}
               railEditMode={railEditMode}
               railMenu={railMenu}
-              renderHomeRailItem={renderHomeRailItem}
               resolveWorkspaceNavigationRoute={resolveWorkspaceNavigationRoute}
               setRailEditMode={setRailEditMode}
               setRailMenu={setRailMenu}
               shortcutHint={shortcutHint}
               startRailLongPress={startRailLongPress}
               suppressRailExitClickRef={suppressRailExitClickRef}
-              toolsNavItems={toolsNavItems}
+              lowerNavItems={lowerNavItems}
               utilityNavItems={utilityNavItems}
             />
+          {/* What tabs keep up to date while they are closed */}
+          <BackgroundSyncBlock />
           <AppRoutesBlock
             activeWorkspaceTabId={activeWorkspaceTabId}
             explorerFolderColorRules={explorerFolderColorRules}
@@ -769,11 +359,8 @@ function App() {
             handleExplorerSelectedColorChange={handleExplorerSelectedColorChange}
             handleRequestVaultSwitch={handleRequestVaultSwitch}
             handleSchedulerSettingsChange={handleSchedulerSettingsChange}
-            handleWebullTabPreferencesChange={handleWebullTabPreferencesChange}
             isNewThoughtRoute={isNewThoughtRoute}
-            isOrganizerRoute={isOrganizerRoute}
             isThinkingSpaceRoute={isThinkingSpaceRoute}
-            isWebullRoute={isWebullRoute}
                 mainContentRef={mainContentRef}
             mainStageStyle={mainStageStyle}
             mountedTabIdSet={mountedTabIdSet}
@@ -781,8 +368,6 @@ function App() {
             renderedPersistentThinkingSpaceTabIds={renderedPersistentThinkingSpaceTabIds}
             schedulerSettings={schedulerSettings}
                 usesPersistentRouteSurface={usesPersistentRouteSurface}
-            webullTabIconText={webullTabIconText}
-            webullTabLabel={webullTabLabel}
             workspaceTabs={workspaceTabs}
           />
           </div>
@@ -790,25 +375,12 @@ function App() {
         </div>
       </div>
 
-      {compactNav && !drawerOpen && !isCapacitorSurface && !iPhoneMode && (
-        <button
-          type="button"
-          onClick={() => setDrawerOpen(true)}
-          className="ltm-mobile-drawer-trigger ltm-motion-fast ltm-shell-fab-surface ltm-touch-target fixed z-30 inline-flex h-11 w-11 items-center justify-center rounded-full p-0 text-foreground shadow-lg"
-          style={{ bottom: `${compactDrawerTriggerBottom}px`, left: `${compactDrawerTriggerLeft}px` }}
-          aria-label="Open navigation"
-        >
-          <Menu className="h-4 w-4" />
-        </button>
-      )}
-
       <AppMobileDrawerBlock
         compactNav={compactNav}
         drawerBottomInset={drawerBottomInset}
         drawerOpen={drawerOpen}
-        handleDrawerTouchEnd={handleDrawerTouchEnd}
-        handleDrawerTouchMove={handleDrawerTouchMove}
-        handleDrawerTouchStart={handleDrawerTouchStart}
+        underWindowButtons={isMacDesktopSurface}
+        swipeAway={drawerSwipeAway}
         iPhoneMode={iPhoneMode}
         location={location}
         openCommandPalette={openCommandPalette}
@@ -817,29 +389,34 @@ function App() {
         setDrawerOpen={setDrawerOpen}
         utilityNavItems={utilityNavItems}
       />
-      <AppSyncPanelBlock
-        aiEngineStatus={aiEngineStatus}
-        debugUnreadCount={debugUnreadCount}
-        gitActionRunning={gitActionRunning}
-        gitSyncToolsSupported={gitSyncToolsSupported}
-        lastGitActionSummary={lastGitActionSummary}
-        lastGitCommitAt={lastGitCommitAt}
-        lastGitPushAt={lastGitPushAt}
-        lastSyncAttemptAt={lastSyncAttemptAt}
-        lastSyncSummary={lastSyncSummary}
-        lastSyncedAt={lastSyncedAt}
-        needsVaultSetup={needsVaultSetup}
-        openDebugPanel={openDebugPanel}
-        openGitCommitDialog={openGitCommitDialog}
-        runGitAction={runGitAction}
-        runSyncAction={runSyncAction}
-        setAiRunsOpen={setAiRunsOpen}
-        setSyncPanelOpen={setSyncPanelOpen}
-        syncActionRunning={syncActionRunning}
-        syncPanelAnchor={syncPanelAnchor}
-        syncPanelOpen={syncPanelOpen}
-        syncPanelRef={syncPanelRef}
-      />
+      {syncPanelOpen && (
+        <Suspense fallback={null}>
+          <AppSyncPanelBlock
+            aiEngineStatus={aiEngineStatus}
+            debugUnreadCount={debugUnreadCount}
+            gitActionRunning={gitActionRunning}
+            gitSyncToolsSupported={gitSyncToolsSupported}
+            lastGitActionSummary={lastGitActionSummary}
+            lastGitCommitAt={lastGitCommitAt}
+            lastGitPushAt={lastGitPushAt}
+            lastSyncAttemptAt={lastSyncAttemptAt}
+            lastSyncSummary={lastSyncSummary}
+            lastSyncedAt={lastSyncedAt}
+            menuButtonRef={syncToggleButtonRef}
+            needsVaultSetup={needsVaultSetup}
+            onNewTab={handleCreateWorkspaceTab}
+            onSearch={openCommandPalette}
+            onSettings={() => navigate('/settings')}
+            openDebugPanel={openDebugPanel}
+            openGitCommitDialog={openGitCommitDialog}
+            runGitAction={runGitAction}
+            runSyncAction={runSyncAction}
+            setAiRunsOpen={setAiRunsOpen}
+            setSyncPanelOpen={setSyncPanelOpen}
+            syncActionRunning={syncActionRunning}
+          />
+        </Suspense>
+      )}
       <CommandPaletteOrch
         open={commandPaletteOpen}
         openCount={commandPaletteOpenCount}
@@ -851,7 +428,7 @@ function App() {
         vaultReady={!needsVaultSetup}
         topPadding={commandPaletteTopPadding}
         bottomPadding={commandPaletteBottomPadding}
-        phone={iPhoneMode}
+        phone={iPhoneMode} asSheet={useNativeTopChrome}
       />
 
       <AppGitCommitDialogBlock
@@ -868,73 +445,12 @@ function App() {
   )
 
   return (
-    <RuntimeErrorBoundaryBlock
-      location={currentRoute}
-      onError={handleFatalRuntimeError}
-      renderFallback={(report) => {
-        const fallbackReports = runtimeErrorReports.some(existing => sameRuntimeErrorReport(existing, report))
-          ? runtimeErrorReports
-          : [report, ...runtimeErrorReports]
-        return (
-          <RuntimeErrorSurfaceBlock
-            reports={fallbackReports}
-            fatalReport={report}
-            copiedToken={runtimeErrorCopiedToken}
-            onCopyReport={(reportId) => {
-              const matched = reportId === report.id
-                ? report
-                : fallbackReports.find((candidate) => candidate.id === reportId)
-              if (!matched) return
-              void copyRuntimeErrorText(formatRuntimeErrorReportForClipboardBlock(matched), matched.id)
-            }}
-            onCopyAll={() => {
-              void copyRuntimeErrorText(formatRuntimeErrorReportsForClipboardBlock(fallbackReports), 'all')
-            }}
-            onDismissReport={handleDismissRuntimeErrorReport}
-            onClearReports={handleClearRuntimeErrors}
-            onReloadApp={() => window.location.reload()}
-          />
-        )
-      }}
-    >
-      <>
-        {appContent}
-        <BackgroundActivityBannerBlock />
-        <RuntimeErrorSurfaceBlock
-          reports={runtimeErrorReports}
-          copiedToken={runtimeErrorCopiedToken}
-          onCopyReport={handleCopyRuntimeErrorReport}
-          onCopyAll={handleCopyAllRuntimeErrors}
-          onDismissReport={handleDismissRuntimeErrorReport}
-          onClearReports={handleClearRuntimeErrors}
-        />
-        <DebugPanelBlock
-          entries={debugLogEntries}
-          isOpen={debugPanelOpen}
-          onClose={() => setDebugPanelOpen(false)}
-          onClear={() => { setDebugLogEntries([]); setDebugUnreadCount(0) }}
-        />
-        <AiRunsPanelBlock isOpen={aiRunsOpen} onClose={() => setAiRunsOpen(false)} />
-        {debugToast && (
-          <div
-            className="pointer-events-none fixed right-4 z-[100]"
-            style={{ bottom: 'calc(var(--ltm-safe-bottom, 0px) + 5.5rem)' }}
-          >
-            <DebugToastBlock
-              entry={debugToast}
-              onDismiss={() => {
-                setDebugToast(null)
-                if (debugToastTimerRef.current !== null) {
-                  window.clearTimeout(debugToastTimerRef.current)
-                  debugToastTimerRef.current = null
-                }
-              }}
-              onOpenPanel={openDebugPanel}
-            />
-          </div>
-        )}
-      </>
-    </RuntimeErrorBoundaryBlock>
+    <AppErrorFrameBlock currentRoute={currentRoute} errors={runtimeErrors} aiRunsOpen={aiRunsOpen} onCloseAiRuns={closeAiRuns}>
+      {appContent}
+      <BackgroundActivityBannerBlock />
+        {!needsVaultSetup && <VaultAwayBannerBlock syncError={lastSyncSummary?.error} onRetry={handleNativeSync} onBack={startSyncAgain} onChoose={() => navigate('/settings?tab=folder')} />}
+        <ClosedUnexpectedlyBlock />
+    </AppErrorFrameBlock>
   )
 }
 

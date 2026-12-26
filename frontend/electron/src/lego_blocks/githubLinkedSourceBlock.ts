@@ -1,9 +1,9 @@
 import { app, net } from 'electron';
 import path from 'path';
-import { createGithubRepoSourceBlock, parseGithubLinkedReposBlock, type GithubLinkedRepoBlock } from './githubRepoSourceCoreBlock';
+import { checkGithubTokenBlock, createGithubRepoSourceBlock, parseGithubLinkedReposBlock, type GithubLinkedRepoBlock } from './githubRepoSourceCoreBlock';
 import { createGithubSourceDiskStoreBlock } from './githubSourceDiskStoreBlock';
 import { githubFolderIdBlock, parseGithubRepoBlock } from './githubRepoTreeBlock';
-import { clearGithubTokenBlock, githubTokenHintBlock, readGithubTokenBlock, saveGithubTokenBlock } from './githubTokenStoreBlock';
+import { clearGithubTokenBlock, githubTokenHintBlock, isGithubTokenShapeBlock, readGithubTokenBlock, saveGithubTokenBlock } from './githubTokenStoreBlock';
 
 // The desktop's reader for linked GitHub repos. Main is the trust boundary
 // here as everywhere: it holds the token, makes every request, applies the
@@ -32,8 +32,9 @@ const source = createGithubRepoSourceBlock({
   whenShown: () => () => {},
 });
 
+/** A public repo needs no token: one that cannot be read now is asked for again the next time, and Settings says why. */
 async function ready(): Promise<void> {
-  if (token === undefined) token = await readGithubTokenBlock();
+  if (token === undefined) token = await readGithubTokenBlock().catch(() => undefined);
 }
 
 /** The repo a renderer named, checked, as the id the source knows it by. */
@@ -53,11 +54,15 @@ const relPathOf = (value: unknown): string => {
 
 export const githubLinkedSourceMainBlock = {
   async tokenStatus() {
-    await ready();
-    return githubTokenHintBlock(token ?? null);
+    if (token === undefined) token = await readGithubTokenBlock();
+    return githubTokenHintBlock(token);
   },
+  /** Keeps a new token only after GitHub accepts it; a refused one leaves the saved token as it was. */
   async tokenSave(input: unknown) {
-    await saveGithubTokenBlock(input);
+    const typed = typeof input === 'string' ? input.trim() : input;
+    if (!isGithubTokenShapeBlock(typed)) throw new Error('That does not look like a GitHub token.');
+    await checkGithubTokenBlock((url, init) => net.fetch(url, init) as unknown as Promise<Response>, typed, [...known.values()][0] ?? null);
+    await saveGithubTokenBlock(typed);
     token = await readGithubTokenBlock();
     return githubTokenHintBlock(token);
   },

@@ -1,9 +1,10 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ChevronLeft } from 'lucide-react'
+import * as APP_ICONS from '@/components/lego_blocks/units/ui/appIconsBlock'
 import { cn } from '@/lib/utils'
 import { BOARD_FILL_BLOCK } from '@/components/lego_blocks/units/ui/boardPaletteBlock'
 import { SheetCloseButtonBlock, SheetFrameBlock } from '@/components/lego_blocks/units/SheetFrameBlock'
 import MarkdownTextBlock from '@/components/lego_blocks/units/ui/MarkdownTextBlock'
+import { Button } from '@/components/lego_blocks/units/ui/button'
 
 // The side panel for one record: the thing that was clicked (a box on a board,
 // a row, a card), opened up to read, without leaving where you were. Its header keeps the box's colour, the title is set in
@@ -26,7 +27,7 @@ export function RecordPanelTextBlock({ text }: { text: string }) {
 
 /** The one thing to take away, first and in the letter face. */
 export function RecordPanelLeadBlock({ text }: { text: string }) {
-  return <div className="text-base font-medium leading-relaxed first-letter:uppercase"><MarkdownTextBlock text={text} /></div>
+  return <div className="text-lead font-medium leading-relaxed first-letter:uppercase"><MarkdownTextBlock text={text} /></div>
 }
 
 export function RecordPanelSectionBlock({ title, children }: { title: string; children: ReactNode }) {
@@ -145,7 +146,7 @@ export default function RecordPanelBlock({ panelKey, viewKey, fill, kind, title,
       <header className={cn('shrink-0 border-b border-border/40 px-8 pt-3 transition-[padding] duration-200 ease-out sm:px-14', folded ? 'pb-3' : 'pb-5')}>
         <div className="-mx-1.5 flex min-h-8 items-center gap-3">
           {onBack
-            ? <button type="button" onClick={onBack} className="flex shrink-0 items-center gap-0.5 rounded-control py-1 pl-0.5 pr-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"><ChevronLeft aria-hidden className="h-4 w-4" />Back</button>
+            ? <Button type="button" variant="outline" size="sm" className="shrink-0" onClick={onBack}><APP_ICONS.back aria-hidden />Back</Button>
             : null}
           {/* The folded title: the box's colour and its name, on one line. */}
           <div aria-hidden={!folded} className={cn('flex min-w-0 flex-1 items-center gap-2 px-1.5 transition-opacity duration-200', folded ? 'opacity-100' : 'pointer-events-none opacity-0')}>
@@ -158,7 +159,7 @@ export default function RecordPanelBlock({ panelKey, viewKey, fill, kind, title,
         {/* The open title folds away (height and fade together) once the body scrolls. */}
         <div className={cn('grid transition-[grid-template-rows,opacity,margin] duration-200 ease-out', folded ? 'mt-0 grid-rows-[0fr] opacity-0' : 'mt-2 grid-rows-[1fr] opacity-100')}>
           <div className="min-h-0 overflow-hidden">
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-label leading-4 text-muted-foreground">
               <span aria-hidden className={cn('h-2.5 w-2.5 rounded-[3px] ring-1 ring-foreground/15', fillClass(fill))} />
               <span>{kind}</span>
               {state}

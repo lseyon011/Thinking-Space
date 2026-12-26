@@ -10,18 +10,8 @@
 // headless composer is the precondition for ever rendering this surface with
 // something other than React (a native iOS view, for instance).
 
-export interface DestinationShortcutBlock {
-  id: string
-  label: string
-  pathSegments: string[]
-  builtIn?: boolean
-}
-
-export interface QuickDestinationBlock {
-  id: string
-  label: string
-  pathSegments: string[]
-}
+import { joinEditsBlock } from '@/services/lego_blocks/units/joinEditsBlock'
+import { editorLineEndingsBlock, restoreLineEndingsBlock } from '@/services/lego_blocks/units/lineEndingsBlock'
 
 /** Ambient save state for the editing badge — mirrors the explorer's pattern,
  *  which is why New Note needs no Save button while auto-save is on. */
@@ -63,154 +53,19 @@ export interface NoteContentMetaBlock {
   size: string
 }
 
-export const DESTINATION_RECENTS_KEY_BLOCK = 'ltm-new-note-destination-recents'
-/** Folders picked by hand in the composer's Explorer, newest first — distinct
- *  from the recents above, which are written on *save* and therefore full of
- *  places the composer sent you rather than places you went looking for.
+/** The folder a note kind seeds the destination with, or `null` for "leave the
+ *  folder where it is".
  *
- *  This is the list the settings panel shows, because it is the answer to the
- *  one question project + note type cannot answer: the sub-area inside a project
- *  (`operations/sfw/airms/meetings`) that you found once and want back. */
-export const BROWSED_DESTINATIONS_KEY_BLOCK = 'ltm-new-note-browsed-destinations'
-/** Enough to hold the handful of odd corners a vault has, short enough that the
- *  list stays scannable without a search field. */
-export const BROWSED_DESTINATIONS_LIMIT_BLOCK = 6
-export const CUSTOM_SHORTCUTS_KEY_BLOCK = 'ltm-new-note-custom-shortcuts'
-export const LEGACY_QUICK_DESTINATIONS_KEY_BLOCK = 'ltm-new-note-quick-destinations'
-export const DESTINATION_USAGE_COUNTS_KEY_BLOCK = 'ltm-new-note-destination-usage-counts'
-/** Where a note goes before you have said anything about where it goes: the
- *  vault root, which the `thought` kind's suffix then turns into `thoughts/`.
+ *  A seed, not a lock: the kind is a tag (or, for `todo`, a different
+ *  capability), the folder is a place. Picking a kind moves the folder, and
+ *  picking a folder afterwards overrides it and sticks.
  *
- *  It used to be `['lifeblood_systems', 'sfdl']` — one user's project folder,
- *  hardcoded into shipped source, which on any other vault names a folder that
- *  does not exist. Empty is the honest default: no project chosen yet. */
-export const DEFAULT_BASE_PATH_BLOCK: string[] = []
-
-export const BUILT_IN_SHORTCUTS_BLOCK: DestinationShortcutBlock[] = [
-  { id: 'thoughts', label: 'Thoughts', pathSegments: ['thoughts'], builtIn: true },
-  { id: 'meetings', label: 'Meetings', pathSegments: ['meetings'], builtIn: true },
-  { id: 'todo', label: 'To Do', pathSegments: ['todos'], builtIn: true },
-  { id: 'none', label: 'None', pathSegments: [], builtIn: true },
-]
-
-/** The built-in shortcut a note kind seeds the destination with, or `null` for
- *  "leave the folder where it is".
- *
- *  Kind and folder are *not* the same question — the kind is a tag (or, for
- *  `todo`, a different capability), the folder is a place, and the 2026-07-31
- *  decision to stop showing folder shortcuts named Thought/Meeting/To Do was
- *  about exactly that confusion. So this is a seed, not a lock: picking a kind
- *  moves the folder, and picking a folder afterwards overrides it and sticks.
- *  Last action wins.
- *
- *  `none` seeds nothing. It means "no kind tag", not "no folder" — a note that
- *  is untagged still belongs somewhere, and dumping it at the project root
- *  would make the least-opinionated choice the most destructive one. */
-export function noteKindShortcutIdBlock(kind: NoteKindBlock): string | null {
-  if (kind === 'thought') return 'thoughts'
+ *  `none` seeds nothing: it means "no kind tag", not "no folder". */
+export function noteKindFolderBlock(kind: NoteKindBlock): string | null {
+  if (kind === 'thought') return THOUGHTS_FOLDER_BLOCK
   if (kind === 'meeting') return 'meetings'
-  if (kind === 'todo') return 'todo'
+  if (kind === 'todo') return 'todos'
   return null
-}
-
-// ---------------------------------------------------------------------------
-// Projects as destinations
-// ---------------------------------------------------------------------------
-
-/** A project offered as a destination base — the project half of the
- *  `<project>/<kind folder>` path the composer has always built. */
-export interface ProjectDestinationBlock {
-  key: string
-  name: string
-  group: string
-  /** Vault-relative segments. Never empty. */
-  segments: string[]
-}
-
-/** The first vault-relative root a project has, or `null` when it has none.
- *
- *  A project may be rooted entirely outside the vault — Mount Sinai's only root
- *  is a code checkout under `~/Documents`, and the Vault project has no roots at
- *  all. Those are perfectly good projects for activity attribution and useless
- *  as note destinations, so they are filtered out here rather than listed and
- *  broken on click. */
-export function vaultRelativeProjectRootBlock(roots: readonly string[]): string[] | null {
-  for (const root of roots) {
-    if (root.startsWith('/')) continue
-    const segments = normalizeSegmentsBlock(root)
-    if (segments.length > 0) return segments
-  }
-  return null
-}
-
-export function projectDestinationsBlock(
-  projects: ReadonlyArray<{ key: string; name: string; group: string; roots: string[] }>,
-): ProjectDestinationBlock[] {
-  const out: ProjectDestinationBlock[] = []
-  for (const project of projects) {
-    const segments = vaultRelativeProjectRootBlock(project.roots)
-    if (!segments) continue
-    out.push({
-      key: project.key,
-      name: project.name.trim() || project.key,
-      group: project.group.trim(),
-      segments,
-    })
-  }
-  return out
-}
-
-/** Which project a destination base belongs to, by longest-prefix match — the
- *  same rule the activity registry resolves session cwds with, so a base deep
- *  inside a project (`operations/sfw/airms/meetings`, reached via Explorer)
- *  still lights up its project rather than reading as unfiled. */
-export function projectForSegmentsBlock(
-  destinations: readonly ProjectDestinationBlock[],
-  segments: readonly string[],
-): ProjectDestinationBlock | null {
-  let best: ProjectDestinationBlock | null = null
-  for (const destination of destinations) {
-    if (destination.segments.length > segments.length) continue
-    if (best && destination.segments.length <= best.segments.length) continue
-    let matches = true
-    for (let index = 0; index < destination.segments.length; index += 1) {
-      if (destination.segments[index] !== segments[index]) { matches = false; break }
-    }
-    if (matches) best = destination
-  }
-  return best
-}
-
-/** Quick destinations that the project + note-type picker cannot reproduce, as
- *  plain paths — the ones worth keeping as recents when the concept goes away.
- *
- *  A quick destination was a whole path snapshot, and most of them were a user
- *  hand-rebuilding `<project>/<kind folder>` because there was no way to say it
- *  structurally ("sfdl thoughts", "F9 thoughts"). Those are reproduced exactly
- *  by the new picker and need no memorial. What is *not* reproducible is a
- *  sub-area inside a project ("sfw airms meetings" →
- *  `operations/sfw/airms/meetings`), and dropping those silently would delete a
- *  roamed preference the user would only miss a week later. */
-export function unreachableQuickDestinationPathsBlock(
-  quickDestinations: ReadonlyArray<{ pathSegments: string[] }>,
-  destinations: readonly ProjectDestinationBlock[],
-): string[] {
-  const reachable = new Set<string>()
-  for (const destination of destinations) {
-    reachable.add(destination.segments.join('/'))
-    for (const shortcut of BUILT_IN_SHORTCUTS_BLOCK) {
-      reachable.add(withSuffixBlock(destination.segments, shortcut.pathSegments).join('/'))
-    }
-  }
-  const out: string[] = []
-  const seen = new Set<string>()
-  for (const quick of quickDestinations) {
-    const path = normalizeSegmentsBlock(quick.pathSegments).join('/')
-    if (!path || reachable.has(path) || seen.has(path)) continue
-    seen.add(path)
-    out.push(path)
-  }
-  return out
 }
 
 // ---------------------------------------------------------------------------
@@ -219,6 +74,14 @@ export function unreachableQuickDestinationPathsBlock(
 
 export function todayFilenameBlock(): string {
   return `${todayDateStrBlock()}.md`
+}
+
+/** Where the thoughts written on a day go when nothing else was chosen. The day's first is that day's note: New Note
+ *  opens on it, and Home on the iPhone shows its first line. */
+export const THOUGHTS_FOLDER_BLOCK = 'thoughts'
+
+export function todaysNotePathBlock(): string {
+  return `${THOUGHTS_FOLDER_BLOCK}/${todayFilenameBlock()}`
 }
 
 export function todayDateStrBlock(): string {
@@ -261,35 +124,6 @@ export function ensureMarkdownFilenameBlock(value: string): string {
   return /\.md$/i.test(trimmed) ? trimmed : `${trimmed}.md`
 }
 
-// ---------------------------------------------------------------------------
-// Path segments
-// ---------------------------------------------------------------------------
-
-export function normalizeSegmentsBlock(value: unknown): string[] {
-  const parts = Array.isArray(value)
-    ? value.flatMap(segment => (typeof segment === 'string' ? segment.split('/') : []))
-    : (typeof value === 'string' ? value.split('/') : [])
-  return parts
-    .map(segment => segment.trim())
-    .filter(Boolean)
-}
-
-function endsWithSegments(path: string[], suffix: string[]): boolean {
-  if (suffix.length === 0) return true
-  if (path.length < suffix.length) return false
-  const offset = path.length - suffix.length
-  for (let index = 0; index < suffix.length; index += 1) {
-    if (path[offset + index] !== suffix[index]) return false
-  }
-  return true
-}
-
-/** Append `suffix` unless `path` already ends with it — so selecting the
- *  "Thoughts" shortcut twice doesn't yield `.../thoughts/thoughts`. */
-export function withSuffixBlock(path: string[], suffix: string[]): string[] {
-  return endsWithSegments(path, suffix) ? [...path] : [...path, ...suffix]
-}
-
 /** Join a destination folder and a leaf filename into a vault path, or `null`
  *  when either half is still missing. */
 export function buildTargetPathBlock(destinationPath: string, leafFilename: string): string | null {
@@ -317,106 +151,6 @@ export function writeJsonStorageBlock<T>(key: string, value: T): void {
   } catch {
     // Ignore storage failures in restricted runtimes.
   }
-}
-
-export function readCustomShortcutsBlock(): DestinationShortcutBlock[] {
-  const parsed = readJsonStorageBlock<Array<{ id: string; label: string; pathSegments: string[] }>>(
-    CUSTOM_SHORTCUTS_KEY_BLOCK,
-    [],
-  )
-  return parsed
-    .map(shortcut => ({
-      id: shortcut.id,
-      label: shortcut.label.trim(),
-      pathSegments: normalizeSegmentsBlock(shortcut.pathSegments),
-      builtIn: false,
-    }))
-    .filter(shortcut => shortcut.id && shortcut.label && shortcut.pathSegments.length > 0)
-}
-
-export function writeCustomShortcutsBlock(shortcuts: DestinationShortcutBlock[]): void {
-  writeJsonStorageBlock(
-    CUSTOM_SHORTCUTS_KEY_BLOCK,
-    shortcuts
-      .filter(shortcut => !shortcut.builtIn)
-      .map(shortcut => ({
-        id: shortcut.id,
-        label: shortcut.label,
-        pathSegments: shortcut.pathSegments,
-      })),
-  )
-}
-
-export function readLegacyQuickDestinationsBlock(): QuickDestinationBlock[] {
-  const parsed = readJsonStorageBlock<Array<{ id: string; label: string; pathSegments: string[] }>>(
-    LEGACY_QUICK_DESTINATIONS_KEY_BLOCK,
-    [],
-  )
-  return parsed
-    .map(destination => ({
-      id: destination.id,
-      label: destination.label.trim(),
-      pathSegments: normalizeSegmentsBlock(destination.pathSegments),
-    }))
-    .filter(destination => destination.id && destination.label && destination.pathSegments.length > 0)
-}
-
-export function clearLegacyQuickDestinationsBlock(): void {
-  try {
-    localStorage.removeItem(LEGACY_QUICK_DESTINATIONS_KEY_BLOCK)
-  } catch {
-    // Ignore storage failures in restricted runtimes.
-  }
-}
-
-export function readDestinationUsageCountsBlock(): Record<string, number> {
-  const parsed = readJsonStorageBlock<Record<string, number>>(DESTINATION_USAGE_COUNTS_KEY_BLOCK, {})
-  const normalized: Record<string, number> = {}
-  for (const [path, count] of Object.entries(parsed)) {
-    const cleanedPath = normalizeSegmentsBlock(path).join('/')
-    if (!cleanedPath) continue
-    if (!Number.isFinite(count) || count <= 0) continue
-    normalized[cleanedPath] = Math.round(count)
-  }
-  return normalized
-}
-
-/** Save-recents off storage as flat paths, newest first. Stored as segment
- *  arrays by `addRecent`, which is the shape the old cascading picker wanted. */
-export function readRecentDestinationsBlock(): string[] {
-  return readJsonStorageBlock<string[][]>(DESTINATION_RECENTS_KEY_BLOCK, [])
-    .map(segments => (Array.isArray(segments) ? segments.filter(Boolean).join('/') : ''))
-    .filter(Boolean)
-    .slice(0, 5)
-}
-
-/** Folders picked by hand in Explorer, newest first. Same storage shape as the
- *  save-recents above, different question: this one is "where did I go looking",
- *  which is what the settings panel offers now that the project is picked from
- *  the path itself. */
-export function readBrowsedDestinationsBlock(): string[] {
-  return readJsonStorageBlock<string[][]>(BROWSED_DESTINATIONS_KEY_BLOCK, [])
-    .map(segments => (Array.isArray(segments) ? segments.filter(Boolean).join('/') : ''))
-    .filter(Boolean)
-    .slice(0, BROWSED_DESTINATIONS_LIMIT_BLOCK)
-}
-
-export function writeDestinationUsageCountsBlock(counts: Record<string, number>): void {
-  writeJsonStorageBlock(DESTINATION_USAGE_COUNTS_KEY_BLOCK, counts)
-}
-
-export function topUsedDestinationsBlock(
-  counts: Record<string, number>,
-  limit = 5,
-): Array<{ path: string; count: number }> {
-  return Object.entries(counts)
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .slice(0, limit)
-    .map(([path, count]) => ({ path, count }))
-}
-
-export function createShortcutIdBlock(prefix: 'custom' | 'quick'): string {
-  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 }
 
 // ---------------------------------------------------------------------------
@@ -473,13 +207,21 @@ export function splitTodoItemsBlock(content: string): string[] {
   return content.split('\n').map(line => line.trim()).filter(Boolean)
 }
 
-export function resolveNoteTitleBlock(options: {
-  useCustomTitle: boolean
-  title: string
-  normalizedFilename: string
-}): string {
-  if (options.useCustomTitle && options.title.trim()) return options.title.trim()
-  return options.normalizedFilename
+/** The list on screen without the tasks that were sent: what was typed meanwhile stays. */
+export function withoutSentTasksBlock(content: string, sent: string[]): string {
+  const left = [...sent]
+  const lines = content.split('\n').filter((line) => {
+    const at = left.indexOf(line.trim())
+    if (at === -1) return true
+    left.splice(at, 1)
+    return false
+  })
+  return lines.some(line => line.trim()) ? lines.join('\n') : ''
+}
+
+/** The title a note gets from its file's name. */
+export function noteTitleFromFilenameBlock(filename: string): string {
+  return filename
     .replace(/\.md$/i, '')
     .replace(/[-_]+/g, ' ')
     .trim() || 'untitled'
@@ -550,13 +292,22 @@ export function splitNoteContentExactBlock(content: string): { frontmatter: stri
   return { frontmatter, body: content.slice(frontmatter.length) }
 }
 
-/** The prose the editor should show for on-disk `content`. */
+/** The prose the editor should show for on-disk `content`. `isWhole`: the editor has the note from its
+ *  first line, so properties at the top were typed there, and are not hidden from who types them. */
 export function noteEditorBodyBlock(
   content: string,
   parseCanvas: (value: string) => { bodyWithoutCanvas: string },
+  isWhole = false,
 ): string {
-  const { body } = splitNoteContentExactBlock(content)
-  return parseCanvas(body).bodyWithoutCanvas
+  const { frontmatter, body } = isWhole ? { frontmatter: '', body: content } : splitNoteContentExactBlock(content)
+  const shown = parseCanvas(body).bodyWithoutCanvas
+  return shown.slice(blankAfterFrontmatter(frontmatter, shown).length)
+}
+
+/** The blank line every writer here puts between the frontmatter and the text. It belongs to the
+ *  frontmatter: shown, it pushed a new note's words down a line at its first save. */
+function blankAfterFrontmatter(frontmatter: string, body: string): string {
+  return frontmatter ? /^\r?\n/.exec(body)?.[0] ?? '' : ''
 }
 
 /** On-disk content for a `nextBody` the editor produced, preserving whatever
@@ -568,16 +319,38 @@ export function applyEditorBodyBlock(
     parse: (value: string) => { fence: string | null; bodyWithoutCanvas: string }
     append: (body: string, fence: string) => string
   },
+  isWhole = false,
 ): string {
-  const { frontmatter, body } = splitNoteContentExactBlock(content)
+  const { frontmatter, body } = isWhole ? { frontmatter: '', body: content } : splitNoteContentExactBlock(content)
   const parsed = canvas.parse(body)
   // An unchanged body must reproduce the file byte for byte. Canvas placement
   // is normalised (the fence moves to the end), so without this short-circuit
   // a note whose fence sits mid-document would be rewritten just by being
   // opened and touched — and the composer touches it on every keystroke.
-  if (nextBody === parsed.bodyWithoutCanvas) return content
-  const nextWithCanvas = parsed.fence === null ? nextBody : canvas.append(nextBody, parsed.fence)
+  const blank = blankAfterFrontmatter(frontmatter, parsed.bodyWithoutCanvas)
+  if (nextBody === parsed.bodyWithoutCanvas.slice(blank.length)) return content
+  // A file without that line, and an empty line typed at the top: with one more, the typed one is still shown.
+  const lead = blank || (frontmatter && /^\r?\n/.test(nextBody) ? '\n' : '')
+  const nextWithCanvas = parsed.fence === null ? lead + nextBody : canvas.append(lead + nextBody, parsed.fence)
   return frontmatter + nextWithCanvas
+}
+
+/** `applyEditorBodyBlock` for a key typed while the editor may be behind the page. The editor takes
+ *  over a changed text only once typing rests, so after the file has been read, or another writer's
+ *  change was joined in, the next key still comes with the old text around it. `before` is what the
+ *  editor showed before that key: when it is not the page's text, the key is replayed onto the page's. */
+export function typeOntoContentBlock(
+  content: string,
+  nextBody: string,
+  before: string | undefined,
+  canvas: Parameters<typeof applyEditorBodyBlock>[2],
+  isWhole = false,
+): string {
+  const body = noteEditorBodyBlock(content, canvas.parse, isWhole)
+  const onPage = editorLineEndingsBlock(body)
+  if (before === undefined || before === onPage) return applyEditorBodyBlock(content, nextBody, canvas, isWhole)
+  const joined = rebaseBufferOntoWriteBlock({ submitted: before, onDisk: onPage, current: editorLineEndingsBlock(nextBody) })
+  return applyEditorBodyBlock(content, restoreLineEndingsBlock(body, joined), canvas, isWhole)
 }
 
 // ---------------------------------------------------------------------------
@@ -680,12 +453,10 @@ export function shouldRequestSaveBlock(options: {
   loadingTargetContent: boolean
   canSave: boolean
   todoItemCount: number
-  lastTodoSubmit: string | null
 }): boolean {
   if (options.saving || options.loadingTargetContent) return false
   if (options.makeThisTodo) {
     if (options.todoItemCount === 0) return false
-    if (options.lastTodoSubmit === options.content) return false
   } else if (!bufferHasUnsavedTextBlock(options.content, options.base)) {
     return false
   }
@@ -751,8 +522,9 @@ function changedSpan(from: string, to: string): { start: number; end: number; te
  *
  *  Both edits are replayed onto `submitted` when they touch disjoint spans
  *  (frontmatter/date header up top vs. typing in the body — the normal case).
- *  When they overlap, the user's text wins: the overwritten disk version is
- *  kept as a revision by the next save, the typed text is kept nowhere else. */
+ *  Otherwise line by line, and where both changed the same lines both stay
+ *  (`joinEditsBlock`): one stretch from the first change to the last also spans
+ *  what lies between two changes, and all of the other text was dropped. */
 export function rebaseBufferOntoWriteBlock(options: {
   submitted: string
   onDisk: string
@@ -761,8 +533,14 @@ export function rebaseBufferOntoWriteBlock(options: {
   const { submitted, onDisk, current } = options
   if (current === submitted) return onDisk
   if (onDisk === submitted || onDisk === current) return current
+  // Only something put before it. Said outright: a comparison takes letters the two share for unchanged ones.
+  if (onDisk.endsWith(submitted)) return onDisk.slice(0, onDisk.length - submitted.length) + current
   const disk = changedSpan(submitted, onDisk)
   const user = changedSpan(submitted, current)
+  // Letter by letter only within whole lines: where one took out a line end beside the other's change, the two would run into one word.
+  const between = submitted.slice(Math.min(disk.end, user.end), Math.max(disk.start, user.start))
+  const removed = submitted.slice(disk.start, disk.end) + submitted.slice(user.start, user.end)
+  if (removed.includes('\n') && !between.includes('\n')) return joinEditsBlock(submitted, onDisk, current)
   if (disk.end <= user.start) {
     return submitted.slice(0, disk.start) + disk.text
       + submitted.slice(disk.end, user.start) + user.text + submitted.slice(user.end)
@@ -771,35 +549,5 @@ export function rebaseBufferOntoWriteBlock(options: {
     return submitted.slice(0, user.start) + user.text
       + submitted.slice(user.end, disk.start) + disk.text + submitted.slice(disk.end)
   }
-  return current
-}
-
-/** The folder picker's one list of shortcuts. It replaced three (Recent, Most
- *  used, and a second Recent) that overlapped four rows in five (2026-10-29).
- *  The current folder leads — it is where you are — then everything else by
- *  recency and frequency together, so a folder that is both outranks one that
- *  is only either. */
-export function suggestedFoldersBlock(options: {
-  current: string
-  recent: string[]
-  mostUsed: string[]
-  browsed: string[]
-  limit?: number
-}): string[] {
-  const limit = options.limit ?? 5
-  const scores = new Map<string, number>()
-  const add = (paths: string[], weight: number) => {
-    paths.forEach((path, index) => {
-      if (!path) return
-      scores.set(path, (scores.get(path) ?? 0) + weight * (paths.length - index) / paths.length)
-    })
-  }
-  add(options.recent, 1)
-  add(options.mostUsed, 1)
-  add(options.browsed, 0.5)
-  const ranked = [...scores.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .map(([path]) => path)
-    .filter(path => path !== options.current)
-  return (options.current ? [options.current, ...ranked] : ranked).slice(0, limit)
+  return joinEditsBlock(submitted, onDisk, current)
 }

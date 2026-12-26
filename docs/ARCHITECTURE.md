@@ -20,8 +20,8 @@ required backend and no native database.
 ```
 ┌─────────────────────────────────────────────────────────────────┐
 │ Electron main (frontend/electron/src/)          TRUSTED          │
-│   index.ts — IPC handlers, window lifecycle, CSP                 │
-│   lego_blocks/ — fs, PTY, watchers, schedulers, credentials      │
+│   index.ts — startup, window lifecycle, CSP, older IPC handlers  │
+│   lego_blocks/ — *IpcBlock handlers, fs, watchers, credentials   │
 │   vaultPathGuardBlock — every vault IPC validates paths here     │
 └────────────┬────────────────────────────────────────────────────┘
              │ contextBridge (preload.ts — sandboxed, single file)
@@ -41,7 +41,7 @@ Sidecar runtimes (same codebase, different entry points):
 Key consequences:
 
 - **The renderer is untrusted.** It runs user-authored markdown and embedded webviews. Every
-  IPC handler in `electron/src/index.ts` must validate its inputs. Vault-scoped handlers go
+  IPC handler (`electron/src/index.ts`, `electron/src/lego_blocks/*IpcBlock.ts`) must validate its inputs. Vault-scoped handlers go
   through `vaultPathGuardBlock.ts` (see Security below).
 - **The preload is sandboxed.** `frontend/electron/src/preload.ts` must remain a single
   self-contained file whose only `require()` is `electron`. Adding a Node builtin or relative
@@ -71,8 +71,8 @@ Special vault directories the app owns (all optional/opt-in):
 - `ai-raw/` — raw harvested signals (Apple Screen Time mirror, GoodNotes reading log). Gated by
   the `writeAiRaw` pref, **off by default** for new users.
 - `ai-activity/` — AI-session digests/summaries. Gated by `writeAiActivity`, off by default.
-- The organizer workspace (e.g. `lifeblood_systems/thinkingspace.ai/thinking-organizer/`) —
-  agent tasks/plans/handoffs as ordinary YAML notes.
+- An organizer workspace (`<project>/thinking-organizer/`), where a project has one: tasks and
+  ideas as ordinary YAML notes. An agent's own work is not recorded there.
 
 ## Storage locations outside the vault
 
@@ -85,15 +85,18 @@ Special vault directories the app owns (all optional/opt-in):
 
 ## Major subsystems
 
-### Hierarchy / Organizer
-YAML CRUD lives in `yamlHierarchyBlock.ts` (renderer), which writes files over the ordinary
+### Hierarchy
+YAML CRUD lives in `yamlHierarchyOrch.ts` (renderer), which writes files over the ordinary
 `vault:*` IPC. Agent capabilities and `thinkspc` reach it through `capabilityRouterOrch`.
-The view is `ThinkingOrganizerOrch` + Dexie queries. Reparenting = editing YAML `parent`
-fields + resync.
+Reparenting = editing YAML `parent` fields + resync. The app has no page of its own for the tree:
+the Thinking Organizer left for the owner's private repository (2026-12-22, its tab So Far), and a
+personal tab may draw its own view of the same notes.
 
 ### AI chat (user-facing)
 `aiChatBlock.ts` + `chatOrch.ts`. Providers include Anthropic, OpenAI-compatible local servers,
 and `claude -p` CLI passthrough (`claudeCli:chat` IPC) so Pro-plan users aren't double-billed.
+The keys are held outside the page: main signs and sends each request on the Mac, the Keychain keeps them on iOS
+([keys-and-secrets.md](contracts/security/keys-and-secrets.md), "The AI keys").
 User chat **never** goes through the intelligence subsystem.
 
 ### Intelligence subsystem (internal AI tasks)
@@ -115,25 +118,19 @@ the parsed-session shape changes.**
 ### Vault graph
 `vaultGraphOrch.ts` merges Dexie links, git file births, and AI-session heat into a
 force-directed map (`/vault-graph`). The force-graph vendor is dynamically imported in
-`VaultGraphCanvasBlock` only (startup contract).
+`useVaultGraphDrawingBlock` only (startup contract).
 
 ### Agent capabilities
-Typed operation registry (`capabilityRegistryBlock.ts`, 55+ ops) routed through
+Typed operation registry (`capabilityRegistryOrch.ts`, 55+ ops) routed through
 `capabilityRouterOrch.ts` with policy, audit logging, and dry-run. Reached from: the app UI,
 and the `thinkspc` CLI. Contract: [ADR-005](ADR-005-Agent-Capabilities.md);
 workspace schema: [ADR-006](ADR-006-Agent-Workspace-Schema.md). Feature-flagged
 (`agent_capabilities_enabled`, default off).
 
-### Extension platform (EPIC-3)
-Local-only, declarative extensions: manifest validation (`extensionManifestBlock`), action
-schema (`extensionActionBlock`), loader/UI/builder orchestrators (`extensionLoaderOrch`,
-`extensionUiOrch`, `extensionBuilderOrch`), sandboxed runtime invoke in main
-(`extensionRuntimeSandboxBlock`). Feature-flagged off by default.
-
 ### Live Source Mode
 A person's own tabs live in their own repository at `my-tabs/`, inside a plain clone of the official
 repository (a fork only to change the app for everyone), set as `sourcePath`
-(Settings → Developer) — the app does not ship or extract its own source. From that clone the
+(Settings → Advanced) — the app does not ship or extract its own source. From that clone the
 app can spawn a Vite dev server (`viteServerBlock`) and rebuild/swap the running app
 (`viteRebuildBlock` → detached swap script). This is how the app can modify itself from its own
 terminal. Fork onboarding (plain-language script + steps): [workflows/set-up-a-persons-copy.md](workflows/set-up-a-persons-copy.md).
@@ -142,11 +139,11 @@ terminal. Fork onboarding (plain-language script + steps): [workflows/set-up-a-p
 Recurring agent runs via launchd: plist generation (`launchdPlistBlock`), provisioning
 (`schedulerProvisionBlock`), execution (`scheduleRunnerBlock`), transcripts stored per schedule
 (`transcriptStoreBlock`), optional Telegram delivery (`telegramBotBlock` + conversation state).
+How runs are kept to once each, ended and told of: [reference/blocks/schedules.md](reference/blocks/schedules.md).
 
-Run limit: a run is killed after 10 minutes unless its spec sets `execution.timeoutMinutes` (1–240,
-validated in `scheduleStorageBlock`). `runner.mjs` `scheduleTimeoutMs` applies it and holds the lock for twice
-that before calling it stale; `scheduleRunnerBlock` (Run now) waits the same plus a minute so the runner's own
-cap, which writes the transcript's exit lines, always fires first. Keep the three in step.
+Run limit: a run is stopped after 10 minutes unless its spec sets `execution.timeoutMinutes` (1–240,
+validated in `scheduleStorageBlock`). `runner.mjs` `scheduleTimeoutMs` applies it; `scheduleRunnerBlock`
+(Run now) waits the same plus five minutes, so the runner's own limit always comes first. Keep them in step.
 
 ## Security contract (must not regress)
 
@@ -158,7 +155,7 @@ anything listed here):
 - Every vault-scoped IPC handler validates the renderer-supplied `vaultRoot` via
   `assertAuthorizedVaultRootBlock` / `resolveInsideVaultBlock` (`vaultPathGuardBlock.ts`).
   Authorized roots = persisted root, native folder-dialog pick, `vault:root:setPersisted`.
-- `vault:git` runs an allowlisted subcommand set only.
+- `vault:git` runs a short list of whole commands only.
 - Outbound fetch bridges reject loopback/link-local/private targets (SSRF guard), including on
   redirects; webview CSP and permissions stay narrow (`cspWhitelistBlock.ts`).
 - macOS TCC goal: **the app only ever asks for access to the user's vault folder.** Anything

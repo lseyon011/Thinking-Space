@@ -1,10 +1,10 @@
 import * as XLSX from 'xlsx'
 import { decryptOfficeFileBlock, isEncryptedOfficeFileBlock, OfficePasswordBlock } from './officeDecryptBlock'
-import { DocumentProblemBlock, type DocumentPasswordBlock, type DocumentOpenedWithBlock } from './documentProblemBlock'
+import { DocumentError, type DocumentPasswordBlock, type DocumentOpenedWithBlock } from './documentProblemBlock'
 
 // Reads a spreadsheet (.xlsx, .xls, .csv) into rows of cells as stored, not as
 // shown: a number is a number, a date is "YYYY-MM-DD" (with the time after a
-// "T" when it has one), an empty cell is null, a merged block's value is in its
+// "T" when it has one; "HH:MM:SS" for a time alone), an empty cell is null, a merged block's value is in its
 // top-left cell only. Rows start at A1, like openpyxl and xlrd, so row and
 // column numbers match what those give.
 //
@@ -23,7 +23,7 @@ const isZip = (bytes: Uint8Array) => bytes[0] === 0x50 && bytes[1] === 0x4b
 
 const pad = (value: number, width = 2) => String(value).padStart(width, '0')
 
-function cellValue(cell: XLSX.CellObject | undefined): SheetCellBlock {
+function cellValue(cell: XLSX.CellObject | undefined, date1904: boolean): SheetCellBlock {
   if (!cell || cell.t === 'z' || cell.t === 'e') return null
   if (cell.t === 'b') return Boolean(cell.v)
   if (cell.t === 's') return cell.v === undefined || cell.v === '' ? null : String(cell.v)
@@ -34,7 +34,9 @@ function cellValue(cell: XLSX.CellObject | undefined): SheetCellBlock {
   if (cell.t === 'n') {
     const value = cell.v as number
     if (cell.z !== undefined && XLSX.SSF.is_date(cell.z)) {
-      const parts = XLSX.SSF.parse_date_code(value)
+      const parts = XLSX.SSF.parse_date_code(value, { date1904 })
+      // A time of day alone: its day would be 0 January 1900.
+      if (parts && value > 0 && value < 1) return `${pad(parts.H)}:${pad(parts.M)}:${pad(Math.floor(parts.S))}`
       if (parts) {
         const day = `${parts.y}-${pad(parts.m)}-${pad(parts.d)}`
         return parts.H || parts.M || parts.S ? `${day}T${pad(parts.H)}:${pad(parts.M)}:${pad(Math.floor(parts.S))}` : day
@@ -45,13 +47,13 @@ function cellValue(cell: XLSX.CellObject | undefined): SheetCellBlock {
   return cell.v === undefined ? null : String(cell.v)
 }
 
-function rowsOf(sheet: XLSX.WorkSheet): SheetCellBlock[][] {
+function rowsOf(sheet: XLSX.WorkSheet, date1904: boolean): SheetCellBlock[][] {
   if (!sheet['!ref']) return []
   const range = XLSX.utils.decode_range(sheet['!ref'])
   const rows: SheetCellBlock[][] = []
   for (let r = 0; r <= range.e.r; r += 1) {
     const row: SheetCellBlock[] = []
-    for (let c = 0; c <= range.e.c; c += 1) row.push(cellValue(sheet[XLSX.utils.encode_cell({ r, c })] as XLSX.CellObject | undefined))
+    for (let c = 0; c <= range.e.c; c += 1) row.push(cellValue(sheet[XLSX.utils.encode_cell({ r, c })] as XLSX.CellObject | undefined, date1904))
     rows.push(row)
   }
   // Trailing rows with nothing in them are not part of the sheet (an empty sheet has no rows).
@@ -60,7 +62,20 @@ function rowsOf(sheet: XLSX.WorkSheet): SheetCellBlock[][] {
 }
 
 function workbookRows(workbook: XLSX.WorkBook): SheetRowsBlock['sheets'] {
-  return workbook.SheetNames.map(name => ({ name, rows: rowsOf(workbook.Sheets[name]) }))
+  // An Excel for the Mac of before 2011 counts days from 1904, and its files still do.
+  const date1904 = Boolean(workbook.Workbook?.WBProps?.date1904)
+  return workbook.SheetNames.map(name => ({ name, rows: rowsOf(workbook.Sheets[name], date1904) }))
+}
+
+/** The words of a CSV: UTF-8, UTF-16 as Excel's "Unicode text" is, else Windows' Western letters, which many banks still write. */
+function textOf(bytes: Uint8Array): string {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes)
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes)
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    return new TextDecoder('windows-1252').decode(bytes)
+  }
 }
 
 const looksLikePasswordError = (error: unknown) => /password|encrypt/i.test(error instanceof Error ? error.message : String(error))
@@ -74,18 +89,18 @@ export function readSheetRowsBlock(bytes: Uint8Array, passwords: DocumentPasswor
         plain = decryptOfficeFileBlock(bytes, password.value)
       } catch (error) {
         if (error instanceof OfficePasswordBlock) continue
-        throw new DocumentProblemBlock('unreadable', error instanceof Error ? error.message : String(error))
+        throw new DocumentError('unreadable', error instanceof Error ? error.message : String(error))
       }
       return { sheets: workbookRows(parse(plain)), openedWith: { label: password.label } }
     }
-    throw new DocumentProblemBlock('needs-password', passwords.length ? 'None of the saved passwords opens this spreadsheet.' : 'This spreadsheet is protected by a password.')
+    throw new DocumentError('needs-password', passwords.length ? 'None of the saved passwords opens this spreadsheet.' : 'This spreadsheet is protected by a password.')
   }
 
   if (isOle(bytes) || isZip(bytes)) {
     try {
       return { sheets: workbookRows(parse(bytes)), openedWith: 'none' }
     } catch (error) {
-      if (!looksLikePasswordError(error)) throw new DocumentProblemBlock('unreadable', `This spreadsheet could not be read: ${error instanceof Error ? error.message : String(error)}`)
+      if (!looksLikePasswordError(error)) throw new DocumentError('unreadable', `This spreadsheet could not be read: ${error instanceof Error ? error.message : String(error)}`)
     }
     // An old .xls kept closed with a password (XOR obfuscation or RC4).
     for (const password of passwords) {
@@ -95,12 +110,12 @@ export function readSheetRowsBlock(bytes: Uint8Array, passwords: DocumentPasswor
         // the next one
       }
     }
-    throw new DocumentProblemBlock('needs-password', passwords.length ? 'None of the saved passwords opens this spreadsheet.' : 'This spreadsheet is protected by a password.')
+    throw new DocumentError('needs-password', passwords.length ? 'None of the saved passwords opens this spreadsheet.' : 'This spreadsheet is protected by a password.')
   }
 
   // Anything else is read as CSV text, every cell kept as written.
-  const text = new TextDecoder().decode(bytes)
-  if (text.includes('\u0000')) throw new DocumentProblemBlock('not-sheet', 'This is not a spreadsheet or a CSV file.')
+  const text = textOf(bytes)
+  if (text.includes('\u0000')) throw new DocumentError('not-sheet', 'This is not a spreadsheet or a CSV file.')
   const workbook = XLSX.read(text, { type: 'string', raw: true, dense: false })
   return { sheets: workbookRows(workbook), openedWith: 'none' }
 }

@@ -7,7 +7,7 @@ vi.mock('@/services/lego_blocks/integrations/fsBlock', () => ({
   }),
 }))
 
-const { loadExcalidrawSvgPreviewBlock } = await import('@/services/lego_blocks/units/excalidrawPreviewBlock')
+const { loadExcalidrawSvgPreviewBlock } = await import('@/services/lego_blocks/integrations/excalidrawPreviewBlock')
 
 const BREAKOUT = '1"/><image href="x" onerror="alert(1)"/><rect x="'
 
@@ -34,5 +34,13 @@ describe('Excalidraw SVG preview', () => {
     const svg = await loadExcalidrawSvgPreviewBlock('ok.excalidraw.md')
     expect(svg).toContain('<rect')
     expect(svg).toContain('stroke-width="2"')
+  })
+
+  it('draws text of several lines under each other', async () => {
+    files.set('lines.excalidraw', JSON.stringify({
+      elements: [{ type: 'text', x: 0, y: 0, width: 90, height: 50, fontSize: 20, text: 'warm <lamp>\nsecond' }],
+    }))
+    const svg = await loadExcalidrawSvgPreviewBlock('lines.excalidraw')
+    expect(svg).toContain('<tspan x="20" y="40">warm &lt;lamp&gt;</tspan><tspan x="20" y="65">second</tspan>')
   })
 })

@@ -33,7 +33,7 @@ const ROOT = resolve(ROOT_ARG ?? join(HERE, '..', 'src'))
 // The private folders are their own repositories: run on them by passing their path.
 const PRIVATE = /(^|\/)personal_extension\/(thinkingspace-personal|my-tabs)\//
 
-// Colour on purpose: tag and chip palettes, charts (UI-STYLES.md "Exceptions").
+// Colour on purpose: tag and chip palettes, charts (UI-STYLES.md, "Palette files").
 const SKIP_FILES = TONES
   ? /(^|\/)(tagBlock|chipColorBlock|boardPaletteBlock)\.ts$|\.test\.|(^|\/)vendor\//
   : /(^|\/)(tagBlock|chipColorBlock)\.ts$|[Cc]hart[^/]*\.(t|j)sx?$|\.test\.|(^|\/)vendor\//
@@ -87,7 +87,7 @@ const GREYS = 'zinc|gray|slate|neutral|stone'
 function judgedName(util, family, shade) {
   const grey = new RegExp(`^(${GREYS})$`).test(family)
   if (grey && util === 'text') {
-    if (shade === 400) return 'text-muted-foreground/70'
+    if (shade === 400) return 'text-muted-foreground'
     if (shade === 500 || shade === 600) return 'text-muted-foreground'
     if (shade === 700) return 'text-foreground/80'
     if (shade === 800) return 'text-foreground/90'

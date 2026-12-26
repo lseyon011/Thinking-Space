@@ -1,7 +1,7 @@
 // One quiet line under a vault filter: how much matched, and why —
 // "24 notes · 2 folders            9 by name · 15 in text".
 
-import { Loader2 } from 'lucide-react'
+import { StateLineBlock } from '@/components/lego_blocks/units/ui/StateBlock'
 import type { VaultSearchRanking } from '@/services/lego_blocks/units/vaultSearchRankBlock'
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`
@@ -9,10 +9,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString
 export default function SearchResultSummaryBlock({ ranking }: { ranking: VaultSearchRanking | null }) {
   if (!ranking) {
     return (
-      <div className="flex items-center gap-1.5 px-2 pt-1.5 text-caption text-muted-foreground">
-        <Loader2 className="h-3 w-3 animate-spin" />
-        Searching…
-      </div>
+      <div className="px-2 pt-1.5"><StateLineBlock kind="waiting" inline>Searching</StateLineBlock></div>
     )
   }
   const { hits, total } = ranking
@@ -37,7 +34,7 @@ export default function SearchResultSummaryBlock({ ranking }: { ranking: VaultSe
           ? `Best ${hits.length.toLocaleString()} of ${total.toLocaleString()}`
           : [notes > 0 && plural(notes, 'note'), folders > 0 && plural(folders, 'folder')].filter(Boolean).join(' · ')}
       </span>
-      <span className="shrink-0 text-muted-foreground/80">
+      <span className="shrink-0 text-muted-foreground">
         {[byName > 0 && `${byName.toLocaleString()} by name`, inText > 0 && `${inText.toLocaleString()} in text`]
           .filter(Boolean)
           .join(' · ')}

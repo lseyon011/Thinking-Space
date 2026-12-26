@@ -1,4 +1,7 @@
 import { getVaultFS } from '@/services/lego_blocks/integrations/fsBlock'
+import { addLinesBlock, changeFileBlock } from '@/services/lego_blocks/integrations/changeFileBlock'
+import { readIfThereBlock } from '@/services/lego_blocks/integrations/readIfThereBlock'
+import { readOnceBlock } from '@/services/lego_blocks/integrations/readOnceBlock'
 import {
   parseProposalLogBlock,
   serializeProposalBlock,
@@ -45,21 +48,25 @@ import {
 const PROPOSALS_ROOT = 'ai-activity/proposals'
 const VERDICTS_ROOT = 'ai-activity/assignment-log'
 
+// Filing asks for every verdict once per project, so each log is read again only when it changed.
+const proposalLogs = readOnceBlock(parseProposalLogBlock)
+const verdictLogs = readOnceBlock(parseVerdictLogBlock)
+
+/**
+ * A log's text, empty when there is none yet. One that is there and cannot be read
+ * (iCloud has not downloaded it) is an error: taken for empty, the next append would
+ * write over all of it, and filing would forget what the person decided.
+ */
 async function readIfPresentBlock(path: string): Promise<string> {
-  const fs = getVaultFS()
-  try {
-    if (!(await fs.exists(path))) return ''
-    return await fs.read(path)
-  } catch {
-    return ''
-  }
+  return await readIfThereBlock(getVaultFS(), path) ?? ''
 }
 
 /**
  * Append, then check the append survived.
  *
- * The vault FS has no append, so this is read-concat-write, and two writers
- * racing lose one writer's lines. The original note here reasoned that this was
+ * The vault FS has no append, so this is read-concat-write. The app's windows
+ * take turns (`changeFileBlock`); another device's write can still land on top.
+ * The original note here reasoned that this was
  * acceptable because "a lost proposal is re-proposable" — true of a sweep,
  * which can simply run again, and false of the write that now shares this path.
  * An in-session answer is first-hand: the agent that could have re-written it
@@ -81,17 +88,15 @@ async function sleepJitterBlock(attempt: number): Promise<void> {
 }
 
 async function appendLinesBlock(
-  root: string,
   path: string,
   lines: string[],
 ): Promise<{ verified: boolean }> {
   if (!lines.length) return { verified: true }
   const fs = getVaultFS()
-  await fs.mkdir(root)
   for (let attempt = 1; attempt <= APPEND_ATTEMPTS; attempt += 1) {
-    const existing = await readIfPresentBlock(path)
-    const prefix = existing && !existing.endsWith('\n') ? `${existing}\n` : existing
-    await fs.write(path, `${prefix}${lines.join('\n')}\n`)
+    await changeFileBlock(path, now => addLinesBlock(now, lines))
+    proposalLogs.forget(fs, path)
+    verdictLogs.forget(fs, path)
 
     // Verify against a fresh read, not against what we just composed: the point
     // is to catch the case where someone else's write landed on top of ours.
@@ -110,7 +115,7 @@ export function proposalLogPathBlock(projectId: string): string {
 /** Read one project's proposals, including the count of lines that could not be
  *  read. The caller must carry `skipped` onward — see `ProposalLogReadBlock`. */
 export async function readProposalsBlock(projectId: string): Promise<ProposalLogReadBlock> {
-  return parseProposalLogBlock(await readIfPresentBlock(proposalLogPathBlock(projectId)))
+  return await proposalLogs.file(getVaultFS(), proposalLogPathBlock(projectId)) ?? parseProposalLogBlock('')
 }
 
 /** Append proposals for one project. Callers pass a batch because a pass
@@ -121,7 +126,6 @@ export async function appendProposalsBlock(
 ): Promise<{ path: string; verified: boolean }> {
   const path = proposalLogPathBlock(projectId)
   const { verified } = await appendLinesBlock(
-    PROPOSALS_ROOT,
     path,
     proposals.map(serializeProposalBlock),
   )
@@ -136,18 +140,14 @@ export function verdictLogPathBlock(month: string): string {
  *  it is a few thousand short lines even after a year, and sampling recent
  *  months only would hide exactly the drift it exists to detect. */
 export async function readAllVerdictsBlock(): Promise<VerdictLogReadBlock> {
-  const fs = getVaultFS()
-  let names: string[] = []
-  try {
-    names = (await fs.list(VERDICTS_ROOT)).files.filter(name => name.endsWith('.jsonl')).sort()
-  } catch {
-    return { verdicts: [], skipped: 0, samples: [] }
-  }
   const verdicts: AssignmentVerdictBlock[] = []
   const samples: string[] = []
   let skipped = 0
-  for (const name of names) {
-    const read = parseVerdictLogBlock(await readIfPresentBlock(`${VERDICTS_ROOT}/${name}`))
+  // They come by name, which is by month.
+  const { values, unread } = await verdictLogs.folder(getVaultFS(), VERDICTS_ROOT, '.jsonl')
+  // Taken for empty, filing would forget what the person decided.
+  if (unread.length > 0) throw unread[0].error
+  for (const read of values) {
     verdicts.push(...read.verdicts)
     skipped += read.skipped
     for (const sample of read.samples) if (samples.length < 3) samples.push(sample)
@@ -157,7 +157,8 @@ export async function readAllVerdictsBlock(): Promise<VerdictLogReadBlock> {
 
 /** Append verdicts, fanned out to the month each one belongs to. A batch that
  *  straddles midnight on the 1st writes two files rather than filing January's
- *  decision under February. */
+ *  decision under February. Throws when they are not in the log: what they
+ *  decide is then not to be done either. */
 export async function appendVerdictsBlock(verdicts: AssignmentVerdictBlock[]): Promise<string[]> {
   const byMonth = new Map<string, string[]>()
   for (const verdict of verdicts) {
@@ -169,7 +170,8 @@ export async function appendVerdictsBlock(verdicts: AssignmentVerdictBlock[]): P
   const paths: string[] = []
   for (const [month, lines] of byMonth) {
     const path = verdictLogPathBlock(month)
-    await appendLinesBlock(VERDICTS_ROOT, path, lines)
+    const { verified } = await appendLinesBlock(path, lines)
+    if (!verified) throw new Error(`${path} could not be written.`)
     paths.push(path)
   }
   return paths

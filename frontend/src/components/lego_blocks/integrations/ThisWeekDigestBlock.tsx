@@ -1,3 +1,5 @@
+import { formatTabCountBlock } from '@/services/lego_blocks/units/tabFormatBlock'
+import { Button } from '@/components/lego_blocks/units/ui/button'
 import HomeTileBlock, { HomeTileFigureBlock } from '@/components/lego_blocks/units/HomeTileBlock'
 import { useMemo, useRef, useState, useEffect, useCallback } from 'react'
 import { ChevronDown, ChevronUp } from 'lucide-react'
@@ -5,7 +7,6 @@ import { useAiActivityBlock } from '@/components/lego_blocks/hooks/shared/useAiA
 import {
   fmtDurationMsBlock,
   mergedDurationMsBlock,
-  projectDigestBlock,
 } from '@/services/lego_blocks/units/aiActivityStatsBlock'
 import { getProjectColor } from '@/components/lego_blocks/units/aiActivityColorsBlock'
 import { projectLabelBlock } from '@/services/lego_blocks/units/projectRegistryBlock'
@@ -21,20 +22,10 @@ import {
   getAiActivitySetMode,
   type AiActivityRangeSummaryProvider,
 } from '@/services/lego_blocks/units/storageKeyBlock'
-
-function mondayOf(date: Date): Date {
-  const d = new Date(date)
-  const dow = d.getDay()
-  d.setDate(d.getDate() + (dow === 0 ? -6 : 1 - dow))
-  d.setHours(0, 0, 0, 0)
-  return d
-}
-
-const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-
-function fmtMonthDay(d: Date): string {
-  return `${MONTH_SHORT[d.getMonth()]} ${d.getDate()}`
-}
+import { weekDigestSectionBlock, type WeekDigestSectionBlock } from '@/services/lego_blocks/units/weekDigestSectionBlock'
+import { weekDigestWindowsBlock } from '@/services/lego_blocks/units/weekDigestWindowsBlock'
+import { HeadingBlock } from '@/components/lego_blocks/units/ui/HeadingBlock'
+import { LoadingStateBlock, StateLineBlock } from '@/components/lego_blocks/units/ui/StateBlock'
 
 /** Small badge derived from the user's range-summary provider setting. All
  *  projects in a section use the same strategy, so we show one badge next
@@ -51,29 +42,8 @@ function providerBadgeFor(provider: AiActivityRangeSummaryProvider): { label: st
       return { label: 'local', className: 'text-success' }
     case 'off':
     default:
-      return { label: 'rules based', className: 'text-muted-foreground' }
+      return { label: 'Not written by AI', className: 'text-muted-foreground' }
   }
-}
-
-function isoLocalDate(ms: number): string {
-  const d = new Date(ms)
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  return `${y}-${m}-${day}`
-}
-
-/** Every local date from `startMs` to `endMs`, oldest first. Capped so a long
- *  window cannot turn the day strip into a barcode. */
-function localDaysBetween(startMs: number, endMs: number, cap = 14): string[] {
-  const out: string[] = []
-  const d = new Date(startMs)
-  d.setHours(12, 0, 0, 0)
-  while (d.getTime() <= endMs && out.length < cap) {
-    out.push(isoLocalDate(d.getTime()))
-    d.setDate(d.getDate() + 1)
-  }
-  return out
 }
 
 interface ThisWeekDigestBlockProps {
@@ -85,180 +55,25 @@ interface ThisWeekDigestBlockProps {
   onOpen?: () => void
 }
 
-export default function ThisWeekDigestBlock({ surface = 'card', onOpen }: ThisWeekDigestBlockProps = {}) {
-  const { hostRef, isDark } = useDarkModeClassBlock()
-  // 30d covers both the current week and the last two 3-day sets (max reach
-  // back is ~6 days). The card filters down to its own window itself, so the
-  // preset only needs to be wide enough.
-  const activity = useAiActivityBlock('30d')
-
-  const [setMode, setSetMode] = useState<boolean>(() => getAiActivitySetMode())
+/** A choice from Settings, followed as it changes there, in this window or another. */
+function useStoredChoice<T>(event: string, read: () => T): T {
+  const [value, setValue] = useState<T>(read)
   useEffect(() => {
-    const onChange = () => setSetMode(getAiActivitySetMode())
-    window.addEventListener(AI_ACTIVITY_SET_MODE_EVENT, onChange)
+    const onChange = () => setValue(read())
+    window.addEventListener(event, onChange)
     window.addEventListener('storage', onChange)
     return () => {
-      window.removeEventListener(AI_ACTIVITY_SET_MODE_EVENT, onChange)
+      window.removeEventListener(event, onChange)
       window.removeEventListener('storage', onChange)
     }
-  }, [])
+  }, [event, read])
+  return value
+}
 
-  const [usableHours, setUsableHours] = useState<number>(() => getAiActivityUsableHours())
-  useEffect(() => {
-    const onChange = () => setUsableHours(getAiActivityUsableHours())
-    window.addEventListener(AI_ACTIVITY_USABLE_HOURS_EVENT, onChange)
-    window.addEventListener('storage', onChange)
-    return () => {
-      window.removeEventListener(AI_ACTIVITY_USABLE_HOURS_EVENT, onChange)
-      window.removeEventListener('storage', onChange)
-    }
-  }, [])
-
-  // Range-summary provider — all projects in this card share the same
-  // strategy, so we surface one badge per section rather than repeating it
-  // on every project row.
-  const [provider, setProvider] = useState<AiActivityRangeSummaryProvider>(() =>
-    getAiActivityRangeSummaryProvider(),
-  )
-  useEffect(() => {
-    const onChange = () => setProvider(getAiActivityRangeSummaryProvider())
-    window.addEventListener(AI_ACTIVITY_RANGE_SUMMARY_PROVIDER_EVENT, onChange)
-    window.addEventListener('storage', onChange)
-    return () => {
-      window.removeEventListener(AI_ACTIVITY_RANGE_SUMMARY_PROVIDER_EVENT, onChange)
-      window.removeEventListener('storage', onChange)
-    }
-  }, [])
-  const providerBadge = useMemo(() => providerBadgeFor(provider), [provider])
-
-  // Default (week) mode: a single Monday-to-now window. Set mode: two
-  // separate windows — the current set (start-of-set → now) and the
-  // previous set (its full 1-3 day span, ending the day before the current
-  // set begins). Both use month-anchored set boundaries.
-  const windows = useMemo(() => {
-    // To the end of today, not to this moment: the window is kept, and work
-    // done after it was made still belongs in it.
-    const now = new Date(activity.todayIso + 'T23:59:59.999')
-    if (!setMode) {
-      const start = mondayOf(now)
-      return [
-        {
-          key: 'week',
-          heading: 'This week',
-          label: `${fmtMonthDay(start)} – ${fmtMonthDay(now)}`,
-          startMs: start.getTime(),
-          endMs: now.getTime(),
-        },
-      ]
-    }
-    // Current set: month-anchored 3-day window containing today.
-    const day = now.getDate()
-    const currentSetNum = Math.floor((day - 1) / 3) + 1
-    const currentStart = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      3 * (currentSetNum - 1) + 1,
-    )
-    currentStart.setHours(0, 0, 0, 0)
-
-    // Previous set: either previous set of same month, or last set of the
-    // previous month if we're currently on set 1.
-    let prevYear = now.getFullYear()
-    let prevMonth = now.getMonth()
-    let prevSetNum: number
-    if (currentSetNum > 1) {
-      prevSetNum = currentSetNum - 1
-    } else {
-      prevMonth = now.getMonth() - 1
-      const prevAnchor = new Date(now.getFullYear(), prevMonth, 1)
-      prevYear = prevAnchor.getFullYear()
-      prevMonth = prevAnchor.getMonth()
-      const prevMonthLen = new Date(prevYear, prevMonth + 1, 0).getDate()
-      prevSetNum = Math.ceil(prevMonthLen / 3)
-    }
-    const prevMonthLen = new Date(prevYear, prevMonth + 1, 0).getDate()
-    const prevStartDay = 3 * (prevSetNum - 1) + 1
-    const prevEndDay = Math.min(3 * prevSetNum, prevMonthLen)
-    const prevStart = new Date(prevYear, prevMonth, prevStartDay)
-    prevStart.setHours(0, 0, 0, 0)
-    const prevEnd = new Date(prevYear, prevMonth, prevEndDay)
-    prevEnd.setHours(23, 59, 59, 999)
-
-    return [
-      {
-        key: 'current-set',
-        heading: 'This set',
-        label: `${fmtMonthDay(currentStart)} – ${fmtMonthDay(now)}`,
-        startMs: currentStart.getTime(),
-        endMs: now.getTime(),
-      },
-      {
-        key: 'prev-set',
-        heading: 'Prev set',
-        label: `${fmtMonthDay(prevStart)} – ${fmtMonthDay(prevEnd)}`,
-        startMs: prevStart.getTime(),
-        endMs: prevEnd.getTime(),
-      },
-    ]
-  }, [setMode, activity.todayIso])
-
-  // For each window: chains (excluding noise buckets), project digest, and
-  // a compact summary. Building once per window keeps the render loop clean.
-  // Also captures the range-summary inputs (top project + iso date bounds)
-  // so the range-summary card can render at the top of each section without
-  // reshaping state per-render.
-  const sections = useMemo(() => {
-    return windows.map(w => {
-      const chains = activity.chains.filter(c => {
-        if (c.project.startsWith('[') && c.project.endsWith(']')) return false
-        const t = Date.parse(c.startedIso)
-        return Number.isFinite(t) && t >= w.startMs && t <= w.endMs
-      })
-      const digest = projectDigestBlock(chains)
-      const msgs = chains.reduce((n, c) => n + c.msgCount, 0)
-      return {
-        ...w,
-        digest,
-        summary: {
-          durLabel: fmtDurationMsBlock(mergedDurationMsBlock(chains)),
-          chains: chains.length,
-          msgs,
-        },
-        /** Non-noise ActivityChain objects in this window — the per-project
-         *  range-summary card needs them to hand into the orchestrator. */
-        rawChains: chains,
-        rangeStartDate: isoLocalDate(w.startMs),
-        rangeEndDate: isoLocalDate(w.endMs),
-        totalMs: mergedDurationMsBlock(chains),
-        days: localDaysBetween(w.startMs, w.endMs),
-      }
-    })
-  }, [windows, activity.chains])
-
-  // Header numbers roll up across all windows so the top-line stays a
-  // single glance at the current rhythm unit(s).
-  const totalSummary = useMemo(() => {
-    return sections.reduce(
-      (acc, s) => ({
-        chains: acc.chains + s.summary.chains,
-        msgs: acc.msgs + s.summary.msgs,
-      }),
-      { chains: 0, msgs: 0 },
-    )
-  }, [sections])
-  const totalDurLabel = useMemo(() => {
-    const allChains = activity.chains.filter(c => {
-      if (c.project.startsWith('[') && c.project.endsWith(']')) return false
-      const t = Date.parse(c.startedIso)
-      if (!Number.isFinite(t)) return false
-      return sections.some(s => t >= s.startMs && t <= s.endMs)
-    })
-    return fmtDurationMsBlock(mergedDurationMsBlock(allChains))
-  }, [activity.chains, sections])
-
-  // Scroll affordance: the digest list often overflows the card, but the
-  // overflow isn't visible without a hint. Track edge positions to show
-  // top/bottom chevrons only when there's more content in that direction.
+// Scroll affordance: the digest list often overflows the card, but the
+// overflow isn't visible without a hint. Track edge positions to show
+// top/bottom chevrons only when there's more content in that direction.
+function useDigestScroll(sections: WeekDigestSectionBlock[]) {
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const [canUp, setCanUp] = useState(false)
   const [canDown, setCanDown] = useState(false)
@@ -284,50 +99,182 @@ export default function ThisWeekDigestBlock({ surface = 'card', onOpen }: ThisWe
     if (!el) return
     el.scrollBy({ top: dir * el.clientHeight * 0.8, behavior: 'smooth' })
   }, [])
+  return { scrollRef, syncScroll, canUp, canDown, scrollByPage }
+}
+
+/** The phone Home tile: the totals only. */
+function WorkedOnTile({ sections, totals, durLabel, loading, setMode, isDark, onOpen }: {
+  sections: WeekDigestSectionBlock[]
+  totals: { chains: number; msgs: number }
+  durLabel: string
+  loading: boolean
+  setMode: boolean
+  isDark: boolean
+  onOpen: (() => void) | undefined
+}) {
+  // Time per project across the tile's windows, biggest first — drawn as one
+  // thin stacked bar, so the tile shows what the hours were made of.
+  const perProject = new Map<string, number>()
+  for (const section of sections) {
+    for (const d of section.projects) {
+      perProject.set(d.project, (perProject.get(d.project) ?? 0) + d.durationMs)
+    }
+  }
+  const shares = Array.from(perProject.entries()).sort((a, b) => b[1] - a[1])
+  const sharesTotal = shares.reduce((n, [, ms]) => n + ms, 0)
+  return (
+    <HomeTileBlock label="Worked on" onOpen={onOpen ?? (() => {})}>
+      <HomeTileFigureBlock
+        figure={loading ? '…' : totals.chains > 0 ? durLabel : '0h'}
+        line={
+          loading
+            ? 'Reading the sessions…'
+            : totals.chains > 0
+              ? formatTabCountBlock(totals.chains, 'piece of work', 'pieces of work')
+              : setMode
+                ? 'Nothing these two sets'
+                : 'Nothing yet this week'
+        }
+      />
+      {sharesTotal > 0 && (
+        <span aria-hidden className="mt-4 flex h-[5px] gap-[2px] overflow-hidden rounded-full">
+          {shares.slice(0, 6).map(([project, ms]) => (
+            <span
+              key={project}
+              style={{
+                flexGrow: ms,
+                flexBasis: 0,
+                minWidth: 3,
+                background: getProjectColor(project, isDark).stroke,
+                opacity: 0.75,
+              }}
+            />
+          ))}
+        </span>
+      )}
+    </HomeTileBlock>
+  )
+}
+
+/** Share of the usable time the set has had so far. */
+function ShareOfUsable({ section, usableHours }: { section: WeekDigestSectionBlock; usableHours: number }) {
+  // Every day of the window has started: it ends today. Each is worth the user's usable hours,
+  // today too, so it fills up honestly as the day goes.
+  const daysSoFar = section.days.length
+  const usableMs = daysSoFar * usableHours * 3_600_000
+  if (usableMs <= 0) return <span className="w-[calc(2.5rem*var(--grow-small,1))]" aria-hidden />
+  const pct = Math.round((section.totalMs / usableMs) * 100)
+  return (
+    <span
+      className="w-[calc(2.5rem*var(--grow-small,1))] text-right text-caption tabular-nums text-muted-foreground"
+      title={`${fmtDurationMsBlock(section.totalMs)} of ${fmtDurationMsBlock(usableMs)} usable (${daysSoFar} day${daysSoFar === 1 ? '' : 's'} × ${usableHours}h · Settings ▸ AI Activity)`}
+    >
+      {pct}%
+    </span>
+  )
+}
+
+function DigestSection({ section, isFirst, usableHours, isDark }: { section: WeekDigestSectionBlock; isFirst: boolean; usableHours: number; isDark: boolean }) {
+  return (
+    <div className="space-y-2">
+      {/* Section header renders in every mode now — the card's own
+          title no longer names the window, so this row is where
+          "THIS WEEK · date range" (or THIS SET / PREV SET) shows. */}
+      <div
+        className={
+          !isFirst
+            ? 'flex items-baseline justify-between gap-3 border-t border-border/30 pt-3'
+            : 'flex items-baseline justify-between gap-3'
+        }
+      >
+        <div className="flex items-baseline gap-2 large-text:flex-wrap large-text:gap-y-0">
+          <span className="text-label leading-4 font-semibold text-foreground/80">
+            {section.heading}
+          </span>
+          <span className="whitespace-nowrap text-micro text-muted-foreground">{section.label}</span>
+        </div>
+        {section.chains.length > 0 && (
+          // Same columns as the project rows (time · % · chevron), so
+          // the set total sits right above the project times.
+          <span className="flex items-baseline gap-3">
+            <span
+              className="w-[calc(3.5rem*var(--grow-small,1))] text-right text-label tabular-nums text-foreground/80"
+              title={`${formatTabCountBlock(section.chains.length, 'piece of work', 'pieces of work')} · ${formatTabCountBlock(section.msgs, 'message')}`}
+            >
+              {fmtDurationMsBlock(section.totalMs)}
+            </span>
+            <ShareOfUsable section={section} usableHours={usableHours} />
+            <span className="w-3.5" aria-hidden />
+          </span>
+        )}
+      </div>
+      {section.projects.length === 0 ? (
+        <p className="text-label text-muted-foreground">Nothing in these days.</p>
+      ) : (
+        <div className="space-y-1">
+          {section.projects.map(d => (
+            <ProjectWorkRowBlock
+              key={d.project}
+              projectId={d.project}
+              label={projectLabelBlock(d.project)}
+              color={getProjectColor(d.project, isDark).stroke}
+              durationMs={d.durationMs}
+              sectionMs={section.totalMs}
+              days={section.days}
+              chains={section.chains.filter(c => c.project === d.project)}
+              rangeStartDate={section.startIso}
+              rangeEndDate={section.endIso}
+            />
+          ))}
+          {section.isSideBySide && (
+            <p className="pt-1 text-caption text-muted-foreground">Some of this ran at the same time. Each line has its own time in full, so lines can add up to more than what they are part of; a project and the total count such time once.</p>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export default function ThisWeekDigestBlock({ surface = 'card', onOpen }: ThisWeekDigestBlockProps = {}) {
+  const { hostRef, isDark } = useDarkModeClassBlock()
+  // 30d covers both the current week and the last two 3-day sets (max reach
+  // back is ~6 days). The card filters down to its own window itself, so the
+  // preset only needs to be wide enough.
+  const activity = useAiActivityBlock('30d', 'me')
+
+  const setMode = useStoredChoice(AI_ACTIVITY_SET_MODE_EVENT, getAiActivitySetMode)
+
+  const usableHours = useStoredChoice(AI_ACTIVITY_USABLE_HOURS_EVENT, getAiActivityUsableHours)
+
+  // Range-summary provider — all projects in this card share the same
+  // strategy, so we surface one badge per section rather than repeating it
+  // on every project row.
+  const provider = useStoredChoice(AI_ACTIVITY_RANGE_SUMMARY_PROVIDER_EVENT, getAiActivityRangeSummaryProvider)
+  const providerBadge = useMemo(() => providerBadgeFor(provider), [provider])
+
+  const windows = useMemo(() => weekDigestWindowsBlock(activity.todayIso, setMode), [setMode, activity.todayIso])
+
+  const sections = useMemo(() => windows.map(w => weekDigestSectionBlock(w, activity.chains)), [windows, activity.chains])
+
+  // Header numbers roll up across all windows so the top-line stays a
+  // single glance at the current rhythm unit(s).
+  const totalSummary = useMemo(() => {
+    return sections.reduce(
+      (acc, s) => ({
+        chains: acc.chains + s.chains.length,
+        msgs: acc.msgs + s.msgs,
+      }),
+      { chains: 0, msgs: 0 },
+    )
+  }, [sections])
+  const totalDurLabel = useMemo(() => fmtDurationMsBlock(mergedDurationMsBlock(sections.flatMap(s => s.chains))), [sections])
+
+  const { scrollRef, syncScroll, canUp, canDown, scrollByPage } = useDigestScroll(sections)
 
   if (surface === 'tile') {
-    // Time per project across the tile's windows, biggest first — drawn as one
-    // thin stacked bar, so the tile shows what the hours were made of.
-    const perProject = new Map<string, number>()
-    for (const section of sections) {
-      for (const d of section.digest) {
-        perProject.set(d.project, (perProject.get(d.project) ?? 0) + d.durationMs)
-      }
-    }
-    const shares = Array.from(perProject.entries()).sort((a, b) => b[1] - a[1])
-    const sharesTotal = shares.reduce((n, [, ms]) => n + ms, 0)
     return (
       <div ref={hostRef} className="h-full">
-        <HomeTileBlock label="Worked on" onOpen={onOpen ?? (() => {})}>
-          <HomeTileFigureBlock
-            figure={activity.loading ? '…' : totalSummary.chains > 0 ? totalDurLabel : '0h'}
-            line={
-              activity.loading
-                ? 'Loading…'
-                : totalSummary.chains > 0
-                  ? `${totalSummary.chains} chains · ${totalSummary.msgs.toLocaleString()} msgs`
-                  : setMode
-                    ? 'Nothing these two sets'
-                    : 'Nothing yet this week'
-            }
-          />
-          {sharesTotal > 0 && (
-            <span aria-hidden className="mt-4 flex h-[5px] gap-[2px] overflow-hidden rounded-full">
-              {shares.slice(0, 6).map(([project, ms]) => (
-                <span
-                  key={project}
-                  style={{
-                    flexGrow: ms,
-                    flexBasis: 0,
-                    minWidth: 3,
-                    background: getProjectColor(project, isDark).stroke,
-                    opacity: 0.75,
-                  }}
-                />
-              ))}
-            </span>
-          )}
-        </HomeTileBlock>
+        <WorkedOnTile sections={sections} totals={totalSummary} durLabel={totalDurLabel} loading={activity.loading} setMode={setMode} isDark={isDark} onOpen={onOpen} />
       </div>
     )
   }
@@ -341,27 +288,25 @@ export default function ThisWeekDigestBlock({ surface = 'card', onOpen }: ThisWe
               label (THIS SET / PREV SET / date range), so the card's own
               heading just says the intent once, cleanly. */}
           {!onPage && (
-          <h3 className="text-base font-semibold text-foreground">
-            What you worked on
-          </h3>
+          <HeadingBlock level="section" className="mb-0">What you worked on</HeadingBlock>
           )}
-          {providerBadge && (
+          {providerBadge && totalSummary.chains > 0 && (
             <span
-              className={cn('block text-nano uppercase tracking-[0.08em]', providerBadge.className)}
-              title={`Range summaries in this card use "${provider}" (Settings → AI Activity → Range summary provider)`}
+              className={cn('block text-caption', providerBadge.className)}
+              title="Who writes the summaries here is set in Settings, under AI"
             >
               {providerBadge.label}
             </span>
           )}
         </div>
-        {/* Just the combined time; chains and msgs were dropped as noise next
+        {/* Of two sets; of one week its own line says it. Just the combined time; chains and msgs were dropped as noise next
             to the per-set totals below. */}
-        {totalSummary.chains > 0 && (
+        {sections.length > 1 && totalSummary.chains > 0 && (
           // In the time column the set lines and project rows use, so all the
           // hours on the card sit right-aligned on one line.
           <span className="flex items-baseline gap-3">
-            <strong className="w-14 text-right text-xs tabular-nums text-foreground/85">{totalDurLabel}</strong>
-            <span className="w-10" aria-hidden />
+            <strong className="min-w-[calc(3.5rem*var(--grow-small,1))] whitespace-nowrap text-right text-label leading-4 tabular-nums text-foreground/85">{totalDurLabel}</strong>
+            <span className="w-[calc(2.5rem*var(--grow-small,1))]" aria-hidden />
             <span className="w-3.5" aria-hidden />
           </span>
         )}
@@ -378,114 +323,25 @@ export default function ThisWeekDigestBlock({ surface = 'card', onOpen }: ThisWe
         }
       >
         {activity.loading ? (
-          <div className="space-y-2">
-            <div className="h-4 w-1/3 animate-pulse rounded bg-muted/20" />
-            <div className="h-4 w-1/2 animate-pulse rounded bg-muted/20" />
-            <div className="h-4 w-2/5 animate-pulse rounded bg-muted/20" />
-          </div>
+          <LoadingStateBlock bare rows={3} label="Reading the sessions" />
+        ) : activity.error && totalSummary.chains === 0 ? (
+          <StateLineBlock inline kind="failed" action={{ label: 'Try again', onClick: activity.refresh }}>{activity.error}</StateLineBlock>
         ) : totalSummary.chains === 0 ? (
-          <p className="text-xs text-muted-foreground/70">
-            {setMode ? 'No AI activity in this set or the previous one.' : 'No AI activity yet this week.'}
-          </p>
+          <StateLineBlock inline kind="empty">{setMode ? 'No AI activity in this set or the previous one.' : 'No AI activity yet this week.'}</StateLineBlock>
         ) : (
           <div className="space-y-5">
             {sections.map((section, sIdx) => (
-              <div key={section.key} className="space-y-2">
-                {/* Section header renders in every mode now — the card's own
-                    title no longer names the window, so this row is where
-                    "THIS WEEK · date range" (or THIS SET / PREV SET) shows. */}
-                <div
-                  className={
-                    sIdx > 0
-                      ? 'flex items-baseline justify-between gap-3 border-t border-border/30 pt-3'
-                      : 'flex items-baseline justify-between gap-3'
-                  }
-                >
-                  <div className="flex items-baseline gap-2">
-                    <span className="text-xs font-semibold uppercase tracking-[0.08em] text-foreground/80">
-                      {section.heading}
-                    </span>
-                    <span className="text-micro text-muted-foreground/70">{section.label}</span>
-                  </div>
-                  {section.summary.chains > 0 && (
-                    // Same columns as the project rows (time · % · chevron), so
-                    // the set total sits right above the project times.
-                    <span className="flex items-baseline gap-3">
-                      <span
-                        className="w-14 text-right text-label tabular-nums text-foreground/70"
-                        title={`${section.summary.chains} chains · ${section.summary.msgs.toLocaleString()} msgs`}
-                      >
-                        {section.summary.durLabel}
-                      </span>
-                      {(() => {
-                        // Share of the usable time the set has had so far: days
-                        // that have started (a week in progress counts Mon→today,
-                        // not the days still ahead), each worth the user's
-                        // usable hours. Today counts as a whole day, so it fills
-                        // up honestly as the day goes.
-                        const today = isoLocalDate(Date.now())
-                        const daysSoFar = section.days.filter(d => d <= today).length
-                        const usableMs = daysSoFar * usableHours * 3_600_000
-                        if (usableMs <= 0) return <span className="w-10" aria-hidden />
-                        const pct = Math.round((section.totalMs / usableMs) * 100)
-                        return (
-                          <span
-                            className="w-10 text-right text-caption tabular-nums text-muted-foreground/70"
-                            title={`${section.summary.durLabel} of ${fmtDurationMsBlock(usableMs)} usable (${daysSoFar} day${daysSoFar === 1 ? '' : 's'} × ${usableHours}h · Settings ▸ AI Activity)`}
-                          >
-                            {pct}%
-                          </span>
-                        )
-                      })()}
-                      <span className="w-3.5" aria-hidden />
-                    </span>
-                  )}
-                </div>
-                {section.digest.length === 0 ? (
-                  <p className="text-caption text-muted-foreground/60">Nothing this window.</p>
-                ) : (
-                  <div className="space-y-1">
-                    {section.digest.map(d => (
-                      <ProjectWorkRowBlock
-                        key={d.project}
-                        projectId={d.project}
-                        label={projectLabelBlock(d.project)}
-                        color={getProjectColor(d.project, isDark).stroke}
-                        durationMs={d.durationMs}
-                        sectionMs={section.totalMs}
-                        days={section.days}
-                        chains={section.rawChains.filter(c => c.project === d.project)}
-                        rangeStartDate={section.rangeStartDate}
-                        rangeEndDate={section.rangeEndDate}
-                      />
-                    ))}
-                  </div>
-                )}
-              </div>
+              <DigestSection key={section.key} section={section} isFirst={sIdx === 0} usableHours={usableHours} isDark={isDark} />
             ))}
           </div>
         )}
       </div>
 
       {canUp && (
-        <button
-          type="button"
-          onClick={() => scrollByPage(-1)}
-          aria-label="Scroll up"
-          className="absolute right-2 top-2 z-10 flex h-6 w-6 items-center justify-center rounded-full border border-border/40 bg-background/85 text-muted-foreground shadow-sm backdrop-blur transition hover:text-foreground"
-        >
-          <ChevronUp className="h-3.5 w-3.5" />
-        </button>
+        <Button type="button" variant="outline" size="sm" square onClick={() => scrollByPage(-1)} aria-label="Scroll up" className="absolute right-2 top-2 z-10"><ChevronUp /></Button>
       )}
       {canDown && (
-        <button
-          type="button"
-          onClick={() => scrollByPage(1)}
-          aria-label="Scroll down"
-          className="absolute bottom-2 right-2 z-10 flex h-6 w-6 items-center justify-center rounded-full border border-border/40 bg-background/85 text-muted-foreground shadow-sm backdrop-blur transition hover:text-foreground"
-        >
-          <ChevronDown className="h-3.5 w-3.5" />
-        </button>
+        <Button type="button" variant="outline" size="sm" square onClick={() => scrollByPage(1)} aria-label="Scroll down" className="absolute bottom-2 right-2 z-10"><ChevronDown /></Button>
       )}
       </div>
     </div>

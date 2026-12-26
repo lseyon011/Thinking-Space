@@ -1,6 +1,11 @@
+import { PRESS_BY_KEYS_BLOCK } from '@/services/lego_blocks/units/keyPressBlock'
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useSameListBlock } from '@/components/lego_blocks/hooks/units/useSameListBlock'
 import CursorTooltipBlock from '@/components/lego_blocks/units/CursorTooltipBlock'
 import { headerSpansBlock, startsColumnBlock } from '@/services/lego_blocks/units/dataTableRowsBlock'
+import { NumberGridPictureRowBlock, type NumberGridPictureBlock } from '@/components/lego_blocks/units/ui/NumberGridPictureBlock'
+import { NumberGridTurnedBlock, type NumberGridChartBlock } from '@/components/lego_blocks/units/ui/NumberGridChartBlock'
+import { numberGridPlacesBlock, numberGridSectionsBlock } from '@/services/lego_blocks/units/numberGridChartBlock'
 import { cn } from '@/lib/utils'
 
 /** A heading over others, when it is more than words (struck through, with a badge). */
@@ -9,6 +14,12 @@ export interface NumberGridOverBlock { key: string; label: ReactNode }
 export interface NumberGridColumnBlock {
   key: string
   label: ReactNode
+  /** The heading in plain words, for `chart`: "VL 2026". A column without one is not drawn. */
+  name?: string
+  /** It is not a whole one: "3 months". A chart keeps it apart from the whole ones. */
+  part?: string
+  /** The key of the column it is compared with; the one before it when left out. For quarters, the same one a year ago. */
+  before?: string
   /** Hover text on the heading. */
   title?: string
   /** Headings over this one, outermost first; neighbours with the same one share it ("Model A" over its three columns). */
@@ -25,6 +36,8 @@ export interface NumberGridColumnBlock {
 
 export interface NumberGridCellBlock {
   value: ReactNode
+  /** The amount itself, for `chart`, when `value` is more than a number. */
+  amount?: number
   title?: string
   /** A hover card, when the figure is made of others. */
   tip?: ReactNode
@@ -37,6 +50,10 @@ export interface NumberGridCellBlock {
 export interface NumberGridRowBlock {
   key: string
   label: ReactNode
+  /** The label in plain words, for `chart`, when it is more than words. */
+  name?: string
+  /** On a heading: the rows after it add up to one whole, so they may be piled up. */
+  isParts?: boolean
   title?: string
   /**
    * `heading`: names the rows after it and has no cells. `under`: says more
@@ -51,34 +68,37 @@ export interface NumberGridRowBlock {
   labelClassName?: string
 }
 
+/** Opens the scrolled grid with one row in its middle, or at its last columns with one still whole. */
+function useOpeningPlaceBlock(rows: NumberGridRowBlock[], columns: NumberGridColumnBlock[], { centerRow, maxHeight, newestColumn }: { centerRow?: string; maxHeight?: number; newestColumn?: string }) {
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const centerRef = useRef<HTMLTableRowElement>(null)
+  const rowKeys = useSameListBlock(rows.map(row => row.key))
+  useLayoutEffect(() => {
+    const box = scrollRef.current
+    const row = centerRef.current
+    if (!maxHeight || !centerRow || !box || !row) return
+    // Measured on screen: a table row's offsetTop is from its table, not from this box.
+    box.scrollTop += row.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 2 + row.offsetHeight / 2
+  }, [maxHeight, centerRow, rowKeys])
+  const columnKeys = useSameListBlock(columns.map(column => column.key))
+  useLayoutEffect(() => {
+    const box = scrollRef.current
+    const heads = box?.querySelectorAll<HTMLElement>('thead tr:last-child > th')
+    const head = heads?.[columnKeys.indexOf(newestColumn ?? '') + 1]
+    if (!newestColumn || !box || !heads || !head || head === heads[0]) return
+    // To the right until the column meets the labels, which cover the box's left part when pinned; the browser stops at the end.
+    // One wider than the room there is shows its right side, where the figures are.
+    const [at, room] = [head.getBoundingClientRect(), box.getBoundingClientRect()]
+    box.scrollLeft += Math.max(at.left - room.left - heads[0].offsetWidth, at.right - room.right)
+  }, [newestColumn, columnKeys])
+  return { scrollRef, centerRef }
+}
+
 const overLabel = (over: string | NumberGridOverBlock | undefined): ReactNode => (typeof over === 'object' ? over.label : over)
 
 const ALIGN = { left: 'text-left', right: 'text-right', center: 'text-center' } as const
 
-/**
- * A small grid of figures read by its two headings: measures down and years
- * across, prices down and dates across, settings against settings. Nothing in
- * it sorts and no row opens; that is a DataTableBlock. It has no panel of its
- * own: put it in yours.
- *
- * `look="tiles"` gives each cell its own small tile to tint by its amount, for
- * seeing at once where a grid turns from loss to gain.
- */
-export function NumberGridBlock({
-  columns,
-  rows,
-  corner,
-  look = 'lines',
-  size = 'md',
-  headings = 'strong',
-  fit = 'full',
-  minWidth,
-  pinLabels = false,
-  maxHeight,
-  centerRow,
-  footer,
-  className,
-}: {
+interface GridProps {
   columns: NumberGridColumnBlock[]
   rows: NumberGridRowBlock[]
   /** The words over the row labels. */
@@ -95,25 +115,61 @@ export function NumberGridBlock({
   minWidth?: number
   /** The row labels stay put while the figures scroll sideways under them. */
   pinLabels?: boolean
+  /** Wider than its place, it opens at its last columns, but never past this one (its key): the year it is now. */
+  newestColumn?: string
   /** Scrolls down inside this height, the headings staying in view. */
   maxHeight?: number
   /** With `maxHeight`: opens scrolled so this row (its key) is in the middle. */
   centerRow?: string
   /** A quiet line under the grid. */
   footer?: ReactNode
+  /** Bars over the headings, each column's over its own figures. */
+  picture?: NumberGridPictureBlock
   className?: string
+}
+
+/**
+ * A small grid of figures read by its two headings: measures down and years
+ * across, prices down and dates across, settings against settings. Nothing in
+ * it sorts and no row opens; that is a DataTableBlock. It has no panel of its
+ * own: put it in yours.
+ *
+ * `look="tiles"` gives each cell its own small tile to tint by its amount, for
+ * seeing at once where a grid turns from loss to gain.
+ */
+export function NumberGridBlock({ chart, ...grid }: GridProps & {
+  /** The grid can turn into a chart: lines, a comparison, many small ones, a pile. One section (a `heading` and its rows) at a time. */
+  chart?: NumberGridChartBlock
 }) {
-  const scrollRef = useRef<HTMLDivElement>(null)
-  const centerRef = useRef<HTMLTableRowElement>(null)
+  const { columns, rows, corner } = grid
+  if (!chart) return <Grid {...grid} />
+  const isNewestFirst = chart.isNewestFirst === true
+  return (
+    <NumberGridTurnedBlock chart={chart} places={numberGridPlacesBlock(columns, isNewestFirst)} sections={numberGridSectionsBlock(columns, rows, isNewestFirst, typeof corner === 'string' ? corner : undefined)}>
+      <Grid {...grid} />
+    </NumberGridTurnedBlock>
+  )
+}
+
+function Grid({
+  columns,
+  rows,
+  corner,
+  look = 'lines',
+  size = 'md',
+  headings = 'strong',
+  fit = 'full',
+  minWidth,
+  pinLabels = false,
+  newestColumn,
+  maxHeight,
+  centerRow,
+  footer,
+  picture,
+  className,
+}: GridProps) {
   const [scrolled, setScrolled] = useState(false)
-  const rowKeys = rows.map(row => row.key).join('|')
-  useLayoutEffect(() => {
-    const box = scrollRef.current
-    const row = centerRef.current
-    if (!maxHeight || !centerRow || !box || !row) return
-    // Measured on screen: a table row's offsetTop is from its table, not from this box.
-    box.scrollTop += row.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 2 + row.offsetHeight / 2
-  }, [maxHeight, centerRow, rowKeys])
+  const { scrollRef, centerRef } = useOpeningPlaceBlock(rows, columns, { centerRow, maxHeight, newestColumn })
 
   const tiles = look === 'tiles'
   const sticks = Boolean(maxHeight)
@@ -147,12 +203,12 @@ export function NumberGridBlock({
           row.kind === 'under' && 'pt-0 text-label italic text-muted-foreground',
           row.strong && 'font-medium',
           column.active && !tiles && 'bg-info-vivid/5',
-          onClick && 'cursor-pointer',
+          onClick && '',
           column.className,
           cell.className,
         )}
       >
-        {empty ? (tiles ? null : <span className="text-muted-foreground/50">–</span>) : cell.value}
+        {empty ? (tiles ? null : <span className="text-muted-foreground/50">–</span>) : cell.onClick ? <span {...PRESS_BY_KEYS_BLOCK}>{cell.value}</span> : cell.value}
       </td>
     )
     return cell.tip ? <CursorTooltipBlock key={column.key} instant className="max-w-none border-border bg-card/95 text-foreground dark:border-border" content={cell.tip}>{drawn}</CursorTooltipBlock> : drawn
@@ -175,6 +231,7 @@ export function NumberGridBlock({
         >
           {hasHead && (
             <thead className={cn(sticks && 'sticky top-0 z-[2] bg-card')}>
+              {picture && <NumberGridPictureRowBlock picture={picture} columnKeys={columns.map(column => column.key)} labelClassName={labelCell} />}
               {Array.from({ length: levels }, (_, level) => (
                 <tr key={level}>
                   <td className={cn(labelCell, sticks && 'bg-card')} />
@@ -193,9 +250,9 @@ export function NumberGridBlock({
                     scope="col"
                     title={column.title}
                     onClick={column.onPick}
-                    className={cn(headCell, ALIGN[column.align ?? 'right'], rule(at), column.active && 'text-info', column.onPick && 'cursor-pointer hover:text-info', column.headerClassName)}
+                    className={cn(headCell, ALIGN[column.align ?? 'right'], rule(at), column.active && 'text-info', column.onPick && 'hover:text-info', column.headerClassName)}
                   >
-                    {column.label}
+                    {column.onPick ? <span {...PRESS_BY_KEYS_BLOCK} aria-pressed={Boolean(column.active)}>{column.label}</span> : column.label}
                   </th>
                 ))}
               </tr>
@@ -206,8 +263,8 @@ export function NumberGridBlock({
               if (row.kind === 'heading') {
                 return (
                   <tr key={row.key} className={row.className}>
-                    {/* Its own cell, then one across the rest, so a pinned label stays a label's width. */}
-                    <th scope="rowgroup" title={row.title} colSpan={pinLabels ? undefined : columns.length + 1} className={cn(labelCell, 'whitespace-nowrap pb-1 text-caption font-semibold text-muted-foreground', index > 0 ? 'pt-3' : 'pt-1', row.labelClassName)}>{row.label}</th>
+                    {/* Its own cell, then one across the rest, so a pinned label stays a label's width; its words run on over the rest. */}
+                    <th scope="rowgroup" title={row.title} colSpan={pinLabels ? undefined : columns.length + 1} className={cn(labelCell, 'whitespace-nowrap pb-1 text-caption font-semibold text-muted-foreground', pinLabels && 'max-w-0', index > 0 ? 'pt-3' : 'pt-1', row.labelClassName)}>{row.label}</th>
                     {pinLabels && <td colSpan={columns.length} />}
                   </tr>
                 )

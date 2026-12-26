@@ -1,10 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Image as ImageIcon, Loader2 } from 'lucide-react'
+import { Image as ImageIcon } from 'lucide-react'
+import { DocumentFailedBlock } from '@/components/lego_blocks/units/DocumentStateBlock'
+import { EmptyStateBlock, LoadingStateBlock } from '@/components/lego_blocks/units/ui/StateBlock'
+import { usePictureZoomBlock } from '@/components/lego_blocks/hooks/shared/usePictureZoomBlock'
+import { useReadyPictureBlock } from '@/components/lego_blocks/hooks/shared/useReadyPictureBlock'
+import { PictureStageBlock, PictureZoomControlBlock, StagedPictureBlock } from '@/components/lego_blocks/units/ui/PictureStageBlock'
 import { cn } from '@/lib/utils'
 import {
   isHeicImagePathBlock,
 } from '@/services/lego_blocks/units/imageDocumentPathBlock'
-import { readImageDocumentOrch } from '@/services/orchestrators/imageDocumentsOrch'
+import { readImageBlobOrch } from '@/services/orchestrators/imageDocumentsOrch'
 
 interface ImageDocumentBlockProps {
   path: string
@@ -29,20 +34,8 @@ export default function ImageDocumentBlock({ path, className }: ImageDocumentBlo
       setConvertedFromHeic(false)
 
       try {
-        const doc = await readImageDocumentOrch(path)
-        const normalizedBytes = Uint8Array.from(doc.bytes)
-        let blob = new Blob([normalizedBytes], { type: doc.mime })
-
-        if (isHeicImage) {
-          const { default: heic2any } = await import('heic2any')
-          const converted = await heic2any({
-            blob,
-            toType: 'image/png',
-          })
-          blob = Array.isArray(converted) ? converted[0] : converted
-          setConvertedFromHeic(true)
-        }
-
+        const { blob, isConvertedFromHeic } = await readImageBlobOrch(path)
+        if (!cancelled) setConvertedFromHeic(isConvertedFromHeic)
         objectUrl = URL.createObjectURL(blob)
         if (!cancelled) setImageUrl(objectUrl)
       } catch (err) {
@@ -64,43 +57,42 @@ export default function ImageDocumentBlock({ path, className }: ImageDocumentBlo
 
   return (
     <div className={cn('flex h-full min-h-0 flex-col', className)}>
-      <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-border/60 bg-muted/20 p-3">
+      <div className="flex min-h-0 flex-1 flex-col rounded-control bg-muted/60 p-3">
         {loading && (
-          <div className="flex h-full min-h-[40vh] items-center justify-center gap-2 text-sm text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            Loading image...
-          </div>
+          <LoadingStateBlock shape="pane" label="Opening the picture" />
         )}
 
         {!loading && error && (
-          <div className="flex h-full min-h-[40vh] items-center justify-center text-sm text-destructive">
-            {error}
-          </div>
+          <DocumentFailedBlock what="This picture" message={error} />
         )}
 
         {!loading && !error && imageUrl && (
-          <div className="flex min-h-full items-center justify-center">
-            <img
-              src={imageUrl}
-              alt={path.split('/').pop() || 'image'}
-              className="max-h-[78vh] w-auto max-w-full rounded-lg border border-border/50 bg-background object-contain shadow-sm"
-            />
-          </div>
+          <ZoomedPictureBlock address={imageUrl} alt={path.split('/').pop() || 'image'} isLines={/\.svg$/i.test(path)} />
         )}
 
         {!loading && !error && !imageUrl && (
-          <div className="flex h-full min-h-[40vh] items-center justify-center gap-2 text-sm text-muted-foreground">
-            <ImageIcon className="h-4 w-4" />
-            No image data available.
-          </div>
+          <EmptyStateBlock fill icon={ImageIcon} title="Nothing in this picture" description="The file is empty." />
         )}
       </div>
 
       {convertedFromHeic && (
-        <div className="mt-2 text-xs text-muted-foreground">
+        <div className="mt-2 text-label leading-4 text-muted-foreground">
           HEIC/HEIF converted to PNG for preview.
         </div>
       )}
+    </div>
+  )
+}
+
+function ZoomedPictureBlock({ address, alt, isLines }: { address: string; alt: string; isLines: boolean }) {
+  const { ready, problem } = useReadyPictureBlock(address, () => Promise.resolve(address), isLines)
+  const zoom = usePictureZoomBlock()
+  if (problem) return <DocumentFailedBlock what="This picture" message={problem} />
+  return (
+    // Its keys work once it is clicked or reached with Tab.
+    <div role="group" aria-label={alt} tabIndex={0} onKeyDown={zoom.onKey} className="relative flex min-h-0 flex-1 flex-col rounded-control outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <PictureStageBlock zoom={zoom} className="flex-1">{ready && <StagedPictureBlock picture={ready} alt={alt} />}</PictureStageBlock>
+      <PictureZoomControlBlock zoom={zoom} className="absolute bottom-2 right-2 rounded-press bg-glass/85 px-1 shadow-float" />
     </div>
   )
 }

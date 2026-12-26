@@ -4,6 +4,9 @@ import { encodeDocumentProblemBlock, type DocumentPasswordBlock } from '@/servic
 import { readPdfTextPositionsBlock, type PdfJsLikeBlock } from '@/services/lego_blocks/units/pdfTextPositionsBlock'
 import { readSheetRowsBlock } from '@/services/lego_blocks/units/sheetRowsBlock'
 import { readZipMembersBlock } from '@/services/lego_blocks/units/zipMembersBlock'
+import createQpdfModule from '@neslinesli93/qpdf-wasm'
+import qpdfWasmUrl from '@neslinesli93/qpdf-wasm/dist/qpdf.wasm?url'
+import { qpdfModuleOptionsBlock, unlockPdfBlock, type QpdfInstanceBlock } from '@/services/lego_blocks/units/pdfUnlockBlock'
 
 // The entry of document-reader.html: the page inside the desktop app's hidden,
 // sandboxed document reader window (electron/src/lego_blocks/documentReaderWindowBlock.ts).
@@ -13,8 +16,12 @@ import { readZipMembersBlock } from '@/services/lego_blocks/units/zipMembersBloc
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerSrc
 
+// qpdf, for `pdf-unlock`: its .wasm is one of this page's own files (assets/, hashed name).
+const createQpdf = (): Promise<QpdfInstanceBlock> =>
+  (createQpdfModule as unknown as (options: object) => Promise<QpdfInstanceBlock>)(qpdfModuleOptionsBlock(qpdfWasmUrl))
+
 interface ReadRequest {
-  kind: 'pdf' | 'sheet' | 'zip'
+  kind: 'pdf' | 'sheet' | 'zip' | 'pdf-unlock'
   token: string
   passwords: DocumentPasswordBlock[]
 }
@@ -32,6 +39,10 @@ async function readDocument(request: ReadRequest): Promise<{ result: unknown } |
     const bytes = new Uint8Array(await response.arrayBuffer())
     if (request.kind === 'pdf') {
       return { result: await readPdfTextPositionsBlock(pdfjs as unknown as PdfJsLikeBlock, bytes, request.passwords, { cMapUrl: './pdfjs/cmaps/', cMapPacked: true }) }
+    }
+    if (request.kind === 'pdf-unlock') {
+      const unlocked = await unlockPdfBlock(createQpdf, bytes, request.passwords)
+      return { result: { openedWith: unlocked.openedWith, base64: toBase64(unlocked.bytes) } }
     }
     if (request.kind === 'sheet') return { result: readSheetRowsBlock(bytes, request.passwords) }
     const zip = await readZipMembersBlock(bytes, request.passwords)

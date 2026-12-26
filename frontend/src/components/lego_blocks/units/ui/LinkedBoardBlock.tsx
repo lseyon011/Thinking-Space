@@ -1,3 +1,4 @@
+import { appLocaleBlock } from '@/services/lego_blocks/units/regionFormatBlock'
 import { useMemo } from 'react'
 import { BOARD_FILL_BLOCK, BOARD_HAND_FONT_STYLE_BLOCK, BOARD_HAND_ORANGE_BLOCK } from '@/components/lego_blocks/units/ui/boardPaletteBlock'
 import {
@@ -14,7 +15,7 @@ import { cn } from '@/lib/utils'
 // grey and dashed, the one mark of a branch that stopped. Only the title is a
 // button, so the rest of a box drags the canvas.
 //
-// It draws at the board's own size; put it inside a FreeformCanvasOrch (or a
+// It draws at the board's own size; put it inside a FreeformCanvasBlock (or a
 // BoardSheetBlock) to move and zoom it. The places come from
 // layoutLinkedBoardBlock. First built as si-research's project board.
 
@@ -37,7 +38,7 @@ export interface LinkedBoardBoxBlock {
 
 function dayWord(day: string): string {
   if (!day) return 'no date'
-  return new Date(`${day}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+  return new Date(`${day}T12:00:00`).toLocaleDateString(appLocaleBlock() ?? 'en-US', { month: 'short', day: 'numeric' })
 }
 
 export function LinkedBoardBlock({

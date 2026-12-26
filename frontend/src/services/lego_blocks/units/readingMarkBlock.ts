@@ -14,6 +14,10 @@ export interface ReadingMarkSourceBlock {
   /** A hint for finding the document again, refreshed on open. */
   path: string
   title?: string
+  /** When the document was last known to be at `path`, ms. */
+  at?: number
+  /** The ids it had before: a note that was known by its path. Review answers are kept under them. */
+  was?: string[]
 }
 
 /** Where the mark is, in the terms of its format. The quote is the identity;
@@ -70,6 +74,10 @@ export interface ReadingMarkFileBlock {
   v: 1
   source: ReadingMarkSourceBlock
   marks: Record<string, ReadingMarkBlock>
+  /** Marks of a kind this version does not know. Never shown, always written back. */
+  unread?: Record<string, unknown>
+  /** What else stands in the file. Always written back. */
+  rest?: Record<string, unknown>
 }
 
 /** Which of an install's two files a mark belongs in. */
@@ -191,33 +199,34 @@ export function parseReadingMarkFileBlock(raw: string): ReadingMarkFileBlock | n
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
   const file = parsed as Record<string, unknown>
-  const source = file.source as Partial<ReadingMarkSourceBlock> | undefined
+  const { v: _v, source: from, marks: list, ...rest } = file
+  const source = from as Partial<ReadingMarkSourceBlock> | undefined
   if (!source || typeof source.id !== 'string' || typeof source.kind !== 'string') return null
+  /* Marks that are not a list of marks: damaged, not empty. */
+  if (list !== undefined && (!list || typeof list !== 'object' || Array.isArray(list))) return null
   const marks: Record<string, ReadingMarkBlock> = {}
-  if (file.marks && typeof file.marks === 'object' && !Array.isArray(file.marks)) {
-    for (const [id, value] of Object.entries(file.marks as Record<string, unknown>)) {
-      const mark = parseMarkBlock(value)
-      if (mark) marks[id] = mark
-    }
+  const unread: Record<string, unknown> = {}
+  for (const [id, value] of Object.entries((list ?? {}) as Record<string, unknown>)) {
+    const mark = parseMarkBlock(value)
+    if (mark) marks[id] = mark
+    else unread[id] = value
   }
   return {
     v: 1,
-    source: {
-      id: source.id,
-      kind: source.kind as ReadingMarkSourceKindBlock,
-      path: typeof source.path === 'string' ? source.path : '',
-      ...(typeof source.title === 'string' && source.title ? { title: source.title } : {}),
-    },
+    source: { ...source, path: typeof source.path === 'string' ? source.path : '' } as ReadingMarkSourceBlock,
     marks,
+    ...(Object.keys(unread).length > 0 ? { unread } : {}),
+    ...(Object.keys(rest).length > 0 ? { rest } : {}),
   }
 }
 
 /** One mark per line, ids in order: the vault is a git repository, and a diff
  *  of this file should show the marks that changed and nothing else. */
 export function serializeReadingMarkFileBlock(file: ReadingMarkFileBlock): string {
-  const ids = Object.keys(file.marks).sort()
-  const lines = ids.map((id) => `${JSON.stringify(id)}:${JSON.stringify(file.marks[id])}`)
-  return `{"v":1,"source":${JSON.stringify(file.source)},"marks":{\n${lines.join(',\n')}\n}}\n`
+  const marks: Record<string, unknown> = { ...file.unread, ...file.marks }
+  const lines = Object.keys(marks).sort().map((id) => `${JSON.stringify(id)}:${JSON.stringify(marks[id])}`)
+  const rest = Object.entries(file.rest ?? {}).map(([key, value]) => `,${JSON.stringify(key)}:${JSON.stringify(value)}`).join('')
+  return `{"v":1,"source":${JSON.stringify(file.source)}${rest},"marks":{\n${lines.join(',\n')}\n}}\n`
 }
 
 export function emptyReadingMarkFileBlock(source: ReadingMarkSourceBlock): ReadingMarkFileBlock {
@@ -253,6 +262,24 @@ export function mergeReadingMarkFilesBlock(
     }
   }
   return merged
+}
+
+/** Where the document is, of what every device's file says: the one that knew it last. A file from before `at`
+ *  was kept knew it when its newest mark was made. */
+export function freshestReadingSourceBlock(files: readonly { file: ReadingMarkFileBlock }[]): ReadingMarkSourceBlock | null {
+  let best: ReadingMarkSourceBlock | null = null
+  let newest = -1
+  for (const { file } of files) {
+    const at = Math.max(file.source.at ?? 0, ...Object.values(file.marks).map((mark) => mark.upd))
+    if (at > newest) { newest = at; best = file.source }
+  }
+  return best
+}
+
+/** Every id the document had, of what all its files say, without the one it has. */
+export function formerReadingSourceIdsBlock(files: readonly { file: ReadingMarkFileBlock }[], id: string): string[] {
+  const all = files.flatMap(({ file: { source } }) => [source.id, ...(Array.isArray(source.was) ? source.was : [])])
+  return [...new Set(all)].filter((former) => former !== id)
 }
 
 export interface LiveReadingMarkBlock {

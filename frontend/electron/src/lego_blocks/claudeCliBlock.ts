@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'child_process';
 import * as path from 'path';
 import { pathToFileURL } from 'url';
+import { childEndsBlock } from './childEndsBlock';
 import { resolveChildCwdBlock } from './childProcessCwdBlock';
 import { resolveClaudeCodeBinaryBlock } from './claudeUsageCommandBlock';
 
@@ -45,6 +46,10 @@ export interface ClaudeCliChatResponseBlock {
   ok: boolean;
   content?: string;
   error?: string;
+  /** What Claude refused with (401, 429), when it was that. */
+  httpStatus?: number;
+  /** It is this question that has no answer (declined, or longer than it may be); another would have one. */
+  isAboutQuestion?: boolean;
   /** Rounded to ms — used for telemetry. */
   latencyMs?: number;
 }
@@ -146,6 +151,10 @@ async function scheduleSessionCleanupBlock(sessionId: string): Promise<void> {
 interface ParsedClaudeResultBlock {
   content: string;
   sessionId: string | null;
+  /** Claude Code says its words are a problem (a limit reached, no network, not logged in), not an answer. */
+  isError: boolean;
+  httpStatus?: number;
+  isAboutQuestion?: boolean;
 }
 
 /** Parse `claude -p --output-format json` stdout. The CLI returns a single
@@ -154,36 +163,53 @@ interface ParsedClaudeResultBlock {
  *  so an unexpected CLI version doesn't break the summarizer path. */
 function parseClaudeJsonOutputBlock(stdout: string): ParsedClaudeResultBlock {
   const trimmed = stdout.trim();
-  if (!trimmed) return { content: '', sessionId: null };
+  if (!trimmed) return { content: '', sessionId: null, isError: false };
   try {
     const obj = JSON.parse(trimmed) as {
       result?: unknown;
       session_id?: unknown;
       is_error?: unknown;
+      api_error_status?: unknown;
+      stop_reason?: unknown;
     };
-    const content = typeof obj.result === 'string' ? obj.result : '';
+    // Refused, or stopped in the middle: no answer, whether or not this version calls it an error.
+    const isRefused = obj.stop_reason === 'refusal';
+    const isCutOff = obj.stop_reason === 'max_tokens' && obj.is_error !== true;
+    const content = isCutOff ? 'The answer was cut off before its end.' : typeof obj.result === 'string' ? obj.result : '';
     const sessionId = typeof obj.session_id === 'string' ? obj.session_id : null;
-    return { content, sessionId };
+    return {
+      content,
+      sessionId,
+      isError: obj.is_error === true || isRefused || isCutOff,
+      ...(typeof obj.api_error_status === 'number' ? { httpStatus: obj.api_error_status } : {}),
+      ...(isRefused || isCutOff || /output token maximum|prompt is too long/i.test(content) ? { isAboutQuestion: true } : {}),
+    };
   } catch {
-    return { content: trimmed, sessionId: null };
+    return { content: trimmed, sessionId: null, isError: false };
   }
 }
 
 const runningProcesses = new Map<string, ChildProcess>();
+// An app that quits leaves its children running: the question went on, for an answer nobody reads, out of
+// the person's plan.
+process.once('exit', () => { for (const proc of runningProcesses.values()) proc.kill('SIGTERM'); });
 
 export async function invokeClaudeCliChatBlock(
   requestId: string,
   request: ClaudeCliChatRequestBlock,
 ): Promise<ClaudeCliChatResponseBlock> {
   const started = Date.now();
-  const args = ['-p', '--no-session-persistence'];
+  // Text in, text out. It runs in the vault, where a page may write `.claude/commands/x.md`: such a
+  // file can hold a shell line, and the prompt `/x` would run it. Tools are off for the same reason.
+  const args = ['-p', '--no-session-persistence', '--disable-slash-commands', '--tools', ''];
   if (request.model) args.push('--model', request.model);
   if (request.system) args.push('--system-prompt', request.system);
   // json output gives us `session_id` + `result` in one buffered payload so
   // we can (a) hand the assistant text back to the caller and (b) know
   // which JSONL to nuke from ~/.claude/projects.
   args.push('--output-format', 'json');
-  args.push(request.userPrompt);
+  // A prompt that starts with a dash would be read as an option, and some options run a program
+  args.push(request.userPrompt.startsWith('-') ? `\n${request.userPrompt}` : request.userPrompt);
 
   return await new Promise<ClaudeCliChatResponseBlock>((resolve) => {
     let proc: ChildProcess;
@@ -199,6 +225,7 @@ export async function invokeClaudeCliChatBlock(
     }
 
     runningProcesses.set(requestId, proc);
+    const child = childEndsBlock(proc);
 
     let stdout = '';
     let stderr = '';
@@ -207,10 +234,12 @@ export async function invokeClaudeCliChatBlock(
 
     const timer = setTimeout(() => {
       timedOut = true;
-      proc.kill('SIGTERM');
+      child.end();
     }, request.timeoutMs);
 
-    proc.stdout?.on('data', (d: Buffer) => { stdout += d.toString(); });
+    // A letter of several bytes can arrive in two pieces
+    proc.stdout?.setEncoding?.('utf8');
+    proc.stdout?.on('data', (d: Buffer | string) => { stdout += d.toString(); });
     proc.stderr?.on('data', (d: Buffer) => { stderr += d.toString(); });
 
     proc.on('error', (err: Error) => {
@@ -232,14 +261,6 @@ export async function invokeClaudeCliChatBlock(
         return;
       }
       const trimmed = stdout.trim();
-      // `claude -p` prints "Not logged in" (and similar auth errors) on
-      // stdout with exit 0 — the process didn't fail, but the payload is
-      // an error message. Detect and surface as an error so callers can
-      // fall through instead of returning the raw string as content.
-      if (/^Not logged in/i.test(trimmed) || /Please run \/login/i.test(trimmed)) {
-        resolve({ ok: false, error: 'not-logged-in', latencyMs });
-        return;
-      }
       if (code !== 0 && !trimmed) {
         resolve({ ok: false, error: stderr.trim() || `exit ${code}`, latencyMs });
         return;
@@ -249,6 +270,18 @@ export async function invokeClaudeCliChatBlock(
       // (the caller only cares about the response text). The retry inside
       // scheduleSessionCleanupBlock covers the SessionEnd-hook race.
       if (parsed.sessionId) void scheduleSessionCleanupBlock(parsed.sessionId);
+      // The words of a problem come where the answer would, and some versions end with 0 all the same.
+      // Given on as an answer they were kept as the summary of a session or a week.
+      const isError = parsed.isError || code !== 0;
+      if (/^Not logged in/i.test(parsed.content) || (isError && /Please run \/login/i.test(parsed.content))) {
+        resolve({ ok: false, error: 'not-logged-in', latencyMs });
+        return;
+      }
+      if (isError) {
+        const { httpStatus, isAboutQuestion } = parsed;
+        resolve({ ok: false, error: parsed.content.trim() || stderr.trim() || `exit ${code}`, httpStatus, isAboutQuestion, latencyMs });
+        return;
+      }
       resolve({ ok: true, content: parsed.content, latencyMs });
     });
 
@@ -256,7 +289,7 @@ export async function invokeClaudeCliChatBlock(
     // arrives between spawn and listener setup would race the kill.
     ;(proc as ChildProcess & { _cancel?: () => void })._cancel = () => {
       cancelled = true;
-      proc.kill('SIGTERM');
+      child.end();
     };
   });
 }
@@ -270,33 +303,32 @@ export function cancelClaudeCliRequestBlock(requestId: string): void {
   else proc.kill('SIGTERM');
 }
 
-// Availability probe: does `claude` resolve on PATH? Result is cached for
-// the process lifetime — the binary either exists at boot or it doesn't.
-let cachedAvailable: boolean | null = null;
+/** `claude --version` answers in well under a second; one that is being updated may never. */
+const PROBE_LIMIT_MS = 15_000;
+
+// Availability probe: does `claude` resolve on PATH? Only a yes is kept: Claude Code may be
+// installed, or be done with an update, while the app is open.
 let cachedVersion: string | null = null;
 
 export async function probeClaudeCliBlock(): Promise<{ available: boolean; version: string | null }> {
-  if (cachedAvailable !== null) {
-    return { available: cachedAvailable, version: cachedVersion };
-  }
+  if (cachedVersion !== null) return { available: true, version: cachedVersion };
   return await new Promise((resolve) => {
     const proc = spawn(resolveClaudeBinaryBlock(), ['--version'], {
       cwd: resolveChildCwdBlock(),
       env: buildEnvBlock(),
       stdio: ['ignore', 'pipe', 'pipe'],
     });
+    const limit = setTimeout(childEndsBlock(proc).end, PROBE_LIMIT_MS);
     let out = '';
     proc.stdout?.on('data', (d: Buffer) => { out += d.toString(); });
     proc.on('error', () => {
-      cachedAvailable = false;
-      cachedVersion = null;
+      clearTimeout(limit);
       resolve({ available: false, version: null });
     });
     proc.on('close', (code: number | null) => {
-      const ok = code === 0;
-      cachedAvailable = ok;
-      cachedVersion = ok ? out.trim() : null;
-      resolve({ available: ok, version: cachedVersion });
+      clearTimeout(limit);
+      if (code === 0) cachedVersion = out.trim();
+      resolve({ available: code === 0, version: code === 0 ? cachedVersion : null });
     });
   });
 }

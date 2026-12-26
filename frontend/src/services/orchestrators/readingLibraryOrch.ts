@@ -4,8 +4,9 @@
 // This reads the mark files directly. docs/contracts/HIGHLIGHTS.md says views
 // like this one should read a rebuildable IndexedDB table instead; that table
 // is not built yet (TP-DA-T-189), and until it is, loading costs one folder
-// listing and two or three small reads per annotated document. That is fine
-// for tens of documents and is the first thing to replace when it is not.
+// listing per annotated document, and a read of each file that changed since
+// the last look. That is fine for tens of documents and is the first thing to
+// replace when it is not.
 
 import { getVaultFS } from '@/services/lego_blocks/integrations/fsBlock'
 import { createThought } from '@/services/orchestrators/thoughtsOrch'
@@ -18,13 +19,15 @@ import {
 import { getReadingInstallIdBlock } from '@/services/lego_blocks/units/storageKeyBlock'
 import {
   listReadingMarkSourceIdsBlock,
-  readReadingMarkFilesBlock,
+  lookAtReadingMarkFilesBlock,
 } from '@/services/lego_blocks/integrations/readingMarkStoreBlock'
 import {
   appendReadingReviewEventBlock,
   readReadingReviewEventsBlock,
 } from '@/services/lego_blocks/integrations/readingReviewStoreBlock'
 import {
+  formerReadingSourceIdsBlock,
+  freshestReadingSourceBlock,
   liveReadingMarksBlock,
   mergeReadingMarkFilesBlock,
   type LiveReadingMarkBlock,
@@ -33,7 +36,6 @@ import {
 import {
   dueReadingReviewsBlock,
   readingReviewKeyBlock,
-  type ReadingReviewEventBlock,
   type ReadingReviewGradeBlock,
 } from '@/services/lego_blocks/units/readingReviewBlock'
 
@@ -52,6 +54,8 @@ export interface ReadingLibrarySourceOrch {
 export interface ReadingLibraryOrch {
   sources: ReadingLibrarySourceOrch[]
   total: number
+  /** Documents of which some highlights could not be read just now: the list and the total are without them. */
+  unread: number
 }
 
 const READ_BATCH_ORCH = 6
@@ -60,32 +64,24 @@ export async function loadReadingLibraryOrch(): Promise<ReadingLibraryOrch> {
   const fs = getVaultFS()
   const ids = await listReadingMarkSourceIdsBlock(fs)
   const sources: ReadingLibrarySourceOrch[] = []
+  let unread = 0
   /* In small batches: on an iPad every read is a hop over the native bridge,
      and a few dozen at once is a spike nobody asked for. */
   for (let start = 0; start < ids.length; start += READ_BATCH_ORCH) {
     const batch = await Promise.all(ids.slice(start, start + READ_BATCH_ORCH).map(async (id) => {
-      const files = await readReadingMarkFilesBlock(fs, id)
+      const { files, unread: missed } = await lookAtReadingMarkFilesBlock(fs, id)
+      if (missed > 0) unread += 1
       if (files.length === 0) return null
       const marks = liveReadingMarksBlock(mergeReadingMarkFilesBlock(files))
       if (marks.length === 0) return null
-      /* Every device writes the source; the one that touched it last has the
-         freshest path. */
-      let source = files[0].file.source
-      let newest = -1
-      for (const { file } of files) {
-        for (const mark of Object.values(file.marks)) {
-          if (mark.upd > newest) {
-            newest = mark.upd
-            source = file.source
-          }
-        }
-      }
+      const freshest = freshestReadingSourceBlock(files) ?? files[0].file.source
+      const source = { ...freshest, was: formerReadingSourceIdsBlock(files, freshest.id) }
       return { source, marks, latest: marks.reduce((latest, entry) => Math.max(latest, entry.mark.upd), 0) }
     }))
     for (const entry of batch) if (entry) sources.push(entry)
   }
   sources.sort((a, b) => b.latest - a.latest)
-  return { sources, total: sources.reduce((count, entry) => count + entry.marks.length, 0) }
+  return { sources, total: sources.reduce((count, entry) => count + entry.marks.length, 0), unread }
 }
 
 export interface ReadingReviewItemOrch {
@@ -113,12 +109,14 @@ export async function loadReadingReviewOrch(
   library: ReadingLibraryOrch,
   now: number = Date.now(),
 ): Promise<ReadingReviewOrch> {
-  let events: ReadingReviewEventBlock[] = []
-  try {
-    events = await readReadingReviewEventsBlock(getVaultFS())
-  } catch {
-    events = []
-  }
+  const answers = await readReadingReviewEventsBlock(getVaultFS())
+  /* An answer given while the document had another id is an answer. */
+  const idNow = new Map(library.sources.flatMap(({ source }) => (source.was ?? []).map((former) => [former, source.id] as const)))
+  const events = answers.map((event) => {
+    const at = event.key.lastIndexOf('/')
+    const id = idNow.get(event.key.slice(0, at))
+    return id ? { ...event, key: readingReviewKeyBlock(id, event.key.slice(at + 1)) } : event
+  })
   const byKey = new Map<string, ReadingReviewItemOrch>()
   for (const { source, marks } of library.sources) {
     for (const entry of marks) {
@@ -145,6 +143,7 @@ export async function recordReadingReviewOrch(key: string, grade: ReadingReviewG
 
 export {
   READING_JUMP_EVENT_BLOCK as READING_JUMP_EVENT_ORCH,
+  peekReadingJumpBlock as peekReadingJumpOrch,
   requestReadingJumpBlock as requestReadingJumpOrch,
   takeReadingJumpBlock as takeReadingJumpOrch,
 } from '@/services/lego_blocks/units/readingJumpBlock'

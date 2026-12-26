@@ -1,4 +1,5 @@
 import { getVaultFS } from '@/services/lego_blocks/integrations/fsBlock'
+import { isCertainlyMissingBlock } from '@/services/lego_blocks/integrations/readIfThereBlock'
 import {
   NEW_NOTE_NAME_ATTEMPTS_BLOCK,
   buildTargetPathBlock,
@@ -17,7 +18,9 @@ export async function findFreeNoteFilenameBlock(folderPath: string, base: string
     if (!candidatePath) break
     // Serial on purpose: each answer decides whether the next name is even
     // worth asking about, and the loop almost always ends on the first.
-    if (!(await fs.exists(candidatePath))) return candidate
+    if (await isCertainlyMissingBlock(fs, candidatePath)) return candidate
+    // On the phone: with the whole folder out of reach no name is free, and it says so in its own words.
+    if (attempt === 1) await fs.isMissing?.('')
   }
   return null
 }

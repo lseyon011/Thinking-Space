@@ -56,38 +56,9 @@ After enabling iCloud, Xcode creates `App.entitlements` with:
 Folder selection is implemented by `FolderPickerPlugin` in `frontend/ios/App/App/AppDelegate.swift`.
 It is registered manually from `LTMBridgeViewController.capacitorDidLoad()`.
 
-Apple Pencil native bridge is implemented by `PencilEventsPlugin` in the same file and is also
-registered from `LTMBridgeViewController.capacitorDidLoad()`.
-
 `frontend/ios/App/App/Base.lproj/Main.storyboard` must use `LTMBridgeViewController` (module: `App`) as the bridge view controller class.
 
-### 4. PencilEvents Plugin Contract (Capacitor iOS only)
-
-JS plugin name: `PencilEvents`
-
-Methods:
-- `start(): Promise<{ monitoring: boolean }>`: attaches native Pencil interaction + sampling recognizer.
-- `stop(): Promise<{ monitoring: boolean }>`: detaches listeners and stops sampling.
-- `status(): Promise<{ monitoring: boolean; supportsPencilInteraction: boolean }>`
-
-Events:
-- `pencilDoubleTap`
-  - `timestamp: number` (epoch ms)
-  - `preferredAction: "switchPrevious" | "switchEraser" | "showColorPalette" | "ignore" | "unknown"`
-- `pencilMetrics`
-  - `phase: "began" | "moved" | "ended" | "cancelled"`
-  - `timestamp: number` (epoch ms)
-  - `force?: number`
-  - `maxForce?: number`
-  - `normalizedPressure?: number` (0..1 clamp)
-  - `altitudeAngle?: number` (radians)
-  - `azimuthAngle?: number` (radians)
-  - `locationX?: number`
-  - `locationY?: number`
-
-Frontend integration path:
-- `frontend/src/services/orchestrators/pencilBridgeOrch.ts`
-- `frontend/src/components/lego_blocks/integrations/ExcalidrawDocumentBlock.tsx`
+The Apple Pencil needs no plugin: PDFs, books and notebooks read it from the web view's pointer events (`pointerType === 'pen'`).
 
 ## Building for Simulator
 
@@ -101,6 +72,23 @@ Frontend integration path:
 2. In Xcode, select your device from the dropdown
 3. Under Signing & Capabilities, select your development team
 4. Press **Cmd+R** to build and run
+
+## Another iPhone app beside this one
+
+With free signing every app runs out after 7 days. The renewal job of this repository
+(`scripts/ios-auto-renew.sh`) keeps any app alive; the app's own `build.sh` has to do five things:
+
+1. **Never let Xcode sign on a locked Mac.** It deletes the signed-in Apple ID. Check `ioreg` first
+   and run `xcodebuild` under `caffeinate -dis` (or call `scripts/ios-signing-guard.sh`).
+2. **Build for the device in `DEVICE_ID`**, always into the same folder: a profile covers one device.
+3. **`--no-install` builds and signs only.** The renewal job uses that to get a new profile.
+4. **After it installed, say so:** `ios-auto-renew.sh --installed <bundle id> <udid> <the signed .app>`.
+   Renewals then put this very copy back. Without it they install what the folder holds at that
+   moment, half-done work too.
+5. **Stop at the first failure** (`set -euo pipefail`), so that nothing old is installed as new.
+
+Then add the app to `~/.thinking-space/ios-auto-renew.json` (the shape is at the top of the
+script) and look with `ios-auto-renew.sh --status`.
 
 ## TestFlight Distribution
 

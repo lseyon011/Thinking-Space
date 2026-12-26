@@ -230,8 +230,8 @@ export function resolveProjectByAliasBlock(
 let _cache: ProjectRegistryEntry[] = []
 let _aliasCache: ProjectAliasMapBlock = new Map()
 let _colorCache: Record<string, string> = {}
+let _keyCache: readonly string[] = []
 let _nameCache: Record<string, string> = {}
-let _taskSourceCache: Record<string, { dir: string; label: string }> = {}
 let _missionCache: Record<string, string> = {}
 
 export function setCachedProjectRegistryBlock(entries: ProjectRegistryEntry[]): void {
@@ -260,6 +260,16 @@ export function readCachedProjectColorsBlock(): Record<string, string> {
   return _colorCache
 }
 
+/** Every defined project's key, in the order they were added (a new one goes last in
+ *  `projects.json`). The colours are dealt out in this order: aiActivityColorsBlock. */
+export function setCachedProjectKeysBlock(keys: readonly string[]): void {
+  _keyCache = keys
+}
+
+export function readCachedProjectKeysBlock(): readonly string[] {
+  return _keyCache
+}
+
 /** Canonical key → display name. Grouping, colors, and every on-disk address
  *  stay on the key; only rendered text goes through here. That split is what
  *  lets a project be renamed without moving its chain directory or splitting
@@ -268,34 +278,12 @@ export function setCachedProjectNamesBlock(names: Record<string, string>): void 
   _nameCache = names
 }
 
-export function readCachedProjectNamesBlock(): Record<string, string> {
-  return _nameCache
-}
-
-/** Canonical key → where this project's authored records live and what it calls
- *  them. Same warm-once shape as colors and names.
- *
- *  This is registry data, not per-project file data: the organizer index is
- *  keyed by `key` (it *is* the folder under `ai-activity/thinking-organizer/`),
- *  so the thing that maps a key to a root already has to be consulted. Keeping
- *  the directory and label beside the roots means one lookup instead of a
- *  per-project JSON read on the index path. */
-export function setCachedProjectTaskSourcesBlock(
-  sources: Record<string, { dir: string; label: string }>,
-): void {
-  _taskSourceCache = sources
-}
-
-export function readCachedProjectTaskSourcesBlock(): Record<string, { dir: string; label: string }> {
-  return _taskSourceCache
-}
-
 /** Canonical key → the project's mission, for projects that wrote one.
  *
  *  The mission is one sentence about a project, so a copy per surface looks
  *  harmless until the copies disagree — which is what happened: the organizer
- *  header read its own from `organizer-ui-state.json` while Settings and the
- *  Webull canvas read `projects.json`, and F9 ended up with two different
+ *  header read its own from `organizer-ui-state.json` while Settings
+ *  read `projects.json`, and one project ended up with two different
  *  missions and no way to tell which one was current. One key, one mission. */
 export function setCachedProjectMissionsBlock(missions: Record<string, string>): void {
   _missionCache = missions
@@ -303,46 +291,6 @@ export function setCachedProjectMissionsBlock(missions: Record<string, string>):
 
 export function readCachedProjectMissionsBlock(): Record<string, string> {
   return _missionCache
-}
-
-/**
- * Registry entries with their roots made vault-relative, dropping roots that
- * can't hold vault content (a code-repo checkout, absolute and outside).
- *
- * Shared because three call sites need the same key→root map and each one that
- * rebuilt it locally got it subtly different — the organizer index matched
- * folder basenames, discovery read a per-project JSON. The key is the id, and
- * this is the one place that says so.
- */
-export function relativizeRegistryEntriesBlock(
-  entries: ProjectRegistryEntry[],
-  vaultRoot: string,
-): Array<{ project: string; root: string }> {
-  const root = (vaultRoot ?? '').replace(/\/+$/, '')
-  const out: Array<{ project: string; root: string }> = []
-  for (const entry of entries) {
-    for (const abs of entry.paths) {
-      if (root && abs === root) out.push({ project: entry.project, root: '' })
-      else if (root && abs.startsWith(`${root}/`)) {
-        out.push({ project: entry.project, root: abs.slice(root.length + 1) })
-      } else if (!abs.startsWith('/')) out.push({ project: entry.project, root: abs })
-    }
-  }
-  return out
-}
-
-export function projectTaskSourcesFromProjectsBlock(
-  projects: Array<{ key: string; taskDir?: string; taskLabel?: string }>,
-): Record<string, { dir: string; label: string }> {
-  const out: Record<string, { dir: string; label: string }> = {}
-  for (const project of projects) {
-    if (!project.key) continue
-    const dir = (project.taskDir ?? '').trim()
-    const label = (project.taskLabel ?? '').trim()
-    if (!dir && !label) continue
-    out[project.key] = { dir, label }
-  }
-  return out
 }
 
 /** Canonical key → mission, skipping projects that never wrote one. Blank is
@@ -359,8 +307,28 @@ export function projectMissionsFromProjectsBlock(
   return out
 }
 
+const asWritten = (name: string): string => name.toLowerCase().replace(/[\s_-]+/g, '')
+
+/** The canonical key of a project known only by a name, however that is written
+ *  ("Learn AI", "learn-ai", an alias of it). The name itself when no project has it. */
+export function projectKeyByNameBlock(name: string): string {
+  const wanted = asWritten(name)
+  const keys = [..._cache.map(entry => entry.project), ...Object.keys(_nameCache)]
+  return keys.find(key => key === name)
+    ?? keys.find(key => asWritten(key) === wanted || asWritten(_nameCache[key] ?? key) === wanted)
+    ?? [..._aliasCache].find(([alias]) => asWritten(alias) === wanted)?.[1]
+    ?? name
+}
+
 /** Rendered label for a canonical project key. Falls back to the key, which is
  *  what every view showed before names existed. */
 export function projectLabelBlock(key: string): string {
   return _nameCache[key] ?? key
 }
+
+/** What the graph files a note under that lies in no folder (projectPrefixOfBlock). */
+export const NO_FOLDER_KEY_BLOCK = 'vault'
+
+/** A project's or a top folder's name in the graph. */
+export const graphFolderLabelBlock = (key: string): string =>
+  key === NO_FOLDER_KEY_BLOCK && !_nameCache[key] ? 'Not in a folder' : projectLabelBlock(key)

@@ -1,4 +1,11 @@
+// First, so Dexie finds an IndexedDB when it loads.
+import 'fake-indexeddb/auto'
+import * as fakeIdbModule from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+// Loaded once with the file, not inside a test's setup: its 136 modules take more than a
+// setup's 10 seconds to load on a busy machine.
+import * as capabilityRouterModule from '@/services/orchestrators/capabilityRouterOrch'
+import { listCapabilitiesOrch } from '@/services/orchestrators/capabilityRegistryOrch'
 import type { ListedFiles, VaultEntry, VaultFS, VaultStat } from '@/services/lego_blocks/integrations/fsBlock'
 
 class FakeVaultFS implements VaultFS {
@@ -9,7 +16,7 @@ class FakeVaultFS implements VaultFS {
   async read(path: string): Promise<string> {
     const normalized = this.normalize(path)
     const content = this.files.get(normalized)
-    if (content == null) throw new Error(`Missing file: ${normalized}`)
+    if (content == null) throw new Error(`No such file: ${normalized}`)
     return content
   }
 
@@ -175,11 +182,11 @@ const ACTOR = { kind: 'human', id: 'test-suite' } as const
 let fakeIdb: typeof import('fake-indexeddb') | null = null
 let capabilityOrch: typeof import('@/services/orchestrators/capabilityRouterOrch') | null = null
 
-beforeEach(async () => {
-  fakeIdb = await import('fake-indexeddb')
+beforeEach(() => {
+  fakeIdb = fakeIdbModule
   globalThis.indexedDB = fakeIdb.default
   globalThis.IDBKeyRange = fakeIdb.IDBKeyRange as any
-  capabilityOrch = await import('@/services/orchestrators/capabilityRouterOrch')
+  capabilityOrch = capabilityRouterModule
 })
 
 afterEach(async () => {
@@ -197,19 +204,14 @@ describe('capabilityRouterOrch', () => {
 
   // ── dry run ──────────────────────────────────────────────────────────────
   //
-  // The router used to keep its own `WRITE_CAPABILITIES` list, separate from
-  // the policy block's, and the two drifted. Because the dry-run gate only
-  // *considers* a capability in the router's list, `--dryRun` on the five
-  // `ai_activity` writes fell through to the real write — while still
-  // reporting `dryRun: true`. A dry run that writes and denies it is worse
+  // The router and the policy block once kept a list of the writes each, and the
+  // two drifted, so `--dryRun` on the five `ai_activity` writes fell through to
+  // the real write — while still reporting `dryRun: true`. A dry run that writes and denies it is worse
   // than no dry run, so both facts are pinned here.
 
-  it('treats every write the policy block knows about as dry-runnable', async () => {
-    const { WRITE_CAPABILITIES } = await import(
-      '@/services/lego_blocks/integrations/capabilityPolicyBlock'
-    )
-    // One object, not two lists that agree today. If the router ever
-    // reintroduces its own, this is what catches it.
+  it('knows every one of these as a write', () => {
+    // Each capability says it itself, and policy and the dry run both ask that.
+    const writes = new Set(listCapabilitiesOrch().filter(({ readOnly }) => !readOnly).map(({ name }) => name))
     for (const capability of [
       'ai_activity.assignment.record',
       'ai_activity.assignment.propose',
@@ -219,7 +221,7 @@ describe('capabilityRouterOrch', () => {
       'daily.log_insight',
       'write_note',
     ]) {
-      expect(WRITE_CAPABILITIES.has(capability as never)).toBe(true)
+      expect(writes.has(capability as never)).toBe(true)
     }
   })
 
@@ -320,7 +322,7 @@ describe('capabilityRouterOrch', () => {
   })
 
   it('lists organizer capabilities', () => {
-    const names = capabilityOrch!.listCapabilitiesOrch().map(capability => capability.name)
+    const names = listCapabilitiesOrch().map(capability => capability.name)
     expect(names).toContain('read_note')
     expect(names).toContain('create_ai_synthesis_note')
     expect(names).toContain('organizer.node.create')

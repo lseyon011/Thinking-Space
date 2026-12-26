@@ -7,13 +7,16 @@ import SwiftUI
 ///   - `template`: a monochrome vector asset (the real lucide/phosphor glyphs
 ///                 bundled from the web nav) rendered as a tintable template so
 ///                 the drawer is pixel-identical to the Electron rail.
-///   - `text`:     a short user-configured text glyph (e.g. "f9" for the
-///                 Webull tab) — mirrors Electron's WebullTextNavIcon.
+///   - `text`:     a personal tab's short text glyph (e.g. "f9"), as Electron's
+///                 TextNavIcon draws it.
+///   - `drawn`:    a personal tab's own icon, drawn once by the web side and
+///                 sent as a PNG; one colour on clear, tinted like a template.
 enum RailIcon: Equatable {
     case system(String)
     case asset(String)
     case template(String)
     case text(String)
+    case drawn(Data)
 }
 
 /// `id` is the canonical route path — same value the React side sends as
@@ -27,33 +30,78 @@ struct RailTab: Identifiable, Equatable {
     let activePaths: [String]
 }
 
+/// One of the person's own tabs, as React describes it
+/// (`NativePersonalTabBridgeItem` in topChromeNativeBridgeBlock.ts).
+struct PersonalRailTab: Decodable, Equatable {
+    let id: String
+    let label: String
+    let iconText: String?
+    let iconPng: String?
+    let front: Bool
+
+    /// nil when the text is not such a list; rows that are not a personal
+    /// tab's address are left out.
+    static func list(from json: String) -> [PersonalRailTab]? {
+        guard let rows = try? JSONDecoder().decode([PersonalRailTab].self, from: Data(json.utf8)) else { return nil }
+        return rows.filter { $0.id.hasPrefix("/tab/") && !$0.label.isEmpty }
+    }
+
+    var railTab: RailTab {
+        let icon: RailIcon
+        if let iconText, !iconText.isEmpty {
+            icon = .text(iconText)
+        } else if let iconPng, let data = Data(base64Encoded: iconPng) {
+            icon = .drawn(data)
+        } else {
+            icon = .system("square.dashed")
+        }
+        return RailTab(id: id, title: label, icon: icon, activePaths: [])
+    }
+}
+
 final class RailState: ObservableObject {
     @Published var tabs: [RailTab] = RailState.visibleTabs(
-        from: RailState.defaultTabs,
-        optionalIds: RailState.storedOptionalIds()
+        optionalIds: RailState.storedOptionalIds(),
+        personal: RailState.storedPersonalTabs()
     )
     @Published var selectedId: String = "/"
 
-    /// Every tab, with any label/icon override applied; `tabs` is this list
-    /// minus the optional tabs this build does not have.
-    private var allTabs: [RailTab] = RailState.defaultTabs
     private var availableOptionalIds: Set<String> = RailState.storedOptionalIds()
+    private var personalTabs: [PersonalRailTab] = RailState.storedPersonalTabs()
 
     /// Tabs that exist only when the web build carries the owner's private
-    /// folder: Webull, Reading and si-research (hiddenSurfacesBlock.ts).
+    /// folder: Reading (hiddenSurfacesBlock.ts).
     /// React reports which ones it has through TopChrome.setState
     /// (`optionalNavItemIds`); until it does, the last reported answer is used
     /// so the rows do not pop in on every launch.
-    static let optionalTabIds: Set<String> = ["/webull", "/reading", "/si-research"]
+    static let optionalTabIds: Set<String> = ["/reading"]
     private static let optionalIdsDefaultsKey = "rail.optionalNavItemIds"
+    private static let personalTabsDefaultsKey = "rail.personalTabs"
 
     private static func storedOptionalIds() -> Set<String> {
         Set(UserDefaults.standard.stringArray(forKey: optionalIdsDefaultsKey) ?? [])
             .intersection(optionalTabIds)
     }
 
-    private static func visibleTabs(from all: [RailTab], optionalIds: Set<String>) -> [RailTab] {
-        all.filter { !optionalTabIds.contains($0.id) || optionalIds.contains($0.id) }
+    private static func storedPersonalTabs() -> [PersonalRailTab] {
+        UserDefaults.standard.string(forKey: personalTabsDefaultsKey).flatMap(PersonalRailTab.list(from:)) ?? []
+    }
+
+    /// The app's own tabs this build has, with the personal tabs in the places
+    /// PRIMARY_NAV_ITEMS gives them: the `front` ones after New Note, the rest
+    /// before the graph.
+    private static func visibleTabs(optionalIds: Set<String>, personal: [PersonalRailTab]) -> [RailTab] {
+        var tabs: [RailTab] = []
+        for tab in defaultTabs where !optionalTabIds.contains(tab.id) || optionalIds.contains(tab.id) {
+            if tab.id == "/vault-graph" { tabs += personal.filter { !$0.front }.map(\.railTab) }
+            tabs.append(tab)
+            if tab.id == "/new-thought" { tabs += personal.filter(\.front).map(\.railTab) }
+        }
+        return tabs
+    }
+
+    private func rebuildTabs() {
+        tabs = RailState.visibleTabs(optionalIds: availableOptionalIds, personal: personalTabs)
     }
 
     /// Show exactly the optional tabs React says this build has.
@@ -62,25 +110,24 @@ final class RailState: ObservableObject {
         guard next != availableOptionalIds else { return }
         availableOptionalIds = next
         UserDefaults.standard.set(Array(next).sorted(), forKey: RailState.optionalIdsDefaultsKey)
-        tabs = RailState.visibleTabs(from: allTabs, optionalIds: next)
+        rebuildTabs()
     }
 
-    private func replaceTab(at idx: Int, with tab: RailTab) {
-        allTabs[idx] = tab
-        tabs = RailState.visibleTabs(from: allTabs, optionalIds: availableOptionalIds)
+    /// Show exactly the personal tabs React says this build has. The list is
+    /// kept, so the next launch draws them before the web side is up.
+    func setPersonalTabs(json: String) {
+        guard let next = PersonalRailTab.list(from: json), next != personalTabs else { return }
+        personalTabs = next
+        UserDefaults.standard.set(json, forKey: RailState.personalTabsDefaultsKey)
+        rebuildTabs()
     }
 
     /// MANUAL SYNC REQUIRED: this list is hardcoded and must be kept in sync by
     /// hand with the React nav source of truth — `PRIMARY_NAV_ITEMS` and
-    /// `TOOLS_NAV_ITEM` in frontend/src/App.tsx. (We deliberately do NOT
-    /// data-drive this from React via the bridge — that caused ordering/timing
-    /// problems, so the rail stays static here.)
-    ///
-    /// AI, Web and Insights are intentionally NOT top-level rail tabs: they live
-    /// inside the Tools shell now. The Tools tab (`/tools`) covers them via
-    /// `activePaths` so it stays highlighted on those routes — mirroring
-    /// `nativeTopDrawerActiveNavItemId` in App.tsx, which funnels all tool
-    /// sub-routes to `/tools`.
+    /// `VAULT_GRAPH_NAV_ITEM` in appShellPartsBlock.ts. (An earlier try at sending
+    /// the whole rail from React had ordering and timing problems, so the app's
+    /// own rows stay static here. The person's own tabs cannot be known here:
+    /// they come from React and are kept between launches, setPersonalTabs.)
     ///
     /// Keep order AND icons matched to the React nav. The glyphs below are the
     /// EXACT lucide/phosphor icons the Electron rail uses, bundled as template
@@ -89,35 +136,38 @@ final class RailState: ObservableObject {
     ///   Home             RailHomeIcon      (tree-of-life, full color)
     ///   Thinking Space   RailExplorerIcon  ↔ lucide Compass
     ///   New Note         RailNewNoteIcon   ↔ NewNoteNavIcon (rounded SquarePen)
-    ///   Webull           RailWebullIcon    ↔ WebullNavIcon horns SVG (user-renamable;
-    ///                    swaps to .text when webullTabIconText is set — see
-    ///                    RootShellViewController's chrome-state subscription)
-    ///   Thinking Organizer RailOrganizerIcon ↔ phosphor TreeView
+    ///   personal tabs    their own text or drawn icon (order below 0 here,
+    ///                    the others before the graph)
     ///   Reading          RailTextbooksIcon ↔ lucide LibraryBig   (optional; AI Textbooks is a view inside it, at /textbooks)
-    ///   si-research      RailSiResearchIcon ↔ lucide FlaskConical (optional, see optionalTabIds)
-    ///   Tools            RailToolsIcon     ↔ ToolsShapesNavIcon (Shapes)
     static let defaultTabs: [RailTab] = [
         RailTab(id: "/",                   title: "Home",               icon: .asset("RailHomeIcon"),                  activePaths: []),
-        RailTab(id: "/thinking-space",     title: "Thinking Space Explorer", icon: .template("RailExplorerIcon"),      activePaths: []),
-        RailTab(id: "/new-thought",        title: "New Note",           icon: .template("RailNewNoteIcon"),            activePaths: []),
-        RailTab(id: "/webull",             title: "Webull",             icon: .template("RailWebullIcon"),             activePaths: []),
-        RailTab(id: "/thinking-organizer", title: "Thinking Organizer", icon: .template("RailOrganizerIcon"),          activePaths: ["/file-organizer"]),
+        RailTab(id: "/thinking-space",     title: "Thinking Space",      icon: .template("RailExplorerIcon"),      activePaths: []),
+        RailTab(id: "/new-thought",        title: "New note",           icon: .template("RailNewNoteIcon"),            activePaths: []),
         RailTab(id: "/reading",            title: "Reading",            icon: .template("RailTextbooksIcon"),          activePaths: ["/textbooks"]),
-        RailTab(id: "/si-research",        title: "si-research",        icon: .template("RailSiResearchIcon"),         activePaths: []),
-        RailTab(id: "/tools",              title: "Tools",              icon: .template("RailToolsIcon"),              activePaths: [
-            "/ai/chat", "/ai/schedules", "/web", "/git-insights",
-            "/excalidraw-plus", "/capabilities", "/extension-builder",
-            "/terminal", "/password-manager", "/personal-tools", "/personal-extension",
-        ]),
         // Vault Graph is a primary rail destination on Electron
-        // (VAULT_GRAPH_NAV_ITEM, sits right after Tools). RailGraphIcon is
+        // (VAULT_GRAPH_NAV_ITEM, under the tabs). RailGraphIcon is
         // the same lucide Waypoints glyph the Electron rail renders.
-        RailTab(id: "/vault-graph",        title: "Thinking Space Graph", icon: .template("RailGraphIcon"),              activePaths: []),
+        RailTab(id: "/vault-graph",        title: "Graph",              icon: .template("RailGraphIcon"),              activePaths: []),
         // Settings is a fixed anchor on the Electron rail (not part of
         // PRIMARY_NAV_ITEMS), but the phone needs it reachable from the main
         // drawer — the top pull-down menu was its only entry point before.
         RailTab(id: "/settings",           title: "Settings",           icon: .system("gearshape"),                    activePaths: []),
     ]
+
+    /// The icon of a tab's place (`place` of TopChromeTabItem): the rail's own, or one for the kind of file.
+    static func icon(ofPlace place: String?) -> RailIcon {
+        switch place {
+        case "file:pdf", "file:epub": return .system("book.closed")
+        case "file:drawing": return .system("scribble.variable")
+        case "file:image": return .system("photo")
+        case "/ai-activity", "/worked-on": return .system("chart.bar")
+        case "/board": return .system("square.grid.2x2")
+        default: break
+        }
+        guard let place, !place.hasPrefix("file:") else { return .system("doc.text") }
+        return visibleTabs(optionalIds: optionalTabIds, personal: storedPersonalTabs())
+            .first(where: { $0.id == place || $0.activePaths.contains(place) })?.icon ?? .system("doc.text")
+    }
 
     /// Resolve the selected tab from a current path. Used when React pushes
     /// route changes to Swift so the rail highlight stays in sync.
@@ -127,24 +177,6 @@ final class RailState: ObservableObject {
         }
     }
 
-    /// Override the label for a tab. Used when React tells us a user-configured
-    /// label (e.g. the user-renamed Webull → "F9"). No-op if no tab matches.
-    func setLabel(forPath path: String, _ label: String) {
-        guard !label.isEmpty else { return }
-        guard let idx = allTabs.firstIndex(where: { $0.id == path }) else { return }
-        let old = allTabs[idx]
-        guard old.title != label else { return }
-        replaceTab(at: idx, with: RailTab(id: old.id, title: label, icon: old.icon, activePaths: old.activePaths))
-    }
-
-    /// Override the icon for a tab. Used when React pushes the user-configured
-    /// Webull icon text (or clears it back to the horns mark).
-    func setIcon(forPath path: String, _ icon: RailIcon) {
-        guard let idx = allTabs.firstIndex(where: { $0.id == path }) else { return }
-        let old = allTabs[idx]
-        guard old.icon != icon else { return }
-        replaceTab(at: idx, with: RailTab(id: old.id, title: old.title, icon: icon, activePaths: old.activePaths))
-    }
 }
 
 struct RailView: View {
@@ -156,6 +188,7 @@ struct RailView: View {
     // Follows the trait override RootShellViewController applies to the drawer
     // container when the web reports a dark surface (isTopBarDark).
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var isSolid
 
     var body: some View {
         VStack(spacing: 0) {
@@ -182,7 +215,7 @@ struct RailView: View {
         // a whisper of tint for row legibility.
         .background {
             ZStack {
-                Rectangle().fill(.ultraThinMaterial)
+                Rectangle().fill(isSolid ? AnyShapeStyle(Color(UIColor.secondarySystemBackground)) : AnyShapeStyle(.ultraThinMaterial))
                 LinearGradient(
                     stops: colorScheme == .dark
                         ? [
@@ -208,10 +241,14 @@ private struct RailRow: View {
     let onTap: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
     @State private var pressed: Bool = false
+    /// Grows with the system's text size; under the usual size it stays.
+    @ScaledMetric(relativeTo: .body) private var titleSize: CGFloat = 16
 
     private var selectedFill: Color {
-        colorScheme == .dark ? Color.white.opacity(0.10) : Color.white.opacity(0.7)
+        if contrast == .increased { return Color.primary.opacity(0.2) }
+        return colorScheme == .dark ? Color.white.opacity(0.10) : Color.white.opacity(0.7)
     }
 
     private var pressedFill: Color {
@@ -219,7 +256,8 @@ private struct RailRow: View {
     }
 
     private var mutedIconColor: Color {
-        colorScheme == .dark ? Color(white: 0.72) : Color(white: 0.35)
+        if contrast == .increased { return .primary }
+        return colorScheme == .dark ? Color(white: 0.72) : Color(white: 0.35)
     }
 
     var body: some View {
@@ -229,10 +267,11 @@ private struct RailRow: View {
                     .frame(width: 28, height: 28)
 
                 Text(tab.title)
-                    .font(.system(size: 16, weight: isSelected ? .semibold : .regular))
+                    .font(.system(size: max(16, titleSize), weight: isSelected ? .semibold : .regular))
                     .foregroundColor(.primary)
+                    .multilineTextAlignment(.leading)
 
-                Spacer()
+                Spacer(minLength: 0)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 12)
@@ -243,21 +282,39 @@ private struct RailRow: View {
                     .fill(isSelected ? selectedFill : (pressed ? pressedFill : .clear))
             )
         }
-        .buttonStyle(.plain)
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { _ in pressed = true }
-                .onEnded { _ in pressed = false }
-        )
+        .buttonStyle(PressSaying(pressed: $pressed))
+        .accessibilityLabel(tab.title) // and not a personal tab's letters before it
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    @ViewBuilder
     private var iconView: some View {
-        switch tab.icon {
+        RailIconView(icon: tab.icon, tint: isSelected ? .primary : mutedIconColor)
+            .accessibilityHidden(true) // the row says its name; the picture would say its file's
+    }
+}
+
+/// Says when the finger is on the row, and draws nothing itself. Not a drag gesture on the row: that one
+/// took the finger from the list, which then did not scroll, and its last rows stayed under the dock.
+private struct PressSaying: ButtonStyle {
+    @Binding var pressed: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.onChange(of: configuration.isPressed) { pressed = $0 }
+    }
+}
+
+/// A place's icon as the rail draws it; the tab cards draw the same one, larger and smaller.
+struct RailIconView: View {
+    let icon: RailIcon
+    let tint: Color
+    var scale: CGFloat = 1
+
+    var body: some View {
+        switch icon {
         case .system(let name):
             Image(systemName: name)
-                .font(.system(size: 18, weight: .regular))
-                .foregroundColor(isSelected ? .primary : mutedIconColor)
+                .font(.system(size: 18 * scale, weight: .regular))
+                .foregroundColor(tint)
         case .template(let name):
             // The bundled lucide/phosphor vector, tinted to match SF Symbol
             // rows: near-black when selected, muted grey otherwise.
@@ -265,26 +322,33 @@ private struct RailRow: View {
                 .renderingMode(.template)
                 .resizable()
                 .scaledToFit()
-                .frame(width: 21, height: 21)
-                .foregroundColor(isSelected ? .primary : mutedIconColor)
+                .frame(width: 21 * scale, height: 21 * scale)
+                .foregroundColor(tint)
         case .text(let value):
-            // User-configured text glyph — Electron renders the same value at
-            // text-[12px] font-medium tracking-tight (WebullTextNavIcon).
+            // Electron renders the same value at text-[12px] font-medium
+            // tracking-tight (TextNavIcon).
             Text(value)
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: 13 * scale, weight: .medium))
                 .kerning(-0.2)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
-                .frame(width: 21, height: 21)
-                .foregroundColor(isSelected ? .primary : mutedIconColor)
+                .frame(width: 21 * scale, height: 21 * scale)
+                .foregroundColor(tint)
+        case .drawn(let png):
+            Image(uiImage: UIImage(data: png) ?? UIImage())
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 21 * scale, height: 21 * scale)
+                .foregroundColor(tint)
         case .asset(let name):
             // Render the asset like a mini app icon: full bleed with the
             // standard ~22% continuous-corner radius iOS uses for icons.
             Image(name)
                 .resizable()
                 .scaledToFill()
-                .frame(width: 24, height: 24)
-                .clipShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+                .frame(width: 24 * scale, height: 24 * scale)
+                .clipShape(RoundedRectangle(cornerRadius: 5.5 * scale, style: .continuous))
         }
     }
 }

@@ -19,15 +19,10 @@ interface UseNativeTopChromeOptions extends TopChromeStateBlock {
   onMenuTap: () => void
   onNavItemTap: (navItemId: string) => void
   onSearchTap: () => void
-  onOpenDebugTap: () => void
   onRefreshTap: () => void
-  onSyncTap: () => void
-  onRebuildTap: () => void
-  onGitCommitTap: () => void
-  onGitPushTap: () => void
-  onHeaderToggleTap: () => void
   onSidebarToggleTap: () => void
   onCreateTap: () => void
+  onNewTabTap: () => void
   onExpandBottomTap: () => void
   onSelectTab: (tabId: string) => void
   onCloseTab: (tabId: string) => void
@@ -37,15 +32,10 @@ interface NativeTopChromeCallbackRegistry {
   onMenuTap: () => void
   onNavItemTap: (navItemId: string) => void
   onSearchTap: () => void
-  onOpenDebugTap: () => void
   onRefreshTap: () => void
-  onSyncTap: () => void
-  onRebuildTap: () => void
-  onGitCommitTap: () => void
-  onGitPushTap: () => void
-  onHeaderToggleTap: () => void
   onSidebarToggleTap: () => void
   onCreateTap: () => void
+  onNewTabTap: () => void
   onExpandBottomTap: () => void
   onSelectTab: (tabId: string) => void
   onCloseTab: (tabId: string) => void
@@ -68,15 +58,10 @@ export function useNativeTopChromeBlock({
   onMenuTap,
   onNavItemTap,
   onSearchTap,
-  onOpenDebugTap,
   onRefreshTap,
-  onSyncTap,
-  onRebuildTap,
-  onGitCommitTap,
-  onGitPushTap,
-  onHeaderToggleTap,
   onSidebarToggleTap,
   onCreateTap,
+  onNewTabTap,
   onExpandBottomTap,
   onSelectTab,
   onCloseTab,
@@ -86,86 +71,44 @@ export function useNativeTopChromeBlock({
   topBarCollapsed,
   topBarDark,
   topScrimHidden,
+  topScrimColor,
+  pageLook,
   bottomBarCollapsed,
   showSearch,
-  showTools,
-  toolsBadgeCount,
   canToggleSidebar,
   sidebarToggleActive,
   sidebarToggleLabel,
-  canToggleHeader,
-  headerToggleLabel,
   tabs,
   bottomBarHidden,
   canRefresh,
   syncActive,
   syncCompleted,
   syncTotal,
-  canSync,
-  canRebuild,
-  canGitCommit,
-  canGitPush,
-  webullTabLabel,
-  webullTabIconText,
   optionalNavItemIds,
+  personalTabs,
 }: UseNativeTopChromeOptions): void {
-  const callbackRegistryRef = useRef<NativeTopChromeCallbackRegistry>({
+  const callbacks: NativeTopChromeCallbackRegistry = {
     onMenuTap,
     onNavItemTap,
     onSearchTap,
-    onOpenDebugTap,
     onRefreshTap,
-    onSyncTap,
-    onRebuildTap,
-    onGitCommitTap,
-    onGitPushTap,
-    onHeaderToggleTap,
     onSidebarToggleTap,
     onCreateTap,
+    onNewTabTap,
     onExpandBottomTap,
     onSelectTab,
     onCloseTab,
-  })
+  }
+  const callbackRegistryRef = useRef(callbacks)
 
   useEffect(() => {
-    callbackRegistryRef.current = {
-      onMenuTap,
-      onNavItemTap,
-      onSearchTap,
-      onOpenDebugTap,
-      onRefreshTap,
-      onSyncTap,
-      onRebuildTap,
-      onGitCommitTap,
-      onGitPushTap,
-      onHeaderToggleTap,
-      onSidebarToggleTap,
-      onCreateTap,
-      onExpandBottomTap,
-      onSelectTab,
-      onCloseTab,
-    }
-  }, [
-    onCloseTab,
-    onCreateTap,
-    onGitCommitTap,
-    onGitPushTap,
-    onHeaderToggleTap,
-    onMenuTap,
-    onNavItemTap,
-    onOpenDebugTap,
-    onExpandBottomTap,
-    onRebuildTap,
-    onRefreshTap,
-    onSearchTap,
-    onSelectTab,
-    onSidebarToggleTap,
-    onSyncTap,
-  ])
+    callbackRegistryRef.current = callbacks
+  })
 
   // Serialize tabs to a stable string so the dependency array uses a primitive
   // instead of an object reference that changes every render.
   const tabsJson = JSON.stringify(tabs)
+  const personalTabsJson = JSON.stringify(personalTabs)
 
   useEffect(() => {
     if (!enabled || !isCapacitorNative()) return
@@ -181,39 +124,32 @@ export function useNativeTopChromeBlock({
       topBarCollapsed,
       topBarDark,
       topScrimHidden,
+      topScrimColor,
+      pageLook,
       bottomBarCollapsed,
       showSearch,
-      showTools,
-      toolsBadgeCount,
       canToggleSidebar,
       sidebarToggleActive,
       sidebarToggleLabel,
-      canToggleHeader,
-      headerToggleLabel,
       tabs,
       bottomBarHidden,
       canRefresh,
       syncActive,
       syncCompleted,
       syncTotal,
-      canSync,
-      canRebuild,
-      canGitCommit,
-      canGitPush,
-      webullTabLabel,
-      webullTabIconText,
       optionalNavItemIds,
+      personalTabs,
     }).catch((error: unknown) => {
       console.warn('[useNativeTopChromeBlock] Failed to push native chrome state:', error)
     })
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- tabsJson is a stable serialization of tabs
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- tabsJson and personalTabsJson are stable serializations of the lists
   }, [
-    enabled, title, visible, activeNavItemId, topBarCollapsed, topBarDark, topScrimHidden, bottomBarCollapsed,
-    showSearch, showTools, toolsBadgeCount,
+    enabled, title, visible, activeNavItemId, topBarCollapsed, topBarDark, topScrimHidden, topScrimColor, pageLook, bottomBarCollapsed,
+    showSearch, 
     canToggleSidebar, sidebarToggleActive, sidebarToggleLabel,
-    canToggleHeader, headerToggleLabel, tabsJson,
-    bottomBarHidden, canRefresh, syncActive, syncCompleted, syncTotal, canSync, canRebuild, canGitCommit, canGitPush,
-    webullTabLabel, webullTabIconText, optionalNavItemIds,
+    tabsJson,
+    bottomBarHidden, canRefresh, syncActive, syncCompleted, syncTotal, 
+    optionalNavItemIds, personalTabsJson,
   ])
 
   useEffect(() => {
@@ -231,15 +167,10 @@ export function useNativeTopChromeBlock({
             if (navItemId) callbackRegistryRef.current.onNavItemTap(navItemId)
           }),
           addTopChromeListenerBlock('topChromeSearchTap', () => callbackRegistryRef.current.onSearchTap()),
-          addTopChromeListenerBlock('topChromeOpenDebugTap', () => callbackRegistryRef.current.onOpenDebugTap()),
           addTopChromeListenerBlock('topChromeRefreshTap', () => callbackRegistryRef.current.onRefreshTap()),
-          addTopChromeListenerBlock('topChromeSyncTap', () => callbackRegistryRef.current.onSyncTap()),
-          addTopChromeListenerBlock('topChromeRebuildTap', () => callbackRegistryRef.current.onRebuildTap()),
-          addTopChromeListenerBlock('topChromeGitCommitTap', () => callbackRegistryRef.current.onGitCommitTap()),
-          addTopChromeListenerBlock('topChromeGitPushTap', () => callbackRegistryRef.current.onGitPushTap()),
-          addTopChromeListenerBlock('topChromeHeaderToggleTap', () => callbackRegistryRef.current.onHeaderToggleTap()),
           addTopChromeListenerBlock('topChromeSidebarToggleTap', () => callbackRegistryRef.current.onSidebarToggleTap()),
           addTopChromeListenerBlock('topChromeCreateTap', () => callbackRegistryRef.current.onCreateTap()),
+          addTopChromeListenerBlock('topChromeNewTabTap', () => callbackRegistryRef.current.onNewTabTap()),
           addTopChromeListenerBlock('topChromeExpandBottomTap', () => callbackRegistryRef.current.onExpandBottomTap()),
           addTopChromeListenerBlock('topChromeSelectTab', (payload) => {
             const tabId = resolveTabId(payload)

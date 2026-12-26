@@ -1,36 +1,50 @@
-import { useCallback, useMemo, useSyncExternalStore, type ComponentPropsWithoutRef, type Dispatch, type MouseEvent as ReactMouseEvent, type SetStateAction } from 'react'
+import { useCallback, useMemo, useRef, useSyncExternalStore, type ComponentPropsWithoutRef, type Dispatch, type MouseEvent as ReactMouseEvent, type SetStateAction } from 'react'
 import remarkGfm from 'remark-gfm'
-import { markdownMathRehypePluginsBlock, markdownMathRemarkPluginsBlock } from '@/services/lego_blocks/integrations/markdownMathPluginsBlock'
+import { markdownMathRemarkPluginsBlock } from '@/services/lego_blocks/integrations/markdownMathOnDemandBlock'
+import { useFormulaPluginsBlock } from '@/components/lego_blocks/hooks/shared/useFormulaPluginsBlock'
 import { markdownCodeHighlightRehypePluginsBlock } from '@/services/lego_blocks/integrations/markdownCodeHighlightPluginBlock'
 import TikzDiagramBlock from '@/components/lego_blocks/units/TikzDiagramBlock'
 import { markdownFenceRendererBlock, markdownFenceRenderersVersionBlock, subscribeMarkdownFenceRenderersBlock } from '@/services/lego_blocks/units/markdownFenceRendererBlock'
-import { resolveWikilinkAssetTargetOrch, remarkObsidianWikilinksOrch, resolveWikilinkTargetOrch } from '@/services/orchestrators/obsidianLinkOrch'
-import { isThinkingSpaceWikilinkHrefBlock, parseThinkingSpaceWikilinkHrefBlock } from '@/services/lego_blocks/integrations/obsidianWikilinkBlock'
+import { resolveMarkdownLinkFileOrch, resolveWikilinkAssetTargetOrch, remarkObsidianWikilinksOrch, resolveWikilinkTargetOrch } from '@/services/orchestrators/obsidianLinkOrch'
+import { isThinkingSpaceWikilinkHrefBlock, parseThinkingSpaceWikilinkHrefBlock } from '@/services/lego_blocks/units/obsidianWikilinkBlock'
 import { openFileInNewTabOrch, openExternalUrlOrch, openFileInNewWindowOrch } from '@/services/orchestrators/fileSystemOrch'
 import { cn } from '@/lib/utils'
 import { classifyMarkdownLinkTargetBlock, linkOpenPlaceBlock } from '@/services/lego_blocks/units/markdownLinkTargetBlock'
 import { useLinkPreviewBlock } from '@/components/lego_blocks/hooks/useLinkPreviewBlock'
-import { type MarkdownEditorSettingsBlock } from '@/services/lego_blocks/integrations/markdownEditorSettingsBlock'
-import { extractTextFromNode, isBlankLineMarkerText, preserveExtraBlankLinesInMarkdown, rehypeTrimBlockWhitespaceBlock } from '@/components/lego_blocks/units/MarkdownDocumentContentBlock'
-import { MarkdownWikilinkImageBlock } from '@/components/lego_blocks/integrations/MarkdownWikilinkImageBlock'
+import { extractTextFromNode, isBlankLineMarkerText, rehypeNameTaskBoxesBlock, rehypeTrimBlockWhitespaceBlock } from '@/components/lego_blocks/units/MarkdownDocumentContentBlock'
+import { dateCellStyleBlock } from '@/components/lego_blocks/units/ui/markdownTableBlock'
+import { NoteTableBlock } from '@/components/lego_blocks/units/ui/NoteTableBlock'
+import { MarkdownWikilinkImageBlock } from '@/components/lego_blocks/units/MarkdownWikilinkImageBlock'
+
+/** A paragraph that is one picture and nothing else, which may be wider than the words. */
+function isPictureAloneBlock(node: unknown): boolean {
+  const inside = ((node as { children?: { tagName?: string; value?: string }[] } | undefined)?.children ?? []).filter(child => child.value?.trim() !== '')
+  return inside.length === 1 && inside[0].tagName === 'img'
+}
+
+function useRehypePluginsBlock(text: string) {
+  const formulaPlugins = useFormulaPluginsBlock(text)
+  return useMemo(
+    () => [rehypeTrimBlockWhitespaceBlock, rehypeNameTaskBoxesBlock, ...formulaPlugins, ...markdownCodeHighlightRehypePluginsBlock],
+    [formulaPlugins],
+  )
+}
 
 /**
- * How a markdown document is rendered for reading: the remark and rehype plugins, the text as
- * shown, the link preview, and the elements links, paragraphs and images become. Moved out of
+ * How a markdown document is rendered for reading: the remark and rehype plugins,
+ * the link preview, and the elements links, paragraphs and images become. Moved out of
  * MarkdownDocumentBlock.tsx unchanged (2026-12-18).
  */
 export function useMarkdownViewRenderingBlock({
-  editorSettings,
   openLinkedPath,
   path,
   setNavigationError,
-  viewMarkdown,
+  renderedViewMarkdown,
 }: {
-  editorSettings: MarkdownEditorSettingsBlock
   openLinkedPath: ((path: string) => void) | undefined
   path: string
   setNavigationError: Dispatch<SetStateAction<string | null>>
-  viewMarkdown: string
+  renderedViewMarkdown: string
 }) {
   const markdownRemarkPlugins = useMemo(
     () => [
@@ -39,18 +53,7 @@ export function useMarkdownViewRenderingBlock({
       ...markdownMathRemarkPluginsBlock, remarkObsidianWikilinksOrch],
     [],
   )
-  const markdownRehypePlugins = useMemo(
-    () => [rehypeTrimBlockWhitespaceBlock, ...markdownMathRehypePluginsBlock, ...markdownCodeHighlightRehypePluginsBlock],
-    [],
-  )
-  const renderedViewMarkdown = useMemo(
-    () => (
-      editorSettings.preserveNewlinesInViewMode
-        ? preserveExtraBlankLinesInMarkdown(viewMarkdown)
-        : viewMarkdown
-    ),
-    [editorSettings.preserveNewlinesInViewMode, viewMarkdown],
-  )
+  const markdownRehypePlugins = useRehypePluginsBlock(renderedViewMarkdown)
   const shouldRelaxWhitespacePreservation = useMemo(
     () => /```tikz\b|(^|[^\\])\$\$|(^|[^\\])\$[^$\n]+\$/m.test(renderedViewMarkdown),
     [renderedViewMarkdown],
@@ -72,16 +75,21 @@ export function useMarkdownViewRenderingBlock({
     }
     const linkTarget = classifyMarkdownLinkTargetBlock(href)
     if (linkTarget.kind !== 'vault') return null
-    const resolvedPath = await resolveWikilinkAssetTargetOrch({ currentPath: path, target: linkTarget.path })
+    const resolvedPath = await resolveMarkdownLinkFileOrch({ currentPath: path, path: linkTarget.path })
       ?? (await resolveWikilinkTargetOrch({ currentPath: path, target: linkTarget.path })).path
     return resolvedPath && resolvedPath !== path ? resolvedPath : null
   }, [path])
   const linkPreview = useLinkPreviewBlock(resolveLinkPreviewPath)
   const { show: showLinkPreview, hide: hideLinkPreview } = linkPreview
 
+  // Asked for at the click: a page that hands over a new function, as the Explorer does on a return
+  // visit, would otherwise make new components, and with them the whole note anew.
+  const openLinkedPathRef = useRef(openLinkedPath)
+  openLinkedPathRef.current = openLinkedPath
+
   const markdownComponents = useMemo(() => {
     return {
-      a: ({ href, children, ...props }: MarkdownAnchorProps) => {
+      a: ({ node: _node, href, children, ...props }: MarkdownAnchorProps) => {
         const isWikilink = isThinkingSpaceWikilinkHrefBlock(href)
 
         const onClick = (event: ReactMouseEvent<HTMLAnchorElement>) => {
@@ -109,9 +117,9 @@ export function useMarkdownViewRenderingBlock({
             const openPlace = linkOpenPlaceBlock(event)
             void (async () => {
               try {
-                const resolvedPath = await resolveWikilinkAssetTargetOrch({
+                const resolvedPath = await resolveMarkdownLinkFileOrch({
                   currentPath: path,
-                  target: linkTarget.path,
+                  path: linkTarget.path,
                 }) ?? (await resolveWikilinkTargetOrch({
                   currentPath: path,
                   target: linkTarget.path,
@@ -127,11 +135,11 @@ export function useMarkdownViewRenderingBlock({
                   return
                 }
                 // A view with nowhere to navigate (no open-path handler) keeps the old new-tab behaviour.
-                if (openPlace === 'tab' || !openLinkedPath) {
+                if (openPlace === 'tab' || !openLinkedPathRef.current) {
                   openFileInNewTabOrch(resolvedPath)
                   return
                 }
-                openLinkedPath(resolvedPath)
+                openLinkedPathRef.current(resolvedPath)
               } catch (err) {
                 setNavigationError(err instanceof Error ? err.message : 'Failed to open linked file')
               }
@@ -177,12 +185,12 @@ export function useMarkdownViewRenderingBlock({
                 return
               }
 
-              if (!openLinkedPath) {
+              if (!openLinkedPathRef.current) {
                 setNavigationError('Linked file navigation is unavailable in this view.')
                 return
               }
 
-              openLinkedPath(resolvedPath)
+              openLinkedPathRef.current(resolvedPath)
               setNavigationError(null)
             } catch (err) {
               setNavigationError(err instanceof Error ? err.message : 'Failed to open linked file')
@@ -203,13 +211,15 @@ export function useMarkdownViewRenderingBlock({
           </a>
         )
       },
-      p: ({ children, ...props }: MarkdownParagraphProps) => {
+      p: ({ node, children, ...props }: MarkdownParagraphProps) => {
         const text = extractTextFromNode(children).replace(/\u00a0/g, ' ').trim()
         if (isBlankLineMarkerText(text)) {
           return <div className="ltm-markdown-blank-line" aria-hidden="true" />
         }
-        return <p {...props}>{children}</p>
+        return <p {...props} data-picture={isPictureAloneBlock(node) ? '' : undefined}>{children}</p>
       },
+      table: NoteTableBlock,
+      td: ({ node: _node, style, children, ...props }: ComponentPropsWithoutRef<'td'> & { node?: unknown }) => <td {...props} style={{ ...style, ...dateCellStyleBlock(children) }}>{children}</td>,
       img: ({ src, alt }: MarkdownImageProps) => (
         <MarkdownWikilinkImageBlock
           src={src}
@@ -233,7 +243,7 @@ export function useMarkdownViewRenderingBlock({
     }
   // fenceRenderersVersion: a renderer that loads later redraws the fences
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openLinkedPath, path, fenceRenderersVersion, showLinkPreview, hideLinkPreview])
+  }, [path, fenceRenderersVersion, showLinkPreview, hideLinkPreview])
 
-  return { markdownRemarkPlugins, markdownRehypePlugins, renderedViewMarkdown, shouldRelaxWhitespacePreservation, linkPreview, markdownComponents }
+  return { markdownRemarkPlugins, markdownRehypePlugins, shouldRelaxWhitespacePreservation, linkPreview, markdownComponents }
 }

@@ -1,288 +1,154 @@
-// How the app reaches each AI: the local server, the Claude Code CLI, and the
-// API keys. One row each, with its status; "Edit" opens that one's fields and
-// it saves on its own (no page-wide "Save logins" to forget). Stored on this
-// device only (aiCredentialsOrch).
+// How the app reaches each AI: the local server, the Claude Code CLI, and the API
+// keys. One quiet row each (its mark, one line, a status, an arrow); the row opens
+// the connection's sheet, where its key is typed, tested, replaced or removed.
+// Save tries a key with one small request and keeps it only if that worked; until
+// then the old one stays. The keys are held outside this page (aiCredentialsOrch):
+// it is told which are saved and their last four characters. The ones not set up are
+// folded under "Add an AI", so the list shows what is in use.
 
-import { useEffect, useState, type ReactNode } from 'react'
-import { Loader2 } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import { useTabTaskBlock } from '@/components/lego_blocks/hooks/useTabTaskBlock'
+import { useAiConnectionsBlock, type AiConnectionsBlock as Connections } from '@/components/lego_blocks/hooks/shared/useAiConnectionsBlock'
 import { Button } from '@/components/lego_blocks/units/ui/button'
-import { SETTINGS_CONTROL_CLASS_BLOCK, SettingsRowBlock } from '@/components/lego_blocks/units/SettingsGroupBlock'
-import { cn } from '@/lib/utils'
+import { ConnectionRowBlock, type ConnectionStatusBlock as Status } from '@/components/lego_blocks/units/ConnectionRowBlock'
+import { AzureSheetBlock, ClaudeApiSheetBlock, ClaudeCodeSheetBlock, LocalModelSheetBlock, OpenAiSheetBlock } from '@/components/lego_blocks/integrations/AiConnectionSheetsBlock'
+import { SettingsFoldRowBlock } from '@/components/lego_blocks/units/SettingsRowPartsBlock'
+import { SettingsRowBlock } from '@/components/lego_blocks/units/SettingsGroupBlock'
+import { isElectron } from '@/services/lego_blocks/integrations/fsBlock'
+import { localModelPlaceBlock } from '@/components/lego_blocks/integrations/LocalModelSettingsBlock'
+import { shortAiModelNameBlock, spokenAiModelNameBlock } from '@/services/lego_blocks/units/aiModelNameBlock'
 import type { DiagnosticsSnapshot } from '@/services/orchestrators/intelligenceOrch'
-import {
-  getNativeAiLoginStateOrch,
-  setNativeAzureLoginOrch,
-  setNativeClaudeLoginOrch,
-  setNativeOpenAiLoginOrch,
-  setNativeOpenSourceAiLoginOrch,
-} from '@/services/orchestrators/aiCredentialsOrch'
-import {
-  discoverLocalServersBlock,
-  type DiscoveredLocalServer,
-} from '@/services/lego_blocks/units/intelligence/localServerDiscoveryBlock'
-import { setManualOpenSourceAiCredentialsBlock } from '@/services/lego_blocks/integrations/aiCredentialStoreBlock'
+import { readAiKeysStateOrch, retryMovingAiKeysOrch, type AiKeysStateOrch } from '@/services/orchestrators/aiCredentialsOrch'
 
 type ConnectionIdBlock = 'local' | 'claude-cli' | 'claude-api' | 'openai' | 'azure'
-type StatusBlock = 'ready' | 'unreachable' | 'not set' | 'saved'
 
-function StatusPillBlock({ status }: { status: StatusBlock }) {
-  return (
-    <span
-      className={cn(
-        'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-caption',
-        status === 'ready' || status === 'saved' ? 'bg-success-vivid/10 text-success-strong' : '',
-        status === 'unreachable' ? 'bg-destructive-vivid/10 text-destructive-strong' : '',
-        status === 'not set' ? 'bg-muted text-muted-foreground' : '',
-      )}
-    >
-      <span className={cn('h-1.5 w-1.5 rounded-full', status === 'ready' || status === 'saved' ? 'bg-success-vivid' : status === 'unreachable' ? 'bg-destructive-vivid' : 'bg-muted-foreground/70')} />
-      {status}
-    </span>
-  )
+/** "Key ending …7Qa2", or just that there is one when it is too short to show a part of. */
+const keyLineBlock = (hint: string) => (hint ? `Key ending …${hint}` : 'Key saved')
+
+const UNMOVED_NAMES: Record<AiKeysStateOrch['unmoved']['ids'][number], string> = {
+  claude: 'Claude API', openai: 'OpenAI', azure: 'Azure OpenAI', local: 'Local model', claudeSignIn: 'the Claude sign-in', codexSignIn: 'the Codex sign-in',
 }
 
-function hostOfBlock(url: string): string {
-  try {
-    return new URL(url).host
-  } catch {
-    return url
-  }
-}
-
-/** The configured local port is dead, but a runtime often answers on another known port: offer it. */
-function ElsewhereOnLoopbackBlock({ configured, onUse }: { configured: string; onUse: (baseUrl: string) => void }) {
-  const [found, setFound] = useState<DiscoveredLocalServer[] | null>(null)
-  useEffect(() => {
-    const controller = new AbortController()
-    void discoverLocalServersBlock(controller.signal)
-      .then(servers => setFound(servers.filter(s => s.baseUrl !== configured)))
-      .catch(() => setFound([]))
-    return () => controller.abort()
-  }, [configured])
-  if (found === null) return <p className="text-xs text-muted-foreground">Checking the other local ports…</p>
-  if (found.length === 0) return <p className="text-xs text-muted-foreground">Nothing answers on the known local ports. Start your model server, then Refresh.</p>
-  return (
-    <div className="flex flex-wrap gap-2">
-      {found.map(server => (
-        <Button key={server.baseUrl} size="sm" variant="outline" onClick={() => onUse(server.baseUrl)}>
-          Use {server.runtime} at {hostOfBlock(server.baseUrl)}
-        </Button>
-      ))}
-    </div>
-  )
-}
-
-export default function AiConnectionsBlock({ snapshot, refreshing, onRefresh, onChanged, onMessage }: {
+interface AiConnectionsPropsBlock {
   snapshot: DiagnosticsSnapshot | null
   refreshing: boolean
   onRefresh: () => void
   /** A connection changed: re-read providers and status */
   onChanged: () => Promise<void> | void
-  onMessage: (text: string, isError?: boolean) => void
-}) {
-  const [login, setLogin] = useState(() => getNativeAiLoginStateOrch())
-  const [draft, setDraft] = useState(login)
+}
+
+/** Draws nothing until the keys' holder has said what is saved, so "Not set up" never flashes over a saved key. */
+export default function AiConnectionsBlock(props: AiConnectionsPropsBlock) {
+  const [state, setState] = useState<AiKeysStateOrch | null>(null)
+  const [failed, setFailed] = useState<string | null>(null)
+  const reread = useCallback(async () => {
+    try {
+      setState(await readAiKeysStateOrch())
+      setFailed(null)
+    } catch (error) {
+      setFailed(error instanceof Error ? error.message : 'The saved keys could not be read.')
+    }
+  }, [])
+  useEffect(() => { void reread() }, [reread])
+  const again = useTabTaskBlock(reread)
+  if (failed) {
+    return <SettingsRowBlock label="The saved AI keys could not be read" description={failed} inline control={<Button type="button" variant="outline" busy={again.busy} onClick={() => { void again.run() }}>Try again</Button>} />
+  }
+  return state && <AiConnectionRowsBlock {...props} state={state} reread={reread} />
+}
+
+/**
+ * One entry per AI; the ones with nothing saved wait under "Add an AI". Claude Code is the
+ * Mac's own sign-in, so it is listed only there, and only once it has been looked for.
+ */
+function connectionRowsOf({ keys, local, localModel, statuses }: Connections, cli: DiagnosticsSnapshot['providers'][number] | null) {
+  return [
+    ...(isElectron() && cli ? [{
+      id: 'claude-cli' as const,
+      mark: 'claudeCode' as const,
+      name: 'Claude Code',
+      set: cli.available || cli.configured,
+      line: cli.available ? `Signed in with your plan${cli.defaultModel ? ` · ${shortAiModelNameBlock(cli.defaultModel)}` : ''}` : (cli.reason ?? 'Uses the Claude Code signed in on this Mac.'),
+      status: (cli.available ? 'connected' : cli.configured ? 'not-answering' : 'not-set') as Status,
+      add: 'Set up',
+    }] : []),
+    {
+      id: 'local' as const,
+      mark: 'server' as const,
+      name: 'Local model',
+      set: keys.local.saved,
+      line: keys.local.saved
+        ? [localModel && spokenAiModelNameBlock(localModel), localModelPlaceBlock(local)].filter(Boolean).join(' · ')
+        : `LM Studio, MLX or any server that speaks OpenAI’s format.`,
+      status: statuses.local,
+      add: 'Add',
+    },
+    {
+      id: 'claude-api' as const,
+      mark: 'claude' as const,
+      name: 'Claude API',
+      set: keys.claude.saved,
+      line: keys.claude.saved ? keyLineBlock(keys.claude.hint) : 'A key from console.anthropic.com, paid per use.',
+      status: statuses['claude-api'],
+      add: 'Add key',
+    },
+    {
+      id: 'openai' as const,
+      mark: 'openai' as const,
+      name: 'OpenAI',
+      set: keys.openai.saved,
+      line: keys.openai.saved ? keyLineBlock(keys.openai.hint) : 'A key from platform.openai.com, paid per use.',
+      status: statuses.openai,
+      add: 'Add key',
+    },
+    {
+      id: 'azure' as const,
+      mark: 'azure' as const,
+      name: 'Azure OpenAI',
+      set: keys.azure.saved,
+      line: keys.azure.saved ? `${keyLineBlock(keys.azure.hint)}${keys.azure.deployment ? ` · ${keys.azure.deployment}` : ''}` : 'A key, endpoint and deployment from Azure.',
+      status: statuses.azure,
+      add: 'Add key',
+    },
+  ]
+}
+
+function AiConnectionRowsBlock({ state, reread: rereadKeys, snapshot, refreshing, onRefresh, onChanged }: AiConnectionsPropsBlock & { state: AiKeysStateOrch; reread: () => Promise<void> }) {
+  const { keys, unmoved } = state
   const [open, setOpen] = useState<ConnectionIdBlock | null>(null)
-  const [detecting, setDetecting] = useState(false)
-  const [discovered, setDiscovered] = useState<DiscoveredLocalServer[]>([])
-
-  const status = (id: 'openai-compat' | 'anthropic' | 'claude-cli') => snapshot?.providers.find(p => p.id === id)
-  const local = status('openai-compat')
-  const cli = status('claude-cli')
-  const claudeApi = status('anthropic')
-
-  const toggle = (id: ConnectionIdBlock) => {
-    setDraft(login)
-    setOpen(prev => (prev === id ? null : id))
-  }
-  const saved = async (text: string) => {
-    const next = getNativeAiLoginStateOrch()
-    setLogin(next)
-    setDraft(next)
-    setOpen(null)
-    await onChanged()
-    onMessage(text)
-  }
-  const field = (key: keyof typeof draft, placeholder: string, opts: { secret?: boolean; label: string }) => (
-    <input
-      value={draft[key]}
-      onChange={(event) => setDraft(prev => ({ ...prev, [key]: event.target.value }))}
-      type={opts.secret ? 'password' : 'text'}
-      aria-label={opts.label}
-      placeholder={placeholder}
-      className={cn(SETTINGS_CONTROL_CLASS_BLOCK, 'w-full')}
-    />
+  const connections = useAiConnectionsBlock({ state, rereadKeys, snapshot, onChanged })
+  const { device, reread } = connections
+  const cli = snapshot?.providers.find(p => p.id === 'claude-cli') ?? null
+  const again = useTabTaskBlock((first?: () => Promise<unknown>) => Promise.resolve(first?.()).then(reread))
+  const rows = connectionRowsOf(connections, cli)
+  const rowOf = (row: (typeof rows)[number]) => (
+    <ConnectionRowBlock key={row.id} mark={row.mark} name={row.name} line={row.line} status={row.status} addLabel={row.add} onOpen={() => setOpen(row.id)} />
   )
-  const editButton = (id: ConnectionIdBlock, configured: boolean) => (
-    <Button size="sm" variant="outline" onClick={() => toggle(id)}>
-      {open === id ? 'Close' : configured ? 'Edit' : 'Add'}
-    </Button>
-  )
-  // Save shows once something was changed; Remove only for what is saved
-  const dirty = (JSON.stringify(draft) !== JSON.stringify(login))
-  const saveRow = (onSave: () => void, onRemove: (() => void) | null) => (
-    <div className="flex flex-wrap gap-2">
-      {dirty && <Button size="sm" onClick={onSave}>Save</Button>}
-      {onRemove && <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive" onClick={onRemove}>Remove</Button>}
-    </div>
-  )
-  // The header keeps its status and buttons; an open connection's fields sit underneath
-  const row = (id: ConnectionIdBlock, label: string, description: ReactNode, control: ReactNode, editor?: ReactNode) => (
-    <div key={id}>
-      <SettingsRowBlock label={label} description={description} control={control} />
-      {open === id && editor && <div className="space-y-3 border-t border-border/40 bg-muted/20 px-3.5 py-3.5">{editor}</div>}
-    </div>
-  )
-
-  const localStatus: StatusBlock = local?.available ? 'ready' : local?.configured ? 'unreachable' : 'not set'
-  const localModel = local?.defaultModel ?? login.openSourceAiModel
+  const unset = rows.filter(row => !row.set)
 
   return (
     <>
-      {row(
-        'local',
-        'Local model server',
-        login.openSourceAiBaseUrl
-          ? <>{hostOfBlock(login.openSourceAiBaseUrl)}{localModel ? ` · ${localModel}` : ''}{local?.reason && !local.available ? <span className="block text-destructive">{local.reason}</span> : null}</>
-          : 'LM Studio, MLX or any OpenAI-compatible server on this Mac.',
-        <span className="flex items-center gap-2">
-          <StatusPillBlock status={localStatus} />
-          <Button size="sm" variant="ghost" disabled={refreshing} onClick={onRefresh}>{refreshing ? 'Checking…' : 'Refresh'}</Button>
-          {editButton('local', Boolean(login.openSourceAiBaseUrl))}
-        </span>,
-        <>
-          {localStatus === 'unreachable' && (
-            <ElsewhereOnLoopbackBlock
-              configured={login.openSourceAiBaseUrl}
-              onUse={(baseUrl) => {
-                // Base URL only: an empty model id means "auto-detect", and a pinned one stays as chosen
-                setManualOpenSourceAiCredentialsBlock({ baseUrl })
-                void saved(`Local model server moved to ${hostOfBlock(baseUrl)}.`)
-              }}
-            />
-          )}
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={detecting}
-              onClick={() => {
-                setDetecting(true)
-                void discoverLocalServersBlock()
-                  .then((found) => {
-                    setDiscovered(found)
-                    onMessage(found.length === 0 ? 'No local servers on the usual ports. Enter the address by hand.' : `Found ${found.length} local server${found.length === 1 ? '' : 's'}: pick one to fill in.`)
-                  })
-                  .catch(() => onMessage('Could not scan for local servers.', true))
-                  .finally(() => setDetecting(false))
-              }}
-            >
-              {detecting ? <span className="inline-flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" />Scanning…</span> : 'Detect local servers'}
-            </Button>
-            {discovered.map(server => (
-              <button
-                key={server.baseUrl}
-                type="button"
-                className="rounded-md border border-border/70 px-2 py-1 text-xs hover:bg-muted"
-                onClick={() => setDraft(prev => ({ ...prev, openSourceAiBaseUrl: server.baseUrl, openSourceAiModel: server.models[0] ?? '' }))}
-              >
-                <span className="font-medium">{server.runtime}</span>
-                <span className="ml-1 opacity-70">{hostOfBlock(server.baseUrl)}{server.models[0] ? ` · ${server.models[0]}` : ''}</span>
-              </button>
-            ))}
-          </div>
-          <div className="grid gap-2 md:grid-cols-3">
-            {field('openSourceAiBaseUrl', 'http://127.0.0.1:1234/v1', { label: 'Local server address' })}
-            {field('openSourceAiApiKey', 'API key (optional)', { secret: true, label: 'Local server API key' })}
-            {field('openSourceAiModel', 'Model id (blank: auto-detect)', { label: 'Local model id' })}
-          </div>
-          {local && Object.keys(local.details).length > 0 && (
-            <details className="text-xs">
-              <summary className="cursor-pointer text-muted-foreground">Detected capabilities</summary>
-              <pre className="mt-1 overflow-x-auto whitespace-pre-wrap text-micro text-muted-foreground">{JSON.stringify(local.details, null, 2)}</pre>
-            </details>
-          )}
-          {saveRow(
-            () => {
-              setNativeOpenSourceAiLoginOrch({ baseUrl: draft.openSourceAiBaseUrl, apiKey: draft.openSourceAiApiKey, model: draft.openSourceAiModel })
-              void saved('Local model server saved.')
-            },
-            login.openSourceAiBaseUrl ? () => {
-              setNativeOpenSourceAiLoginOrch({ baseUrl: '', apiKey: '', model: '' })
-              void saved('Local model server removed.')
-            } : null,
-          )}
-        </>,
+      {keys.problem && <SettingsRowBlock label="The saved AI keys could not be read" description={keys.problem} inline control={<Button type="button" variant="outline" busy={again.busy} onClick={() => { void again.run() }}>Try again</Button>} />}
+      {unmoved.ids.length > 0 && (
+        <SettingsRowBlock
+          label="Some AI keys are not protected yet"
+          description={`${unmoved.ids.map(id => UNMOVED_NAMES[id]).join(', ')}: still in the app’s own storage on ${device}, because the move to its Keychain did not work. ${unmoved.why ?? ''}`}
+          inline
+          control={<Button type="button" variant="outline" busy={again.busy} onClick={() => { void again.run(retryMovingAiKeysOrch) }}>Try again</Button>}
+        />
+      )}
+      {rows.filter(row => row.set).map(rowOf)}
+      {unset.length > 0 && (
+        <SettingsFoldRowBlock label="Add an AI" description={unset.map(row => row.name).join(', ')} defaultOpen={rows.every(row => !row.set)}>
+          {unset.map(rowOf)}
+        </SettingsFoldRowBlock>
       )}
 
-      {row(
-        'claude-cli',
-        'Claude Code CLI',
-        cli?.available ? `Your Claude subscription, through the CLI on this Mac${cli.defaultModel ? ` · ${cli.defaultModel}` : ''}.` : (cli?.reason ?? 'Uses the Claude Code CLI signed in on this Mac.'),
-        <StatusPillBlock status={cli?.available ? 'ready' : cli?.configured ? 'unreachable' : 'not set'} />,
-      )}
-
-      {row(
-        'claude-api',
-        'Claude API',
-        login.claudeApiKey ? 'API key saved on this device.' : 'An Anthropic API key, billed per use.',
-        <span className="flex items-center gap-2">
-          <StatusPillBlock status={claudeApi?.available ? 'ready' : login.claudeApiKey ? 'saved' : 'not set'} />
-          {editButton('claude-api', Boolean(login.claudeApiKey))}
-        </span>,
-        <>
-          {field('claudeApiKey', 'sk-ant-…', { secret: true, label: 'Claude API key' })}
-          {saveRow(
-            () => { setNativeClaudeLoginOrch(draft.claudeApiKey); void saved('Claude API key saved.') },
-            login.claudeApiKey ? () => { setNativeClaudeLoginOrch(''); void saved('Claude API key removed.') } : null,
-          )}
-        </>,
-      )}
-
-      {row(
-        'openai',
-        'OpenAI (Codex)',
-        login.openAiApiKey ? 'API key saved on this device.' : 'An OpenAI API key.',
-        <span className="flex items-center gap-2">
-          <StatusPillBlock status={login.openAiApiKey ? 'saved' : 'not set'} />
-          {editButton('openai', Boolean(login.openAiApiKey))}
-        </span>,
-        <>
-          {field('openAiApiKey', 'sk-…', { secret: true, label: 'OpenAI API key' })}
-          {saveRow(
-            () => { setNativeOpenAiLoginOrch(draft.openAiApiKey); void saved('OpenAI API key saved.') },
-            login.openAiApiKey ? () => { setNativeOpenAiLoginOrch(''); void saved('OpenAI API key removed.') } : null,
-          )}
-        </>,
-      )}
-
-      {row(
-        'azure',
-        'Azure OpenAI',
-        login.azureApiKey ? `Saved${login.azureDeployment ? ` · ${login.azureDeployment}` : ''}.` : 'A key, endpoint and deployment from Azure.',
-        <span className="flex items-center gap-2">
-          <StatusPillBlock status={login.azureApiKey ? 'saved' : 'not set'} />
-          {editButton('azure', Boolean(login.azureApiKey))}
-        </span>,
-        <>
-          {field('azureApiKey', 'Azure API key', { secret: true, label: 'Azure OpenAI API key' })}
-          <div className="grid gap-2 md:grid-cols-3">
-            {field('azureEndpoint', 'Endpoint', { label: 'Azure endpoint' })}
-            {field('azureDeployment', 'Deployment', { label: 'Azure deployment' })}
-            {field('azureApiVersion', 'API version', { label: 'Azure API version' })}
-          </div>
-          {saveRow(
-            () => {
-              setNativeAzureLoginOrch({ apiKey: draft.azureApiKey, endpoint: draft.azureEndpoint, deployment: draft.azureDeployment, apiVersion: draft.azureApiVersion })
-              void saved('Azure OpenAI saved.')
-            },
-            login.azureApiKey ? () => {
-              setNativeAzureLoginOrch({ apiKey: '', endpoint: '', deployment: '', apiVersion: '' })
-              void saved('Azure OpenAI removed.')
-            } : null,
-          )}
-        </>,
-      )}
+      {open === 'local' && <LocalModelSheetBlock connections={connections} onClose={() => setOpen(null)} />}
+      {open === 'claude-cli' && <ClaudeCodeSheetBlock cli={cli} refreshing={refreshing} onRefresh={onRefresh} onClose={() => setOpen(null)} />}
+      {open === 'claude-api' && <ClaudeApiSheetBlock connections={connections} onClose={() => setOpen(null)} />}
+      {open === 'openai' && <OpenAiSheetBlock connections={connections} onClose={() => setOpen(null)} />}
+      {open === 'azure' && <AzureSheetBlock connections={connections} onClose={() => setOpen(null)} />}
     </>
   )
 }

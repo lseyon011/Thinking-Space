@@ -1,7 +1,7 @@
 import { getVaultFS } from '@/services/lego_blocks/integrations/fsBlock'
 import { loadAiActivity } from '@/services/lego_blocks/integrations/aiActivityCacheBlock'
 import { readClaudeUsageLogTextBlock } from '@/services/lego_blocks/integrations/aiUsageLogBlock'
-import { sessionIdOf } from '@/services/lego_blocks/units/nativeAiSessionParserBlock'
+import { baseSessionIdBlock, sessionIdOf } from '@/services/lego_blocks/units/nativeAiSessionParserBlock'
 import type { ParsedSession } from '@/services/lego_blocks/units/aiActivityParserBlock'
 import {
   buildLimitLedgerBlock,
@@ -31,11 +31,7 @@ import type { PlanUsageMoveBlock } from '@/services/lego_blocks/units/aiPlanUsag
  * filter (DERIVATION.md — canonical derivation belongs in services).
  */
 
-/** A window's own id is `<session>` or `<session>::<anchor>`; limits are
- *  reported under the session. */
-export function baseSessionIdBlock(session: ParsedSession): string {
-  return sessionIdOf(session).split('::', 1)[0].toLowerCase()
-}
+export { baseSessionIdBlock }
 
 interface LimitDerivationBlock {
   shares: Map<string, SessionLimitShareBlock>
@@ -116,8 +112,10 @@ export function deriveLimitLedgersBlock(
  * measures of cost, and one curve built from both would step between them.
  *
  * The samples carry no meter value, so they make a session a spender and
- * never a reading. A session's windows are chained into one rising curve, each
- * starting where the last ended.
+ * never a reading. A session's windows become one curve, added up in order of
+ * time: a sitting's spend holds its subagents', which can go on after the next
+ * sitting began. (Put end to end, that curve fell, and the ledger reads a fall
+ * as a new count from zero: the spend was counted twice.)
  */
 function claudeTranscriptSpendSamplesBlock(
   windows: ParsedSession[],
@@ -134,29 +132,20 @@ function claudeTranscriptSpendSamplesBlock(
   }
   const out: LimitSampleBlock[] = []
   for (const [sid, list] of bySid) {
-    list.sort((a, b) => Date.parse(a.startedIso) - Date.parse(b.startedIso))
-    let offset = 0
-    for (const w of list) {
-      const series = w.spendSeries ?? []
-      for (const [t, cum] of series) {
-        out.push({
-          t,
-          sid,
-          session: null,
-          sessionResetsAt: null,
-          weekly: null,
-          weeklyResetsAt: null,
-          spend: offset + cum,
-          model: w.model ?? null,
-        })
-      }
-      if (series.length > 0) offset += series[series.length - 1][1]
+    const steps = list
+      .flatMap((w) => (w.spendSeries ?? []).map(([t, cum], i, series) => ({ t, usd: cum - (series[i - 1]?.[1] ?? 0), model: w.model ?? null })))
+      .sort((a, b) => a.t - b.t)
+    let spend = 0
+    for (const { t, usd, model } of steps) {
+      spend += usd
+      out.push({ t, sid, session: null, sessionResetsAt: null, weekly: null, weeklyResetsAt: null, spend, model })
     }
   }
   return out
 }
 
-let memo: { sessions: ParsedSession[]; logLength: number; derived: LimitDerivationBlock } | null = null
+/** By the sessions it was worked out from, so that it goes, and lets them go, when a newer load takes their place. */
+const memo = new WeakMap<ParsedSession[], { logLength: number; derived: LimitDerivationBlock }>()
 let inflight: Promise<LimitDerivationBlock> | null = null
 
 /**
@@ -172,9 +161,10 @@ async function loadLimitLedgersBlock(): Promise<LimitDerivationBlock> {
       loadAiActivity(fs),
       readClaudeUsageLogTextBlock(fs),
     ])
-    if (memo && memo.sessions === sessions && memo.logLength === logText.length) return memo.derived
+    const known = memo.get(sessions)
+    if (known?.logLength === logText.length) return known.derived
     const derived = deriveLimitLedgersBlock(sessions, logText)
-    memo = { sessions, logLength: logText.length, derived }
+    memo.set(sessions, { logLength: logText.length, derived })
     return derived
   })()
   try {

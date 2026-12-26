@@ -1,12 +1,10 @@
+import type { TagColorVariantBlock } from '@/services/lego_blocks/units/tagBlock'
 import { cn } from '@/lib/utils'
-import {
-  tagColorClassBlock,
-  tagColorStyleBlock,
-  type TagColorVariantBlock,
-} from '@/services/lego_blocks/units/tagBlock'
+import TagLabelBlock from '@/components/lego_blocks/units/TagLabelBlock'
 
 interface TagChipListBlockProps {
   tags: string[]
+  /** No longer changes anything: a tag looks the same everywhere. */
   variant?: TagColorVariantBlock
   getTagColor?: (tag: string) => string | undefined
   className?: string
@@ -20,7 +18,6 @@ interface TagChipListBlockProps {
 
 export default function TagChipListBlock({
   tags,
-  variant = 'solid',
   getTagColor,
   className,
   chipClassName,
@@ -32,34 +29,17 @@ export default function TagChipListBlock({
 }: TagChipListBlockProps) {
   if (tags.length === 0) {
     return emptyMessage ? (
-      <span className={cn('text-xs text-muted-foreground', emptyClassName)}>{emptyMessage}</span>
+      <span className={cn('text-label leading-4 text-muted-foreground', emptyClassName)}>{emptyMessage}</span>
     ) : null
   }
 
   return (
-    <div className={cn('flex flex-wrap gap-1', className)}>
+    <div className={cn('flex flex-wrap items-center gap-1', className)}>
       {tags.map(tag => (
-        <span
-          key={`${keyPrefix}-${tag}`}
-          className={cn(
-            'rounded-full border px-1.5 py-0.5 text-micro leading-none',
-            tagColorClassBlock(tag, variant),
-            chipClassName,
-          )}
-          style={tagColorStyleBlock(tag, variant, getTagColor?.(tag))}
-        >
-          {tag}
-        </span>
+        <TagLabelBlock key={`${keyPrefix}-${tag}`} tag={tag} color={getTagColor?.(tag)} className={chipClassName} />
       ))}
       {overflowCount > 0 && (
-        <span
-          className={cn(
-            'rounded-full border border-border/70 bg-muted/20 px-1.5 py-0.5 text-micro leading-none text-muted-foreground',
-            overflowChipClassName,
-          )}
-        >
-          +{overflowCount}
-        </span>
+        <span className={cn('text-caption tabular-nums text-muted-foreground', overflowChipClassName)}>+{overflowCount}</span>
       )}
     </div>
   )

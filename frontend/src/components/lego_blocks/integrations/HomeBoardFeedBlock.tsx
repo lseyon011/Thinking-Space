@@ -1,20 +1,19 @@
-import { ArrowUp } from 'lucide-react'
+import { grownSizeBlock } from '@/services/lego_blocks/units/systemTextSizeBlock'
+import WidgetCardBlock from '@/components/lego_blocks/units/WidgetCardBlock'
+import { widgetBlock } from '@/components/lego_blocks/units/widgetsBlock'
 import HomeTileBlock, { HomeTileFigureBlock, HOME_TILE_SHADOW_BLOCK } from '@/components/lego_blocks/units/HomeTileBlock'
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import {
-  addBoardInboxNoteBlock,
-  readBoardInboxBlock,
-  type BoardInboxNoteBlock,
-} from '@/services/lego_blocks/integrations/boardInboxBlock'
+import { useEffect, useMemo, useState } from 'react'
+import { useBoardFeedBlock } from '@/components/lego_blocks/hooks/shared/useBoardFeedBlock'
+import { StateLineBlock } from '@/components/lego_blocks/units/ui/StateBlock'
 import { DEFAULT_POST_IT_COLOR } from '@/components/lego_blocks/units/postItPaletteBlock'
-import InlineEditorBlock, { preloadInlineEditorBlock } from '@/components/lego_blocks/units/ui/InlineEditorBlock'
+import { preloadInlineEditorBlock } from '@/components/lego_blocks/units/ui/InlineEditorBlock'
+import { ComposerBlock } from '@/components/lego_blocks/units/ui/ComposerBlock'
 import { useNavigate } from 'react-router-dom'
-import { homeCanvasStorage } from '@/services/lego_blocks/integrations/homeCanvasStorageBlock'
-import { POST_IT_PALETTE } from '@/components/lego_blocks/units/postItPaletteBlock'
+import { postItLookBlock } from '@/components/lego_blocks/units/postItPaletteBlock'
 import type {
   CanvasTile,
   CanvasPostItTile,
-  CanvasNoteTile,
+  CanvasNoteTile, CanvasWidgetTile,
 } from '@/components/lego_blocks/hooks/shared/useCanvasTilesBlock'
 import {
   useCanvasThemeBlock,
@@ -33,6 +32,8 @@ import {
 
 // Collapsed post-its clip to this height with a fade; tapping expands to full.
 const COLLAPSED_MAX_HEIGHT = 220
+
+const FAILED_WORDS = 'The board could not be read just now.'
 
 // Newest first by last edit, falling back to creation, then to id so the order
 // is stable for legacy tiles that predate both timestamps.
@@ -96,6 +97,7 @@ function useBoardColumnCountBlock(): number {
 // heights would need measurement; this only has to keep the columns from
 // ending at wildly different depths.
 function estimateTileWeight(tile: CanvasTile): number {
+  if (tile.type === 'widget') return Math.min(tile.h, 380)
   if (tile.type !== 'post-it') return 90
   return Math.min(cleanPostItText(tile.text).length, 620) + 60
 }
@@ -110,7 +112,7 @@ function postItFontSizePx(tile: CanvasPostItTile): number {
 }
 
 function PostItCard({ tile, theme }: { tile: CanvasPostItTile; theme: CanvasThemeTokens }) {
-  const palette = POST_IT_PALETTE[tile.color] ?? POST_IT_PALETTE.yellow
+  const palette = postItLookBlock(tile.color)
   const [expanded, setExpanded] = useState(false)
   const text = cleanPostItText(tile.text)
   // Rough heuristic for "is this tall enough to clip" — avoids a fade on short
@@ -132,12 +134,12 @@ function PostItCard({ tile, theme }: { tile: CanvasPostItTile; theme: CanvasThem
         borderRadius: 12,
         padding: '22px 16px 16px',
         background: theme.tileBg,
-        color: tile.textColor ? POST_IT_PALETTE[tile.textColor].cornerMark : theme.tileText,
+        color: tile.textColor ? postItLookBlock(tile.textColor).cornerMark : theme.tileText,
         border: `1px solid ${theme.tileBorder}`,
         boxShadow: theme.tileShadow,
         whiteSpace: 'pre-wrap',
         wordBreak: 'break-word',
-        fontSize: postItFontSizePx(tile),
+        fontSize: grownSizeBlock(postItFontSizePx(tile)),
         lineHeight: 1.5,
         maxHeight: !expanded && clampable ? COLLAPSED_MAX_HEIGHT : undefined,
         overflow: 'hidden',
@@ -193,14 +195,24 @@ function NoteCard({ tile, theme }: { tile: CanvasNoteTile; theme: CanvasThemeTok
         border: `1px solid ${theme.tileBorder}`,
         boxShadow: theme.tileShadow,
         color: theme.tileText,
-        cursor: 'pointer',
+        cursor: 'default',
       }}
     >
       <span aria-hidden style={{ fontSize: 15, opacity: 0.7 }}>📄</span>
-      <span style={{ fontSize: 14, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+      <span className="truncate" style={{ fontSize: grownSizeBlock(14), fontWeight: 500 }}>
         {noteTitle(tile.filePath)}
       </span>
     </button>
+  )
+}
+
+/** A widget at the height it has on the canvas, within what a column of cards can take. */
+function WidgetTile({ tile, theme }: { tile: CanvasWidgetTile; theme: CanvasThemeTokens }) {
+  const height = widgetBlock(tile.widgetId) ? Math.min(tile.h, 380) : 64
+  return (
+    <div style={{ height, borderRadius: 12, overflow: 'hidden', background: theme.tileBg, border: `1px solid ${theme.tileBorder}`, boxShadow: theme.tileShadow }}>
+      <WidgetCardBlock widgetId={tile.widgetId} name={tile.name} width={tile.w} height={height} isSeen isDark={theme.isDark} />
+    </div>
   )
 }
 
@@ -214,28 +226,10 @@ interface HomeBoardFeedBlockProps {
 }
 
 export default function HomeBoardFeedBlock({ surface = 'feed', onOpen }: HomeBoardFeedBlockProps = {}) {
-  const theme = useCanvasThemeBlock()
+  // Its own page is one of the app's pages, light by day and dark at night as they are; on Home it stands in the scene.
+  const theme = useCanvasThemeBlock({ followPhase: surface !== 'page' })
   const columnCount = useBoardColumnCountBlock()
-  const [tiles, setTiles] = useState<CanvasTile[] | null>(null)
-  // Notes jotted on this phone that the desktop board has not pulled in yet
-  // (see boardInboxBlock). Shown alongside the board so a note appears the
-  // moment it is written.
-  const [inboxNotes, setInboxNotes] = useState<BoardInboxNoteBlock[]>([])
-
-  useEffect(() => {
-    let cancelled = false
-    homeCanvasStorage
-      .read()
-      .then(loaded => { if (!cancelled) setTiles(loaded ?? []) })
-      .catch(() => { if (!cancelled) setTiles([]) })
-    void readBoardInboxBlock().then(notes => { if (!cancelled) setInboxNotes(notes) })
-    return () => { cancelled = true }
-  }, [])
-
-  const addNote = useCallback(async (text: string) => {
-    const note = await addBoardInboxNoteBlock(text)
-    setInboxNotes(prev => [...prev, note])
-  }, [])
+  const { tiles, inboxNotes, failed, addNote } = useBoardFeedBlock()
 
   const feed = useMemo(() => {
     if (!tiles) return []
@@ -257,13 +251,14 @@ export default function HomeBoardFeedBlock({ surface = 'feed', onOpen }: HomeBoa
     return [...tiles, ...waiting]
       // Onboarding seeds (canvas gesture hints) and empty post-its are noise in
       // a feed; web-widgets are desktop-only webview regions.
-      .filter(t => !t.id.startsWith('seed-'))
+      .filter(t => t.type === 'widget' || !t.id.startsWith('seed-'))
       .filter(t => {
         if (t.type === 'post-it') return t.text.trim().length > 0
-        return t.type === 'note'
+        // The small tile counts notes; a widget is live and has its place on the page.
+        return t.type === 'note' || (t.type === 'widget' && surface !== 'tile')
       })
       .sort((a, b) => tileOrder(b) - tileOrder(a))
-  }, [tiles, inboxNotes])
+  }, [tiles, inboxNotes, surface])
 
   // Shortest-column-first, which is what CSS multi-column was doing for us.
   // Reading order goes down each column rather than across rows; the feed is
@@ -285,7 +280,7 @@ export default function HomeBoardFeedBlock({ surface = 'feed', onOpen }: HomeBoa
   if (!tiles) return null
   // The board's own column on desktop Home has nothing to show. The phone's
   // tile and page still render: they are where a note gets jotted.
-  if (feed.length === 0 && surface === 'feed') return null
+  if (feed.length === 0 && surface === 'feed' && !failed) return null
 
   if (surface === 'tile' && feed.length === 0) {
     return (
@@ -300,7 +295,7 @@ export default function HomeBoardFeedBlock({ surface = 'feed', onOpen }: HomeBoa
         }}
       >
         <HomeTileBlock label="Board" onOpen={onOpen ?? (() => {})}>
-          <HomeTileFigureBlock figure="Jot" line="A quick thought" />
+          <HomeTileFigureBlock figure="Jot" line={failed ? FAILED_WORDS : 'A quick thought'} />
         </HomeTileBlock>
       </div>
     )
@@ -340,7 +335,7 @@ export default function HomeBoardFeedBlock({ surface = 'feed', onOpen }: HomeBoa
                   style={{
                     background:
                       t.type === 'post-it'
-                        ? (POST_IT_PALETTE[(t as CanvasPostItTile).color] ?? POST_IT_PALETTE.yellow).cornerMark
+                        ? postItLookBlock((t as CanvasPostItTile).color).cornerMark
                         : 'rgba(148,163,184,0.5)',
                   }}
                 />
@@ -370,7 +365,7 @@ export default function HomeBoardFeedBlock({ surface = 'feed', onOpen }: HomeBoa
       {surface !== 'page' && (
       <h2
         style={{
-          fontSize: 12,
+          fontSize: grownSizeBlock(12, 'small'),
           letterSpacing: '0.18em',
           textTransform: 'uppercase',
           color: theme.anchorEyebrow,
@@ -380,6 +375,7 @@ export default function HomeBoardFeedBlock({ surface = 'feed', onOpen }: HomeBoa
         Board
       </h2>
       )}
+      {failed && <StateLineBlock kind="failed">{FAILED_WORDS}</StateLineBlock>}
       {/* Masonry: post-its keep their natural height, notes stay compact, and
           the columns pack tightly instead of one wall-wide card per row. Flex
           columns, not CSS `columns-*` — see BOARD_COLUMN_BREAKPOINTS. */}
@@ -389,6 +385,8 @@ export default function HomeBoardFeedBlock({ surface = 'feed', onOpen }: HomeBoa
             {column.map(tile => (
               tile.type === 'post-it' ? (
                 <PostItCard key={tile.id} tile={tile} theme={theme} />
+              ) : tile.type === 'widget' ? (
+                <WidgetTile key={tile.id} tile={tile} theme={theme} />
               ) : (
                 <NoteCard key={tile.id} tile={tile as CanvasNoteTile} theme={theme} />
               )
@@ -404,19 +402,16 @@ export default function HomeBoardFeedBlock({ surface = 'feed', onOpen }: HomeBoa
  *  in the board inbox; the desktop board places it where you are looking the
  *  next time it is open.
  *
- *  Drawn as one of the cards below it (same surface, same corner mark) rather
- *  than a yellow slab: the first version was louder than the notes it sits
- *  over, a third of the screen tall before anything was typed, and its
- *  disabled button went muddy on the yellow. One line that grows; the send
- *  arrow appears only once there is something to send. */
+ *  The shared composer on the cards' own surface, not a yellow slab: the first
+ *  version was louder than the notes it sits over, a third of the screen tall
+ *  before anything was typed, and its disabled button went muddy on the
+ *  yellow. One line that grows; Return or the arrow adds it, ⇧Return is a new line. */
 function BoardQuickCaptureBlock({ theme, onAdd }: { theme: CanvasThemeTokens; onAdd: (text: string) => Promise<void> }) {
   const [text, setText] = useState('')
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
   useEffect(() => { preloadInlineEditorBlock() }, [])
   const trimmed = text.trim()
-  const palette = POST_IT_PALETTE[DEFAULT_POST_IT_COLOR]
-
   const submit = async () => {
     if (!trimmed || saving) return
     setSaving(true)
@@ -432,50 +427,24 @@ function BoardQuickCaptureBlock({ theme, onAdd }: { theme: CanvasThemeTokens; on
     }
   }
 
+  // The shared composer, in the board's card colours: the card's shadow sits on
+  // a wrapper so the composer's own focus ring is not overridden by it.
   return (
-    <div className="mb-3">
-      <div
-        className="relative flex items-end gap-2"
-        style={{
-          borderRadius: 12,
-          padding: '20px 10px 10px 16px',
-          background: theme.tileBg,
-          border: `1px solid ${theme.tileBorder}`,
-          boxShadow: theme.tileShadow,
-          color: theme.tileText,
-        }}
-      >
-        <span
-          aria-hidden
-          className="absolute left-2 top-2 h-2 w-2 rounded-[2px]"
-          style={{ background: palette.cornerMark, opacity: 0.85 }}
-        />
-        {/* 16px: anything smaller and iOS zooms the page in on focus. Grows
-            with its content, up to 40vh, then scrolls. */}
-        <div className="min-h-[24px] min-w-0 flex-1 overflow-y-auto pb-1 text-lead leading-6" style={{ maxHeight: '40vh' }}>
-          <InlineEditorBlock
-            value={text}
-            onChange={setText}
-            multiline
-            submitOn="mod-enter"
-            placeholder="Jot a thought…"
-            ariaLabel="Jot a thought"
-          />
-        </div>
-        {trimmed && (
-          <button
-            type="button"
-            onClick={() => void submit()}
-            disabled={saving}
-            aria-label="Add to board"
-            className="ltm-touch-target flex h-8 w-8 shrink-0 items-center justify-center rounded-full disabled:opacity-50"
-            style={{ background: palette.cornerMark, color: '#fff' }}
-          >
-            <ArrowUp className="h-4 w-4" strokeWidth={2.5} />
-          </button>
-        )}
-      </div>
-      {failed && <p className="mt-1.5 px-1 text-label text-destructive">Couldn't save — try again</p>}
+    <div className="mb-3 rounded-[12px]" style={{ boxShadow: theme.tileShadow }}>
+      <ComposerBlock
+        value={text}
+        onChange={setText}
+        onSend={() => void submit()}
+        busy={saving}
+        rows={1}
+        sendOn="enter"
+        maxHeight={320}
+        textSize="reading"
+        placeholder="Jot a thought…"
+        ariaLabel="Jot a thought"
+        status={failed ? <span className="text-destructive">Couldn't save. Try again.</span> : undefined}
+        style={{ borderRadius: 12, background: theme.tileBg, color: theme.tileText }}
+      />
     </div>
   )
 }

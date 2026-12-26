@@ -42,11 +42,34 @@ describe('the workspace sidebar', () => {
   })
 })
 
+describe('a section with nothing in it yet', () => {
+  const nothing = { id: 'things', label: 'Dates', trailing: '0', groups: [{ id: 'g', label: 'Coming up', items: [] }] }
+
+  it.each([false, true])('leaves no heading over nothing, or says what is missing (phone: %s)', (phoneListMode) => {
+    const views = { id: 'views', label: 'Views', items: [item('Songs')] }
+    const { rerender } = render(<WorkspaceSidebarBlock title="Band" phoneListMode={phoneListMode} sections={[views, nothing]} />)
+    expect(screen.getByText('Songs')).toBeTruthy()
+    expect(screen.queryByText('Dates')).toBeNull()
+    rerender(<WorkspaceSidebarBlock title="Band" phoneListMode={phoneListMode} sections={[views, { ...nothing, empty: 'No dates yet.' }]} />)
+    expect(screen.getByText('No dates yet.')).toBeTruthy()
+  })
+})
+
 describe('folding groups and dragged rows', () => {
   const row = (id: string, more: object = {}) => ({ ...item(id), ...more })
   const show = (group: object, more: object = {}) => render(
     <WorkspaceSidebarBlock title="T" sections={[{ id: 's', groups: [{ id: 'g', label: 'Project', items: [row('one'), row('two')], ...group }] }]} {...more} />,
   )
+
+  it('opens a group\'s own page from its heading on the phone, and only where it has one', () => {
+    const onSelect = vi.fn()
+    show({ heading: { current: false, onSelect } }, { phoneListMode: true })
+    fireEvent.click(screen.getByRole('button', { name: 'Project' }))
+    expect(onSelect).toHaveBeenCalledTimes(1)
+    cleanup()
+    show({}, { phoneListMode: true })
+    expect(screen.queryByRole('button', { name: 'Project' })).toBeNull()
+  })
 
   it('starts open when asked, remembers being folded, and shows its mark only while folded', () => {
     localStorage.clear()
@@ -110,6 +133,17 @@ describe('folding groups and dragged rows', () => {
     act(() => { vi.advanceTimersByTime(600) })
     expect(screen.getByText('one')).toBeTruthy()
     vi.useRealTimers()
+  })
+})
+
+describe('a section whose things are still being read', () => {
+  it.each([false, true])('says so under its heading, and not that there are none (phone list: %s)', (phoneListMode) => {
+    const section = { id: 'projects', label: 'Projects', empty: 'No projects yet', items: [] }
+    const { rerender } = render(<WorkspaceSidebarBlock title="So Far" phoneListMode={phoneListMode} sections={[{ ...section, waiting: 'Reading your projects' }]} />)
+    expect(screen.getByText('Reading your projects')).toBeTruthy()
+    expect(screen.queryByText('No projects yet')).toBeNull()
+    rerender(<WorkspaceSidebarBlock title="So Far" phoneListMode={phoneListMode} sections={[section]} />)
+    expect(screen.getByText('No projects yet')).toBeTruthy()
   })
 })
 

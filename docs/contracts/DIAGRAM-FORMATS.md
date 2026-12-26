@@ -2,6 +2,8 @@
 
 **A format change is a change to the description first, then to the side that writes the file and the side that reads it.**
 
+These formats are for what the Learn-AI generator writes (a model's real shapes and numbers) and the app's engine reads. A drawing never has to follow them: a picture of any model or idea is a drawing ([drawings.md](../reference/blocks/drawings.md)), which may use an engine model through `kit.model`.
+
 The files Thinking Space draws models, training runs and training methods from are written in one repo (Learn-AI: `model-diagrams/modeldiagram`, `math-world`) and parsed in another (here: `modelDiagramFormatBlock.ts`, `trainingRunFormatBlock.ts`, `methodDiagramFormatBlock.ts`). Until 2026-12-10 the only agreement was a prose page in the vault (`kai-workspace/sfresearch/how/learning/model-diagrams.md`). On 2026-12-09 a run's values took three rounds of messages to load, the parser was dropping `col_ids` on attention maps without a word, and the op kinds were typed once in each repo. A drift showed up as a broken page. Now it fails a check on either side.
 
 ## The description
@@ -31,9 +33,15 @@ The description also says which file is which kind (`kinds.<kind>.path`), so bot
 5. **Two checkers, held equal.** `frontend/tests/helpers/diagramFormatsBlock.ts` (ours) and `scripts/diagram_formats.py` (the one the writing side runs; standard library, and PyYAML for `.yaml`) read the same keywords and say the same words. `diagramFormats.test.ts` runs both on the same documents and fails when they differ, and, where `ajv` is installed, checks ours against a full JSON Schema validator. A keyword outside the listed set is refused by both, so neither can quietly mean something else.
 6. **Do not loosen the description to make a file pass.** If a real file is refused, either the file is wrong or the format grew: decide which, and if the format grew, add the field with what it means.
 
-## The method format's marked place
+## Steps of a model that are plain arithmetic
 
-`method` and `method_values` are described as the parser stood at `c1fd8d27`. The method format is being extended for training runs. Its new parts go into the description first, in `definitions.method` (new rules in `definitions.mark_rule`, new fields under `parts`), together with the parser. Until then the vault's `ppo.method.yaml` is refused by the description and by the parser alike (rules `minus`, `ratio`, `limited`; `over: all_words`; a `limit` field), and the test checks that the two agree on every method in the vault.
+A model's code may mix rows without a module for it. Each such step is an op of its own (`smear`, `blend`) or a field on an existing kind (`cap` on an `act`, `minus` on a `blend`, `gate_max` on an attention op with a second input); [model-diagram-layout.md](../reference/blocks/model-diagram-layout.md) lists the saved numbers each reads. A learnt number is a weight tensor in `weights.json`, never a number typed into the model file; a number fixed in the model's code (a softcap's 15) is the field.
+
+**A new kind ships here before a file with it is put where the app reads it:** an older app refuses the whole file, by name.
+
+## Growing the method format
+
+A new rule goes into `definitions.mark_rule` and a new field under the `parts` of `definitions.method`, together with the parser. What the description cannot say stays with the parser: `limit` is a number to the description, and the parser asks that it lies between 0 and 1 and stands on a `limited` mark only. The test checks that the two agree on every method in the vault.
 
 ## How to run the checks
 

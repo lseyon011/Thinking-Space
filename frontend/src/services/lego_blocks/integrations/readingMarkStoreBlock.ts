@@ -11,6 +11,9 @@
 // losing device's marks are gone with no error anywhere.
 
 import type { VaultFS } from '@/services/lego_blocks/integrations/fsBlock'
+import { changeFileBlock } from '@/services/lego_blocks/integrations/changeFileBlock'
+import { listIfThereBlock } from '@/services/lego_blocks/integrations/readIfThereBlock'
+import { readOnceBlock } from '@/services/lego_blocks/integrations/readOnceBlock'
 import {
   READING_MARKS_DIR_BLOCK,
   parseReadingMarkFileBlock,
@@ -31,33 +34,15 @@ function sourceDirBlock(sourceId: string): string {
   return `${READING_MARKS_DIR_BLOCK}/${sourceId}`
 }
 
-async function ensureDirBlock(fs: VaultFS, dir: string): Promise<void> {
-  let prefix = ''
-  for (const segment of dir.split('/')) {
-    prefix = prefix ? `${prefix}/${segment}` : segment
-    try {
-      if (!(await fs.exists(prefix))) await fs.mkdir(prefix)
-    } catch {
-      // Concurrent create or already-exists.
-    }
-  }
-}
-
-/** Every install's files for one source. A file that cannot be read (not yet
- *  downloaded, half-synced, corrupt) is left out rather than failing the rest:
- *  it contributes nothing now and is read again on the next load. */
+/** Every install's files for one source. One that cannot be read now (not yet
+ *  downloaded, half-synced, corrupt) is named in `unread`: it is not a file without
+ *  marks. Throws when the folder itself cannot be read. */
 export async function readReadingMarkFilesBlock(
   fs: VaultFS,
   sourceId: string,
-): Promise<StoredReadingMarkFileBlock[]> {
+): Promise<{ files: StoredReadingMarkFileBlock[]; unread: Array<{ install: string; kind: ReadingMarkFileKindBlock }> }> {
   const dir = sourceDirBlock(sourceId)
-  let names: string[]
-  try {
-    if (!(await fs.exists(dir))) return []
-    names = (await fs.list(dir)).files
-  } catch {
-    return []
-  }
+  const names = (await listIfThereBlock(fs, dir)).files
 
   const wanted = new Map<string, { install: string; kind: ReadingMarkFileKindBlock }>()
   for (const name of names) {
@@ -65,53 +50,78 @@ export async function readReadingMarkFilesBlock(
     if (parsed) wanted.set(parsed.fileName, { install: parsed.install, kind: parsed.kind })
   }
 
-  const loaded = await Promise.all([...wanted].map(async ([fileName, meta]) => {
-    try {
-      const file = parseReadingMarkFileBlock(await fs.read(`${dir}/${fileName}`))
-      return file ? { ...meta, file } : null
-    } catch {
-      return null
-    }
+  const files: StoredReadingMarkFileBlock[] = []
+  const unread: Array<{ install: string; kind: ReadingMarkFileKindBlock }> = []
+  await Promise.all([...wanted].map(async ([fileName, meta]) => {
+    const file = await fs.read(`${dir}/${fileName}`).then(parseReadingMarkFileBlock, () => null)
+    if (file) files.push({ ...meta, file })
+    else unread.push(meta)
   }))
-  return loaded.filter((entry): entry is StoredReadingMarkFileBlock => entry !== null)
+  return { files, unread }
 }
 
-/** One install file, or null when it does not exist or cannot be read. */
-export async function readReadingMarkFileBlock(
+/** `file` is null for one that is there and is no such file (half-synced, corrupt). */
+const looked = readOnceBlock<{ install: string; kind: ReadingMarkFileKindBlock; file: ReadingMarkFileBlock | null }>((text, path) => {
+  const named = parseReadingMarkFileNameBlock(path.slice(path.lastIndexOf('/') + 1))
+  return named && { install: named.install, kind: named.kind, file: parseReadingMarkFileBlock(text) }
+})
+
+/** As readReadingMarkFilesBlock, for looking over every document at once: only what changed since the last look is
+ *  read again. The files are shared between looks: nobody changes them in place, and nothing is written from them. */
+export async function lookAtReadingMarkFilesBlock(fs: VaultFS, sourceId: string): Promise<{ files: StoredReadingMarkFileBlock[]; unread: number }> {
+  const { values, unread } = await looked.folder(fs, sourceDirBlock(sourceId), '.json')
+  const files = values.flatMap(({ file, ...meta }) => (file ? [{ ...meta, file }] : []))
+  return { files, unread: unread.length + values.length - files.length }
+}
+
+/** Change one of this install's files as it is now, after every change before it in
+ *  every window. `change` gets null when there is none, and answers null to leave it.
+ *  One that is damaged is first copied beside it. Throws when the file cannot be read
+ *  or the write fails: the caller keeps the journal entries until a write is known to
+ *  have landed. */
+export async function changeReadingMarkFileBlock(
   fs: VaultFS,
   sourceId: string,
   install: string,
   kind: ReadingMarkFileKindBlock,
-): Promise<ReadingMarkFileBlock | null> {
-  try {
-    const path = `${sourceDirBlock(sourceId)}/${readingMarkFileNameBlock(install, kind)}`
-    if (!(await fs.exists(path))) return null
-    return parseReadingMarkFileBlock(await fs.read(path))
-  } catch {
-    return null
-  }
-}
-
-/** Throws when the write fails: the caller keeps the journal entries until a
- *  write is known to have landed. */
-export async function writeReadingMarkFileBlock(
-  fs: VaultFS,
-  sourceId: string,
-  install: string,
-  kind: ReadingMarkFileKindBlock,
-  file: ReadingMarkFileBlock,
+  change: (file: ReadingMarkFileBlock | null) => ReadingMarkFileBlock | null,
 ): Promise<void> {
-  const dir = sourceDirBlock(sourceId)
-  await ensureDirBlock(fs, dir)
-  await fs.write(`${dir}/${readingMarkFileNameBlock(install, kind)}`, serializeReadingMarkFileBlock(file))
+  const path = `${sourceDirBlock(sourceId)}/${readingMarkFileNameBlock(install, kind)}`
+  await changeFileBlock(path, async (raw) => {
+    const file = raw?.trim() ? parseReadingMarkFileBlock(raw) : null
+    if (raw?.trim() && !file) await fs.write(`${path}.damaged-${Date.now()}`, raw)
+    const next = change(file)
+    return next && serializeReadingMarkFileBlock(next)
+  }, fs)
+}
+
+/** Two copies of one device's file as one: of each mark the newest. Null when one of them cannot be read. */
+function joinedFilesBlock(there: string, coming: string): string | null {
+  const [kept, added] = [parseReadingMarkFileBlock(there), parseReadingMarkFileBlock(coming)]
+  if (!kept || !added) return null
+  const marks = { ...kept.marks }
+  for (const [id, mark] of Object.entries(added.marks)) if (!marks[id] || marks[id].upd < mark.upd) marks[id] = mark
+  return serializeReadingMarkFileBlock({ ...kept, marks, unread: { ...added.unread, ...kept.unread } })
+}
+
+/** Every device's file of a source goes to another folder. All are read before the first is written, and each is
+ *  taken away only once it is there: cut off in between, marks are there twice and never gone. */
+export async function moveReadingMarkFolderBlock(fs: VaultFS, fromId: string, toId: string): Promise<void> {
+  const [from, to] = [sourceDirBlock(fromId), sourceDirBlock(toId)]
+  const names = (await listIfThereBlock(fs, from)).files
+  const files = await Promise.all(names.map(async (name) => ({ name, text: await fs.read(`${from}/${name}`) })))
+  for (const { name, text } of files) {
+    let isThere = false
+    await changeFileBlock(`${to}/${name}`, (there) => {
+      const next = there === null ? text : joinedFilesBlock(there, text)
+      isThere = next !== null
+      return next
+    }, fs)
+    if (isThere) await fs.delete(`${from}/${name}`)
+  }
 }
 
 /** The folder name of every source that has marks. */
 export async function listReadingMarkSourceIdsBlock(fs: VaultFS): Promise<string[]> {
-  try {
-    if (!(await fs.exists(READING_MARKS_DIR_BLOCK))) return []
-    return (await fs.list(READING_MARKS_DIR_BLOCK)).folders.filter((name) => !name.startsWith('.'))
-  } catch {
-    return []
-  }
+  return (await listIfThereBlock(fs, READING_MARKS_DIR_BLOCK)).folders.filter((name) => !name.startsWith('.'))
 }

@@ -7,10 +7,13 @@
 // Sessions, not chains: a chain stitches windows across idle gaps, so its
 // start→end span would paint the gaps as work.
 
+import { clockHoursSinceBlock } from '@/services/lego_blocks/units/localDateBlock'
+import { wakingDayBlock } from '@/services/lego_blocks/units/wakingDayBlock'
+
 const DAY_MIN = 24 * 60
 
 export interface TimeOfDaySegmentBlock {
-  /** Minutes after local midnight, clamped to the day. */
+  /** Minutes on the clock after local midnight, clamped to the day. */
   startMin: number
   endMin: number
   project: string
@@ -27,20 +30,17 @@ interface SessionLike {
   topic: string
 }
 
-function localMidnight(day: string): number {
-  const [y, m, d] = day.split('-').map(Number)
-  return new Date(y, m - 1, d).getTime()
-}
-
 /** Noise buckets (`[auto-commit]`, `[telegram]`) are automation, not your day. */
 function isNoiseProject(project: string): boolean {
   return project.startsWith('[') && project.endsWith(']')
 }
 
 /**
- * Segments per day, keyed by `YYYY-MM-DD`. A session that crosses midnight is
- * split across both rows. A session with no measured span (vault-markdown
- * mirrors carry start === end) keeps zero width; the view draws it as a tick.
+ * Segments per day, keyed by `YYYY-MM-DD`. A session is on the row of the day it
+ * started in, and a day runs from waking up to waking up (`wakingDayBlock`); the
+ * columns are the clock's, so what came after midnight stands at that row's start.
+ * A session with no measured span (vault-markdown mirrors carry start === end)
+ * keeps zero width; the view draws it as a tick.
  */
 export function timeOfDaySegmentsBlock(
   days: readonly string[],
@@ -49,27 +49,32 @@ export function timeOfDaySegmentsBlock(
 ): Map<string, TimeOfDaySegmentBlock[]> {
   const out = new Map<string, TimeOfDaySegmentBlock[]>()
   for (const day of days) out.set(day, [])
-  const bounds = days.map(day => ({ day, start: localMidnight(day) }))
-
   for (const s of sessions) {
     if (isNoiseProject(s.project)) continue
     if (filterProject && s.project !== filterProject) continue
     const start = Date.parse(s.startedIso)
     const end = Math.max(start, Date.parse(s.endedIso ?? s.startedIso))
     if (!Number.isFinite(start) || !Number.isFinite(end)) continue
-    for (const { day, start: dayStart } of bounds) {
-      const dayEnd = dayStart + DAY_MIN * 60_000
-      const overlaps = start === end ? start >= dayStart && start < dayEnd : start < dayEnd && end > dayStart
-      if (!overlaps) continue
-      out.get(day)!.push({
-        startMin: Math.max(0, (start - dayStart) / 60_000),
-        endMin: Math.min(DAY_MIN, (end - dayStart) / 60_000),
+    const row = out.get(wakingDayBlock(start))
+    if (!row) continue
+    let from = start
+    do {
+      const at = new Date(from)
+      const midnight = new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime()
+      const nextMidnight = new Date(at.getFullYear(), at.getMonth(), at.getDate() + 1).getTime()
+      const to = Math.min(end, nextMidnight)
+      const startMin = Math.min(DAY_MIN, clockHoursSinceBlock(from, midnight) * 60)
+      row.push({
+        startMin,
+        // Never before its start: in the hour the clocks go back, a session can end on an earlier time.
+        endMin: Math.max(startMin, Math.min(DAY_MIN, clockHoursSinceBlock(to, midnight) * 60)),
         project: s.project,
         topic: s.topic,
         startIso: s.startedIso,
         endIso: s.endedIso ?? s.startedIso,
       })
-    }
+      from = to
+    } while (from < end)
   }
   for (const segments of out.values()) segments.sort((a, b) => a.startMin - b.startMin)
   return out
@@ -120,6 +125,15 @@ export function packTimeOfDayRowBlock(
   return { lanes: items.some(i => i.lane === 1) ? 2 : 1, items }
 }
 
+/** The whole session in minutes, not its place on the clock: a long day passes the same hour twice. */
+const spanOf = (s: TimeOfDaySegmentBlock): [number, number] => [Date.parse(s.startIso) / 60_000, Date.parse(s.endIso) / 60_000]
+
+/** How long it took, in minutes: not `endMin - startMin`, which is its width on the clock. */
+export const segmentMinutesBlock = (s: TimeOfDaySegmentBlock): number => {
+  const [from, to] = spanOf(s)
+  return to - from
+}
+
 /** Minutes covered by a set of intervals, overlaps counted once. */
 function unionMinutes(intervals: Array<[number, number]>): number {
   const sorted = intervals.filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0])
@@ -153,12 +167,12 @@ export function timeOfDayTotalsBlock(
   const byKey = new Map<string, number>()
   const byDay = new Map<string, number>()
   for (const [day, segments] of segmentsByDay) {
-    byDay.set(day, unionMinutes(segments.map(s => [s.startMin, s.endMin])))
+    byDay.set(day, unionMinutes(segments.map(spanOf)))
     const perKey = new Map<string, Array<[number, number]>>()
     for (const s of segments) {
       const key = keyOf(s.project)
       const list = perKey.get(key) ?? []
-      list.push([s.startMin, s.endMin])
+      list.push(spanOf(s))
       perKey.set(key, list)
     }
     for (const [key, list] of perKey) byKey.set(key, (byKey.get(key) ?? 0) + unionMinutes(list))

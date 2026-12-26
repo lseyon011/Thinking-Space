@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useTextSelectionBlock } from '@/components/lego_blocks/hooks/units/useTextSelectionBlock'
+import { noteTextNodesBlock, touchesNoteTextBlock } from '@/components/lego_blocks/units/noteTextBlock'
 import ReadingMarkSelectionBarBlock from '@/components/lego_blocks/units/ReadingMarkSelectionBarBlock'
 import ReadingMarkActionBarBlock from '@/components/lego_blocks/units/ReadingMarkActionBarBlock'
-import { takeReadingJumpOrch } from '@/services/orchestrators/readingLibraryOrch'
+import { peekReadingJumpOrch, takeReadingJumpOrch } from '@/services/orchestrators/readingLibraryOrch'
+import { useShownHighlightsBlock } from '@/components/lego_blocks/hooks/shared/useShownHighlightsBlock'
 import { useMakeReadingThoughtBlock } from '@/components/lego_blocks/hooks/shared/useMakeReadingThoughtBlock'
 import {
   READING_HIGHLIGHT_COLORS_BLOCK,
@@ -46,14 +48,12 @@ function buildTextIndexBlock(container: HTMLElement): TextIndexBlock {
   const chunks: TextIndexBlock['chunks'] = []
   let text = ''
   let previousBlock: Element | null = null
-  const walker = container.ownerDocument.createTreeWalker(container, NodeFilter.SHOW_TEXT)
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const value = (node as Text).data
-    if (!value) continue
-    const block = (node as Text).parentElement?.closest(BLOCK_SELECTOR_BLOCK) ?? null
+  for (const node of noteTextNodesBlock(container)) {
+    const value = node.data
+    const block = node.parentElement?.closest(BLOCK_SELECTOR_BLOCK) ?? null
     if (chunks.length > 0 && block !== previousBlock) text += '\n'
     previousBlock = block
-    chunks.push({ node: node as Text, start: text.length })
+    chunks.push({ node, start: text.length })
     text += value
   }
   return { text, chunks }
@@ -92,6 +92,17 @@ function rangeOfOffsetsBlock(index: TextIndexBlock, start: number, end: number):
   return range
 }
 
+/* "Open at this mark", or at these words: brought into view once they are
+   there, and asked for until then. */
+function bringAskedIntoViewBlock(path: string, index: TextIndexBlock, painted: ReadonlyMap<string, Range>): void {
+  const jump = peekReadingJumpOrch(path)
+  const words = jump?.quote && !jump.markId ? locateReadingQuoteOrch(index.text, { quote: jump.quote }) : null
+  const target = jump?.markId ? painted.get(jump.markId) : words && rangeOfOffsetsBlock(index, words.start, words.end)
+  if (!target) return
+  takeReadingJumpOrch(path)
+  target.startContainer.parentElement?.scrollIntoView({ block: 'center' })
+}
+
 export default function ReadingTextMarksBlock({ containerRef, source, contentKey }: {
   /** The element whose text is being read. */
   containerRef: React.RefObject<HTMLElement | null>
@@ -126,6 +137,7 @@ export default function ReadingTextMarksBlock({ containerRef, source, contentKey
   const { rect: selectionRect, text: selectionText, range: selectionRange, clearSelection, holdSelection } =
     useTextSelectionBlock({ containerRef, enabled: session !== null })
 
+  const putHighlight = useShownHighlightsBlock()
   const highlightName = useCallback((key: string) => `tsmark-${instance}-${key}`, [instance])
 
   /* Paint. Runs when the marks change and whenever the rendered text does —
@@ -133,8 +145,7 @@ export default function ReadingTextMarksBlock({ containerRef, source, contentKey
      observer is for. */
   useEffect(() => {
     const container = containerRef.current
-    const registry = typeof CSS !== 'undefined' ? CSS.highlights : undefined
-    if (!container || !registry || typeof Highlight === 'undefined') return
+    if (!container || typeof Highlight === 'undefined') return
 
     let frame: number | null = null
     const paintBlock = () => {
@@ -158,15 +169,10 @@ export default function ReadingTextMarksBlock({ containerRef, source, contentKey
         painted.set(id, range)
       }
       paintedRef.current = painted
-      /* "Open at this mark" from the Reading tab: once the marks are placed,
-         bring the one asked for into view. */
-      const jump = painted.size > 0 ? takeReadingJumpOrch(sourceRef.current.path) : null
-      const target = jump?.markId ? painted.get(jump.markId) : undefined
-      target?.startContainer.parentElement?.scrollIntoView({ block: 'center' })
+      bringAskedIntoViewBlock(sourceRef.current.path, index, painted)
       for (const color of READING_HIGHLIGHT_COLORS_BLOCK) {
         const ranges = byColor.get(color.key)
-        if (ranges) registry.set(highlightName(color.key), new Highlight(...ranges))
-        else registry.delete(highlightName(color.key))
+        putHighlight(highlightName(color.key), ranges ? new Highlight(...ranges) : null)
       }
     }
     const scheduleBlock = () => {
@@ -174,15 +180,15 @@ export default function ReadingTextMarksBlock({ containerRef, source, contentKey
     }
 
     paintBlock()
-    const observer = new MutationObserver(scheduleBlock)
+    const observer = new MutationObserver((changes) => { if (touchesNoteTextBlock(changes)) scheduleBlock() })
     observer.observe(container, { childList: true, subtree: true, characterData: true })
     return () => {
       observer.disconnect()
       if (frame !== null) cancelAnimationFrame(frame)
-      for (const color of READING_HIGHLIGHT_COLORS_BLOCK) registry.delete(highlightName(color.key))
+      for (const color of READING_HIGHLIGHT_COLORS_BLOCK) putHighlight(highlightName(color.key), null)
       paintedRef.current = new Map()
     }
-  }, [containerRef, contentKey, highlightName, marks])
+  }, [containerRef, contentKey, highlightName, marks, putHighlight])
 
   /* A tap on painted words opens that mark's bar. */
   useEffect(() => {

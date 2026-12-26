@@ -23,7 +23,7 @@ import { syncChangedPaths, type VaultPathChange } from './vaultChangedPathsSyncO
 import { smartSync } from './vaultSyncOrch'
 import { isElectron } from '@/services/lego_blocks/integrations/fsBlock'
 import { toVaultRelative } from '@/services/lego_blocks/integrations/vaultExternalChangeBlock'
-import { setManagedVaultGitignorePrefixes } from '@/services/lego_blocks/units/vaultGitignoreBlock'
+import { setManagedVaultGitignorePrefixes } from '@/services/lego_blocks/integrations/vaultGitignoreBlock'
 import { getStoredSyncExcludedPathPrefixes } from '@/services/lego_blocks/units/vaultSyncExclusionsBlock'
 
 type Trigger = 'focus' | 'visibility' | 'fs'
@@ -65,7 +65,7 @@ export function startVaultLiveRefresh(
       await smartSync()
       options.onSynced?.(trigger)
     } catch (err) {
-      tellFailureBlock('The vault could not be synced. Lists may be out of date; use Sync to try again.', err, 'Sync')
+      tellFailureBlock('Your folder could not be read again. Lists may be out of date; use Sync to try again.', err, 'Sync')
     }
   }
 
@@ -125,15 +125,18 @@ export function startVaultLiveRefresh(
   document.addEventListener('visibilitychange', onVisibilityChange)
 
   let unsubscribeFsWatch: (() => void) | null = null
+  /** The one that is watched: by the time it ends the folder may have another place. */
+  let watchedRoot: string | null = null
   if (isElectron() && window.electronAPI?.vaultWatchStart && window.electronAPI?.onVaultWatchEvent) {
     const root = getVaultRoot()
     if (root) {
+      watchedRoot = root
       window.electronAPI.vaultWatchStart(root).catch((err) =>
         console.warn('[vaultLiveRefresh] failed to start fs watch', err),
       )
       // Ensure the vault .gitignore has the app-managed baseline (`ai-raw/`,
       // `ai-activity/`, …) plus any dynamic prefixes contributed by extensions
-      // like Webull. Fire-and-forget: this is best-effort — a missing entry
+      // like price ticks. Fire-and-forget: this is best-effort — a missing entry
       // in .gitignore doesn't stop the app, and any writer error is already
       // swallowed inside setManagedVaultGitignorePrefixes.
       void setManagedVaultGitignorePrefixes(getStoredSyncExcludedPathPrefixes()).catch(() => undefined)
@@ -141,6 +144,8 @@ export function startVaultLiveRefresh(
         const path = toVaultRelative(event.path, root)
         if (path === null) {
           unplacedPath = event.path
+        } else if (path === '') {
+          vaultSyncWanted ??= { trigger: 'fs', detail: 'more changed at once than could be told' }
         } else {
           changedPaths.delete(path)
           changedPaths.set(path, { kind: event.kind, path })
@@ -166,9 +171,6 @@ export function startVaultLiveRefresh(
       fsTimer = null
     }
     if (unsubscribeFsWatch) unsubscribeFsWatch()
-    if (isElectron() && window.electronAPI?.vaultWatchStop) {
-      const root = getVaultRoot()
-      if (root) window.electronAPI.vaultWatchStop(root).catch(() => { /* noop */ })
-    }
+    if (watchedRoot) window.electronAPI?.vaultWatchStop?.(watchedRoot).catch(() => { /* noop */ })
   }
 }

@@ -10,6 +10,8 @@ import type {
   YAMLCommentEntry,
   YAMLStateHistoryEntry,
 } from '@/services/lego_blocks/units/yamlNoteBlock'
+import { isInBackupFolderBlock } from '@/services/lego_blocks/units/backupFolderBlock'
+import { nodeRecordForStorageBlock } from '@/services/lego_blocks/units/nodeRecordStorageBlock'
 import type { LinkType } from '@/services/lego_blocks/units/linkIndexBlock'
 
 // ── Types ──
@@ -18,6 +20,9 @@ export interface NodeRecord {
   id?: number              // auto-increment PK (Dexie internal)
   uuid: string             // from YAML frontmatter
   key: string              // stable slug
+  /** The key its file gives, while another note has it (`bulkUpsertNodes`): `key` is then empty here, in the index only.
+   *  Such a note is found by search and by its links, and has no place in the hierarchy. */
+  takenKey?: string
   title: string
   type: NodeType
   level: number
@@ -85,6 +90,12 @@ export interface VaultFileRecord {
   path: string             // vault-relative path (primary key)
   mtime: number            // epoch seconds from the vault walk
   size: number
+  ctime?: number           // epoch seconds; absent on a record written before 2026-12-24
+  /** The uuid of the note this file is a copy of, which has that note's row (`findNoteCopiesBlock`). */
+  copyOf?: string
+  /** A short mark of the text whose note and links are in the index (`textMarkBlock`): a file that was only touched is told
+   *  from an edit by it, whatever its `updated_at` says. Absent on a record written before 2026-12-25. */
+  textMark?: string
 }
 
 export interface NodeKeyConflictBlock {
@@ -120,7 +131,7 @@ class ThinkingSpaceDB extends Dexie {
     }).upgrade(async tx => {
       const table = tx.table('nodes')
       await table.toCollection().modify((raw: NodeRecord) => {
-        const normalized = normalizeRecordForStorage(raw)
+        const normalized = nodeRecordForStorageBlock(raw)
         Object.assign(raw, normalized)
       })
     })
@@ -148,31 +159,14 @@ function getDb(): ThinkingSpaceDB {
 
 // ── Public API ──
 
-/**
- * Upsert a node from parsed YAML frontmatter.
- * Uses uuid as the unique identity — updates if exists, inserts if new.
- */
+/** What a row is known by: the note's uuid, or for a note that has none its path. */
+const identityOf = (note: Pick<NodeRecord, 'uuid' | 'filePath'>) => note.uuid ? `uuid:${note.uuid}` : `path:${note.filePath}`
+
+/** Write one note's row. False when its key belongs to another note: it is then in the index without one. */
 export async function upsertNode(
   record: Omit<NodeRecord, 'id'>,
-): Promise<void> {
-  const db = getDb()
-  const normalized = normalizeRecordForStorage(record)
-  const existing = await db.nodes.where('uuid').equals(record.uuid).first()
-  const conflictingByKey = await db.nodes.where('key').equals(normalized.key).first()
-  if (conflictingByKey && conflictingByKey.uuid !== normalized.uuid) {
-    throw new Error(formatNodeKeyConflictMessage({
-      key: normalized.key,
-      uuid: normalized.uuid,
-      filePath: normalized.filePath,
-      conflictingUuid: conflictingByKey.uuid,
-      conflictingFilePath: conflictingByKey.filePath,
-    }))
-  }
-  if (existing) {
-    await db.nodes.update(existing.id!, normalized)
-  } else {
-    await db.nodes.add(normalized)
-  }
+): Promise<boolean> {
+  return (await bulkUpsertNodes([record])).conflicts.length === 0
 }
 
 /**
@@ -184,70 +178,70 @@ export async function bulkUpsertNodes(
 ): Promise<BulkUpsertNodesResultBlock> {
   if (records.length === 0) return { writtenCount: 0, conflicts: [] }
   const db = getDb()
-  const dedupedByUuid = new Map<string, Omit<NodeRecord, 'id'>>()
-  for (const record of records.map(normalizeRecordForStorage)) {
-    dedupedByUuid.set(record.uuid, record)
-  }
-  const normalized = [...dedupedByUuid.values()]
+  const normalized = [...new Map(records.map(nodeRecordForStorageBlock).map(record => [identityOf(record), record])).values()]
   // Read, classify and write in one rw transaction. Reading first and
   // writing later let two overlapping syncs (focus refresh, startup, a
   // backfill) both see the same notes as new and both bulkAdd them — the
   // second failed on the unique `&uuid` index ("31 of 32 operations failed.
   // ConstraintError"). Inside one transaction they queue instead.
   return db.transaction('rw', db.nodes, async () => {
-    // Fetch existing uuids in one indexed query
-    const uuids = normalized.map(r => r.uuid)
-    const existingNodes = await db.nodes.where('uuid').anyOf(uuids).toArray()
-    const existingByUuid = new Map(existingNodes.map(n => [n.uuid, n]))
+    const uuids = normalized.map(r => r.uuid).filter(Boolean)
+    const existingNodes = uuids.length > 0 ? await db.nodes.where('uuid').anyOf(uuids).toArray() : []
+    const existingByIdentity = new Map(existingNodes.map(n => [identityOf(n), n]))
+    // The other rows these files have: of a note that had no uuid, or had another one. One is
+    // written over, the rest go (until 2026-12-24 every change added a row).
+    const incomingByPath = new Map(normalized.map(r => [r.filePath, r]))
+    const extraRows: number[] = []
+    const incomingUuids = new Set(uuids)
+    for (const row of await db.nodes.where('filePath').anyOf([...incomingByPath.keys()]).toArray()) {
+      if (incomingUuids.has(row.uuid)) continue // its note is in this batch, here or at another path
+      const identity = identityOf(incomingByPath.get(row.filePath)!)
+      const known = existingByIdentity.get(identity)
+      if (!known) existingByIdentity.set(identity, row)
+      else extraRows.push(row.id!)
+    }
+    if (extraRows.length > 0) await db.nodes.bulkDelete(extraRows)
     const keys = [...new Set(normalized.map(r => r.key).filter(Boolean))]
     const existingKeyNodes = keys.length > 0
       ? await db.nodes.where('key').anyOf(keys).toArray()
       : []
     const existingByKey = new Map(existingKeyNodes.map(n => [n.key, n]))
-    const incomingByKey = new Map<string, Omit<NodeRecord, 'id'>>()
+    const rowOf = (record: Omit<NodeRecord, 'id'>) => existingByIdentity.get(identityOf(record))
+
+    // Who has each key: the note that had it, else the first; but one in a backup folder gives way to one that is not.
+    // A note without a `key:` claims none, and many hand-written notes have none.
+    const claims = new Map<string, Array<Omit<NodeRecord, 'id'>>>()
+    for (const record of normalized) if (record.key) claims.set(record.key, [...claims.get(record.key) ?? [], record])
+    const ownerOf = new Map<string, Omit<NodeRecord, 'id'>>()
+    for (const [key, claiming] of claims) {
+      const row = existingByKey.get(key)
+      const had = row && claiming.find(record => rowOf(record)?.id === row.id || (row.filePath === record.filePath && extraRows.includes(row.id!)))
+      // A row whose file is in this batch, and no longer says this key, has let it go.
+      const isLetGo = row && (extraRows.includes(row.id!) || normalized.some(record => rowOf(record)?.id === row.id))
+      const inOrder = [...(had ? [had] : row && !isLetGo ? [row] : []), ...claiming.filter(record => record !== had)]
+      ownerOf.set(key, inOrder.find(note => !isInBackupFolderBlock(note.filePath)) ?? inOrder[0])
+    }
+
+    // The key is unique in the table: a row that loses its own is written without it before another note takes it.
+    const losing = existingKeyNodes.filter(row => {
+      const owner = ownerOf.get(row.key)
+      return owner && owner !== row && rowOf(owner)?.id !== row.id && !extraRows.includes(row.id!)
+    })
+    if (losing.length > 0) await db.nodes.bulkPut(losing.map(withoutKey))
 
     const toUpdate: NodeRecord[] = []
     const toAdd: Omit<NodeRecord, 'id'>[] = []
     const conflicts: NodeKeyConflictBlock[] = []
     for (const record of normalized) {
-      // Only real (truthy) keys can collide. A note with no `key:` (or an empty
-      // one) is a valid, keyless note — many hand-written vault notes have no
-      // YAML key at all — and must never be treated as conflicting with another
-      // keyless note, or all but the first would be dropped here.
-      if (record.key) {
-        const incomingConflict = incomingByKey.get(record.key)
-        if (incomingConflict && incomingConflict.uuid !== record.uuid) {
-          conflicts.push({
-            key: record.key,
-            uuid: record.uuid,
-            filePath: record.filePath,
-            conflictingUuid: incomingConflict.uuid,
-            conflictingFilePath: incomingConflict.filePath,
-          })
-          continue
-        }
-
-        const existingKeyNode = existingByKey.get(record.key)
-        if (existingKeyNode && existingKeyNode.uuid !== record.uuid) {
-          conflicts.push({
-            key: record.key,
-            uuid: record.uuid,
-            filePath: record.filePath,
-            conflictingUuid: existingKeyNode.uuid,
-            conflictingFilePath: existingKeyNode.filePath,
-          })
-          continue
-        }
-
-        incomingByKey.set(record.key, record)
+      const owner = record.key ? ownerOf.get(record.key)! : record
+      const row = rowOf(record)
+      const written = owner === record ? record : withoutKey(record)
+      if (owner !== record && !isInBackupFolderBlock(record.filePath)) {
+        conflicts.push({ key: record.key, uuid: record.uuid, filePath: record.filePath, conflictingUuid: owner.uuid, conflictingFilePath: owner.filePath })
       }
-
-      const existingNode = existingByUuid.get(record.uuid)
-      if (existingNode?.id !== undefined) {
-        toUpdate.push({ ...record, id: existingNode.id })
-      } else {
-        toAdd.push(record)
-      }
+      if (row?.id === undefined) toAdd.push(written)
+      // A note without its key is read again at every sync: only a change is written, or search would start over each time.
+      else if (written === record || JSON.stringify({ ...written, id: row.id }) !== JSON.stringify({ ...row, id: row.id })) toUpdate.push({ ...written, id: row.id })
     }
 
     if (toUpdate.length > 0) await db.nodes.bulkPut(toUpdate)
@@ -258,6 +252,9 @@ export async function bulkUpsertNodes(
     }
   })
 }
+
+/** A note as the index has it while its key is another note's. */
+const withoutKey = <T extends Omit<NodeRecord, 'id'>>({ key, ...note }: T): T => ({ ...note, takenKey: key }) as unknown as T
 
 /**
  * Batch delete nodes by file paths — single transaction instead of N individual deletes.
@@ -285,12 +282,15 @@ export async function bulkDeleteLinksForFiles(filePaths: string[]): Promise<void
   })
 }
 
+/** An old copy among the tasks of a real epic would change that epic's status, which is written to its file. */
+const hasPlace = (node: NodeRecord) => !node.takenKey
+
 /**
  * Get all children of a parent (by parent key).
  */
 export async function getChildren(parentKey: string): Promise<NodeRecord[]> {
-  const db = getDb()
-  const children = await db.nodes.where('parent').equals(parentKey).toArray()
+  if (!parentKey) return []
+  const children = (await getDb().nodes.where('parent').equals(parentKey).toArray()).filter(hasPlace)
   return children.sort(compareNodeDisplayOrder)
 }
 
@@ -323,26 +323,19 @@ export async function getNodeByPath(filePath: string): Promise<NodeRecord | unde
  */
 export async function getRootNodes(): Promise<NodeRecord[]> {
   const db = getDb()
-  // Use indexed lookup for sentinel value '' (set during normalizeRecordForStorage)
-  const roots = await db.nodes.where('parent').equals('').toArray()
+  // Use indexed lookup for sentinel value '' (set during nodeRecordForStorageBlock)
+  const roots = (await db.nodes.where('parent').equals('').toArray()).filter(hasPlace)
   return roots.sort(compareNodeDisplayOrder)
 }
 
 /**
  * Build a full tree from the database.
  * Returns a flat array; callers can use `parent` to construct tree structure.
+ * Without the notes whose key is another note's (`takenKey`).
  */
 export async function getAllNodes(): Promise<NodeRecord[]> {
   const db = getDb()
-  return db.nodes.orderBy('type').toArray()
-}
-
-/**
- * Get nodes by type.
- */
-export async function getNodesByType(type: NodeType): Promise<NodeRecord[]> {
-  const db = getDb()
-  return db.nodes.where('type').equals(type).toArray()
+  return (await db.nodes.orderBy('type').toArray()).filter(hasPlace)
 }
 
 /**
@@ -373,13 +366,8 @@ export async function searchNodes(query: string, limit: number = 20): Promise<No
   // Use pre-computed searchText field (built during upsert) instead of
   // loading all nodes and constructing search strings on the fly.
   const scored: Array<{ node: NodeRecord; score: number }> = []
-  let earlyExitCount = 0
-  const maxScan = limit * 50 // scan at most 50x limit to avoid full table scan on huge vaults
 
   await db.nodes.each(node => {
-    if (earlyExitCount >= maxScan) return
-    earlyExitCount++
-
     const searchable = node.searchText || ''
     let score = 0
     for (const term of terms) {
@@ -444,18 +432,26 @@ export async function getAllFilePaths(): Promise<Set<string>> {
  * when nothing had changed, and sync runs on every focus and every watcher
  * event. Measured 2026-10-03: 137 GB written overnight into a 31 MB store.
  * Reading the table to diff costs no writes at all.
+ *
+ * `asRead` is the table as the caller has just read it. When the walk says the same, as it nearly
+ * always does, the table is not read a second time; when it does not, the table is read again to write from.
  */
-export async function replaceVaultFileIndex(records: VaultFileRecord[]): Promise<void> {
-  await replaceFileRecordTable(getDb().files, records)
+export async function replaceVaultFileIndex(records: VaultFileRecord[], asRead?: ReadonlyMap<string, VaultFileRecord>): Promise<void> {
+  await replaceFileRecordTable(getDb().files, records, asRead)
 }
 
 /** Same diff-then-write replace as the markdown index, for non-markdown files. */
-export async function replaceVaultAssetIndex(records: VaultFileRecord[]): Promise<void> {
-  await replaceFileRecordTable(getDb().assets, records)
+export async function replaceVaultAssetIndex(records: VaultFileRecord[], asRead?: ReadonlyMap<string, VaultFileRecord>): Promise<void> {
+  await replaceFileRecordTable(getDb().assets, records, asRead)
 }
 
 export async function getVaultAssetIndexRecords(): Promise<VaultFileRecord[]> {
   return getDb().assets.toArray()
+}
+
+/** The path of every file that is no note, without making a record of each. */
+export async function getVaultAssetIndexPaths(): Promise<string[]> {
+  return await getDb().assets.toCollection().primaryKeys() as string[]
 }
 
 /**
@@ -502,7 +498,16 @@ export async function getNodeSearchSummaries(): Promise<NodeSearchSummary[]> {
   return out
 }
 
-async function replaceFileRecordTable(table: Table<VaultFileRecord>, records: VaultFileRecord[]): Promise<void> {
+function isSameFileRecord(before: VaultFileRecord | undefined, now: VaultFileRecord): boolean {
+  return before !== undefined && before.mtime === now.mtime && before.size === now.size && before.ctime === now.ctime
+}
+
+async function replaceFileRecordTable(
+  table: Table<VaultFileRecord>,
+  records: VaultFileRecord[],
+  asRead?: ReadonlyMap<string, VaultFileRecord>,
+): Promise<void> {
+  if (asRead?.size === records.length && records.every(rec => isSameFileRecord(asRead.get(rec.path), rec))) return
   const db = getDb()
   await db.transaction('rw', table, async () => {
     const existing = new Map<string, VaultFileRecord>()
@@ -510,8 +515,7 @@ async function replaceFileRecordTable(table: Table<VaultFileRecord>, records: Va
 
     const toPut: VaultFileRecord[] = []
     for (const rec of records) {
-      const prev = existing.get(rec.path)
-      if (!prev || prev.mtime !== rec.mtime || prev.size !== rec.size) toPut.push(rec)
+      if (!isSameFileRecord(existing.get(rec.path), rec)) toPut.push(rec)
       existing.delete(rec.path)
     }
     // Whatever is left in `existing` was not in this walk.
@@ -535,12 +539,6 @@ export async function upsertVaultFileIndexEntry(record: VaultFileRecord): Promis
  */
 export const UNPROCESSED_FILE_SIZE = -1
 
-/** Mark indexed files as not processed; see `UNPROCESSED_FILE_SIZE`. */
-export async function forgetVaultFileFingerprints(paths: string[]): Promise<void> {
-  if (paths.length === 0) return
-  await getDb().files.where('path').anyOf(paths).modify({ size: UNPROCESSED_FILE_SIZE })
-}
-
 export interface FileIndexChange {
   put: VaultFileRecord[]
   remove: string[]
@@ -559,7 +557,8 @@ export async function applyFileIndexChanges(
     for (const [table, { put, remove }] of [[db.files, change.files], [db.assets, change.assets]] as const) {
       const before = await table.bulkGet(put.map(record => record.path))
       const changed = put.filter((record, i) =>
-        before[i]?.mtime !== record.mtime || before[i]?.size !== record.size)
+        before[i]?.mtime !== record.mtime || before[i]?.size !== record.size || before[i]?.copyOf !== record.copyOf
+        || (record.textMark !== undefined && before[i]?.textMark !== record.textMark))
       const gone = (await table.bulkGet(remove)).flatMap(record => record ? [record.path] : [])
       if (changed.length > 0) await table.bulkPut(changed)
       if (gone.length > 0) await table.bulkDelete(gone)
@@ -576,17 +575,40 @@ export async function hasIndexedFileUnder(folder: string): Promise<boolean> {
   return inFiles > 0 || await db.assets.where('path').startsWith(`${folder}/`).limit(1).count() > 0
 }
 
-/** Key-only read — fastest way to get every known vault file path. */
+/**
+ * Every note's path, those without a row in `nodes` included: what a link may point
+ * at. Key-only, so fast. A cache with no file list (the command line tool's saved one
+ * has only rows and links) answers with the paths of its rows.
+ */
 export async function getVaultFileIndexPaths(): Promise<string[]> {
   const db = getDb()
   const keys = await db.files.orderBy('path').primaryKeys()
-  return keys as string[]
+  return keys.length > 0 ? keys as string[] : [...await getAllFilePaths()]
+}
+
+/** The files changed last, newest first, of those `isWanted` lets through. It goes along the index and stops at `limit`. */
+export async function getLatestVaultFileRecords(limit: number, isWanted: (path: string) => boolean): Promise<VaultFileRecord[]> {
+  return getDb().files.orderBy('mtime').reverse().filter(file => isWanted(file.path)).limit(limit).toArray()
 }
 
 /** Full records (path + mtime) for ranking by recency. */
 export async function getVaultFileIndexRecords(): Promise<VaultFileRecord[]> {
   const db = getDb()
   return db.files.toArray()
+}
+
+/** The path of every file in the index, notes and others, without making a record of each. */
+export async function getVaultIndexPaths(): Promise<string[]> {
+  const [notes, others] = await Promise.all([getVaultFileIndexPaths(), getVaultAssetIndexPaths()])
+  return [...notes, ...others]
+}
+
+/** The index's records of these files, notes and others; one that is not in it is left out. */
+export async function getVaultIndexRecordsByPaths(paths: string[]): Promise<VaultFileRecord[]> {
+  if (paths.length === 0) return []
+  const db = getDb()
+  const found = await Promise.all([db.files.bulkGet(paths), db.assets.bulkGet(paths)])
+  return found.flat().filter((record): record is VaultFileRecord => record !== undefined)
 }
 
 /**
@@ -624,21 +646,34 @@ export async function getNodesByPaths(
   return out
 }
 
+/** The path that has the row of each of these uuids. */
+export async function getNodePathsByUuids(uuids: string[]): Promise<Map<string, string>> {
+  const rows = await getDb().nodes.where('uuid').anyOf(uuids).toArray()
+  return new Map(rows.map(row => [row.uuid, row.filePath]))
+}
+
+/** Copies that can take the row of a note that is gone. */
+export async function getCopiesOfNotes(uuids: ReadonlySet<string>): Promise<string[]> {
+  if (uuids.size === 0) return []
+  return (await getDb().files.filter(file => file.copyOf !== undefined && uuids.has(file.copyOf)).toArray()).map(file => file.path)
+}
+
 /**
- * Update only the filePath of an existing node. Used by hybrid sync when a
- * file has moved (same uuid, different path) so the node keeps its identity
- * — links, comments, history — instead of being deleted and recreated.
+ * Notes that moved outside the app, by their old path: their rows, and the links
+ * from and to them, go to the new path. All in one transaction: a folder can hold
+ * hundreds.
  */
-export async function updateNodeFilePath(
-  uuid: string,
-  newFilePath: string,
-): Promise<boolean> {
+export async function moveNotesInCache(newPathByOld: ReadonlyMap<string, string>): Promise<void> {
+  if (newPathByOld.size === 0) return
   const db = getDb()
-  const existing = await db.nodes.where('uuid').equals(uuid).first()
-  if (!existing?.id) return false
-  if (existing.filePath === newFilePath) return false
-  await db.nodes.update(existing.id, { filePath: newFilePath })
-  return true
+  const oldPaths = [...newPathByOld.keys()]
+  const moved = (path: string) => newPathByOld.get(path) ?? path
+  await db.transaction('rw', db.nodes, db.links, async () => {
+    const nodes = await db.nodes.where('filePath').anyOf(oldPaths).toArray()
+    await db.nodes.bulkPut(nodes.map(node => ({ ...node, filePath: moved(node.filePath) })))
+    const links = await db.links.where('sourceFilePath').anyOf(oldPaths).or('targetFilePath').anyOf(oldPaths).toArray()
+    await db.links.bulkPut(links.map(link => ({ ...link, sourceFilePath: moved(link.sourceFilePath), targetFilePath: moved(link.targetFilePath) })))
+  })
 }
 
 /**
@@ -684,6 +719,13 @@ export async function getBacklinksForPathPrefix(pathPrefix: string): Promise<Lin
     .startsWith(`${pathPrefix}/`)
     .toArray()
   return [...exactMatches, ...childMatches]
+}
+
+/** The notes at this path or under it that hold links. */
+export async function getLinkingNotesUnderPath(pathPrefix: string): Promise<string[]> {
+  const { links } = getDb()
+  const held = await links.where('sourceFilePath').equals(pathPrefix).or('sourceFilePath').startsWith(`${pathPrefix}/`).uniqueKeys()
+  return held as unknown as string[]
 }
 
 /**
@@ -771,72 +813,6 @@ export async function updateLinkSourcePaths(
   return updated
 }
 
-function normalizeRecordForStorage(record: Omit<NodeRecord, 'id'>): Omit<NodeRecord, 'id'> {
-  // Use structuredClone instead of JSON round-trip for deep copy (faster, handles more types)
-  const metadata = record.metadata
-    ? structuredClone(record.metadata)
-    : undefined
-
-  // Ensure parent has sentinel value '' for indexed root-node queries
-  const parent = record.parent || ''
-
-  const tags = (record.tags ?? []).filter(Boolean)
-  const projectPresetTags = record.projectPresetTags?.filter(Boolean)
-  const metadataText = record.metadataText ?? buildMetadataSearchText(metadata)
-
-  // Pre-compute searchText for fast full-text search without loading all records
-  const searchText = buildSearchText(record, tags, projectPresetTags, metadataText)
-
-  // Empty-string uuid/key must not occupy a slot on the unique `&uuid`/`&key`
-  // indexes — coerce them to undefined so Dexie excludes them (and so multiple
-  // such notes can coexist instead of clobbering one another).
-  const uuid = (typeof record.uuid === 'string' && record.uuid.trim()) ? record.uuid : (undefined as unknown as string)
-  const key = (typeof record.key === 'string' && record.key.trim()) ? record.key : (undefined as unknown as string)
-
-  return {
-    ...record,
-    uuid,
-    key,
-    parent,
-    dependsOn: record.dependsOn?.filter(Boolean),
-    blockedBy: record.blockedBy?.filter(Boolean),
-    acceptanceCriteria: record.acceptanceCriteria?.filter(Boolean),
-    artifacts: record.artifacts?.filter(Boolean),
-    relatedNodes: record.relatedNodes?.filter(Boolean),
-    metadata,
-    metadataKeys: (record.metadataKeys ?? extractMetadataKeys(metadata)).filter(Boolean),
-    metadataText,
-    tags,
-    projectPresetTags,
-    searchText,
-  }
-}
-
-function buildSearchText(
-  record: Omit<NodeRecord, 'id'>,
-  tags: string[],
-  projectPresetTags: string[] | undefined,
-  metadataText: string,
-): string {
-  // Build a single lowercase string at upsert time so search never needs to reconstruct it
-  const parts: string[] = [
-    record.title,
-    record.key,
-  ]
-  if (tags.length > 0) parts.push(tags.join(' '))
-  if (projectPresetTags && projectPresetTags.length > 0) parts.push(projectPresetTags.join(' '))
-  if (record.bodyExcerpt) parts.push(record.bodyExcerpt)
-  if (record.aiSummary) parts.push(record.aiSummary)
-  if (record.taskId) parts.push(record.taskId)
-  if (record.taskStatus) parts.push(record.taskStatus)
-  if (record.owner) parts.push(record.owner)
-  if (record.agentName) parts.push(record.agentName)
-  if (record.recordKind) parts.push(record.recordKind)
-  if (record.description) parts.push(record.description)
-  if (metadataText) parts.push(metadataText)
-  return parts.join(' ').toLowerCase()
-}
-
 function compareNodeDisplayOrder(a: NodeRecord, b: NodeRecord): number {
   const aOrder = typeof a.sortOrder === 'number' && Number.isFinite(a.sortOrder)
     ? a.sortOrder
@@ -848,68 +824,4 @@ function compareNodeDisplayOrder(a: NodeRecord, b: NodeRecord): number {
   const byTitle = (a.title ?? '').localeCompare(b.title ?? '')
   if (byTitle !== 0) return byTitle
   return (a.key ?? '').localeCompare(b.key ?? '')
-}
-
-function extractMetadataKeys(metadata: Record<string, unknown> | undefined): string[] {
-  if (!metadata) return []
-  const keys = new Set<string>()
-  collectMetadataKeys('', metadata, keys)
-  return [...keys]
-}
-
-function collectMetadataKeys(prefix: string, value: unknown, out: Set<string>): void {
-  if (value === null || value === undefined) return
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      collectMetadataKeys(prefix, item, out)
-    }
-    return
-  }
-  if (typeof value !== 'object') return
-
-  const record = value as Record<string, unknown>
-  for (const [key, inner] of Object.entries(record)) {
-    const path = prefix ? `${prefix}.${key}` : key
-    out.add(path)
-    collectMetadataKeys(path, inner, out)
-  }
-}
-
-function buildMetadataSearchText(metadata: Record<string, unknown> | undefined): string {
-  if (!metadata) return ''
-  const values: string[] = []
-  collectMetadataValues(metadata, values)
-  return values.join(' ').toLowerCase()
-}
-
-function collectMetadataValues(value: unknown, out: string[]): void {
-  if (value === null || value === undefined) return
-
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      collectMetadataValues(item, out)
-    }
-    return
-  }
-
-  if (typeof value === 'object') {
-    const record = value as Record<string, unknown>
-    for (const [key, inner] of Object.entries(record)) {
-      out.push(key)
-      collectMetadataValues(inner, out)
-    }
-    return
-  }
-
-  out.push(String(value))
-}
-
-function formatNodeKeyConflictMessage(conflict: NodeKeyConflictBlock): string {
-  const a = conflict.filePath || `[uuid:${conflict.uuid}]`
-  const b = conflictingFilePath(conflict)
-  return `Duplicate YAML key "${conflict.key}" — both "${a}" and "${b}" claim it. Rename the YAML \`key:\` field in one of the files (or delete the stale duplicate) so each node has a unique key.`
-}
-
-function conflictingFilePath(conflict: NodeKeyConflictBlock): string {
-  return conflict.conflictingFilePath || `[uuid:${conflict.conflictingUuid}]`
 }

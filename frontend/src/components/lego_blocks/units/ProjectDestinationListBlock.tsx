@@ -12,11 +12,12 @@
 // under the name because two projects can read alike and the path is the thing
 // actually being chosen.
 import { useMemo, useState } from 'react'
-import { Search } from 'lucide-react'
+import * as APP_ICONS from '@/components/lego_blocks/units/ui/appIconsBlock'
 import { cn } from '@/lib/utils'
-import { SELECTED_ON_PANEL_CLASS_BLOCK } from '@/components/lego_blocks/units/ui/selectedStyleBlock'
+import { SELECTED_ITEM_CLASS_BLOCK } from '@/components/lego_blocks/units/ui/selectedStyleBlock'
 import { configuredVaultNameBlock } from '@/services/lego_blocks/units/vaultNameBlock'
-import type { ProjectDestinationBlock } from '@/services/lego_blocks/units/noteComposerBlock'
+import type { ProjectDestinationBlock } from '@/services/lego_blocks/units/noteDestinationsBlock'
+import { InputBlock } from '@/components/lego_blocks/units/ui/ControlsBlock'
 
 /** Past this many projects the list gets a search field. Below it, scanning is
  *  faster than typing and the field is one more thing in the way. */
@@ -46,7 +47,7 @@ export default function ProjectDestinationListBlock({
   // The vault has a name — the folder the user chose — and using it beats "No
   // project", which named the absence rather than the place. Every other row on
   // this list is a place; this one should be too.
-  const vaultName = useMemo(() => configuredVaultNameBlock() ?? 'Vault', [])
+  const vaultName = useMemo(() => configuredVaultNameBlock() ?? 'Your folder', [])
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase()
@@ -63,23 +64,23 @@ export default function ProjectDestinationListBlock({
 
   const rowClass = (active: boolean) => cn(
     'ltm-motion-fast flex w-full items-baseline gap-2 rounded-lg px-2.5 text-left transition-colors',
-    touch ? 'min-h-[44px] py-2 text-sm' : 'py-1.5 text-body',
-    active ? SELECTED_ON_PANEL_CLASS_BLOCK : 'hover:bg-muted',
+    touch ? 'min-h-[44px] py-2 text-reading leading-5' : 'py-1.5 text-body',
+    active ? cn(SELECTED_ITEM_CLASS_BLOCK, 'font-semibold text-foreground') : 'hover:bg-muted',
   )
 
   return (
     <div className={cn('space-y-1.5', className)}>
       {showSearch && (
         <div className="relative">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground/60" />
-          <input
+          <APP_ICONS.search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground/60" />
+          <InputBlock
             value={query}
             onChange={event => setQuery(event.target.value)}
             placeholder="Search projects…"
             aria-label="Search projects"
             className={cn(
-              'w-full rounded-lg border border-input bg-background pl-8 pr-2.5 outline-none transition-colors focus:border-foreground/30',
-              touch ? 'h-10 text-sm' : 'h-8 text-xs',
+              'w-full pl-8 pr-2.5',
+              touch ? 'h-10 text-reading leading-5' : 'h-8 text-label leading-4',
             )}
           />
         </div>
@@ -92,6 +93,7 @@ export default function ProjectDestinationListBlock({
             are searching *for*. */}
         <button
           type="button"
+          aria-current={activeKey === null || undefined}
           onClick={() => onSelect(null)}
           className={rowClass(activeKey === null)}
         >
@@ -100,7 +102,7 @@ export default function ProjectDestinationListBlock({
             'truncate font-mono text-caption',
             activeKey === null ? 'opacity-70' : 'text-muted-foreground',
           )}>
-            vault root
+            not in a project
           </span>
         </button>
 
@@ -110,6 +112,7 @@ export default function ProjectDestinationListBlock({
             <button
               key={destination.key}
               type="button"
+              aria-current={active || undefined}
               onClick={() => onSelect(destination.key)}
               title={destination.segments.join('/')}
               className={rowClass(active)}
@@ -138,7 +141,7 @@ export default function ProjectDestinationListBlock({
         // Either way Explorer is the way through, so say so rather than showing
         // an empty box.
         <div className="px-2.5 pb-1 text-caption leading-relaxed text-muted-foreground">
-          No projects with a vault folder yet. Add one in Settings, or use Browse
+          No projects with a folder yet. Add one in Settings, or use Browse
           to pick any folder.
         </div>
       )}

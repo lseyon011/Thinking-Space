@@ -69,7 +69,7 @@ export default function TrainingInputDetailBlock({ run, focus, step, onPosition,
   return (
     <div className="font-sans text-reading leading-relaxed text-foreground">
       {q
-        ? <p className="text-base font-medium"><span className="text-muted-foreground">Answer: </span><span className="font-mono">{answer}</span></p>
+        ? <p className="text-lead leading-6 font-medium"><span className="text-muted-foreground">Answer: </span><span className="font-mono">{answer}</span></p>
         : <p className="text-muted-foreground">The run did not save which question this position belongs to.</p>}
 
       {q && w && (
@@ -81,7 +81,7 @@ export default function TrainingInputDetailBlock({ run, focus, step, onPosition,
                 const scored = p > 0 && (w.part[p - 1] === 'q' || w.part[p - 1] === 'a') && p - 1 >= q.start
                 const isGuess = p === guessAt, read = p <= focus.position
                 const inAnswer = p > q.start + q.sep
-                const cls = `rounded-md px-2 py-1 font-mono text-body leading-tight border ${isGuess ? 'border-primary bg-primary text-primary-foreground' : read ? 'border-border bg-muted/60 text-foreground' : 'border-border/60 text-muted-foreground'} ${inAnswer && !isGuess ? 'italic' : ''}`
+                const cls = `rounded-md px-2 py-1 font-mono text-body leading-tight border ${isGuess ? 'border-control-on bg-control-on text-white' : read ? 'border-border bg-muted/60 text-foreground' : 'border-border/60 text-muted-foreground'} ${inAnswer && !isGuess ? 'italic' : ''}`
                 const label = name(w.pieces[p])
                 return scored
                   ? <button key={p} type="button" className={`${cls} hover:border-primary`} title={isGuess ? 'The piece to be guessed' : 'Make this the piece guessed'} aria-pressed={isGuess} onClick={() => onPosition(focus.window, p - 1)}>{label}</button>

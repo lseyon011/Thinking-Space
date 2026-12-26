@@ -2,6 +2,8 @@
 
 Part of the [key blocks reference](README.md). **Open when:** touching how a 3D model, method or training picture is mounted, rendered, themed, exported or checked, or how the page around it takes part.
 
+To draw a model or an idea as a page of your own, that is a drawing ([drawings.md](drawings.md)): it can hold an engine model (`kit.model`) and the drawing kit's shared components. This engine is what the app uses for generated models.
+
 The engine draws three things with one renderer and one mount: a model (`<model>.model.yaml`), one training step as a method (`<method>.method.yaml`), and a real training run. File formats are in [DIAGRAM-FORMATS.md](../../contracts/DIAGRAM-FORMATS.md). Paths here are under `frontend/`; short names ending in `Block` are in `src/services/lego_blocks/units/` unless a folder is given.
 
 ## The path from a file to the screen
@@ -12,9 +14,10 @@ The engine draws three things with one renderer and one mount: a model (`<model>
 | expand used models | `modelDiagramComposeBlock` | see [model-diagram-compose.md](model-diagram-compose.md) |
 | lay out | `modelDiagramLayoutBlock`, `methodDiagramLayoutBlock`, `trainingDiagramLayoutBlock` | pure; all three give the same `ModelDiagramSceneBlock` (plain data) |
 | make the objects | `src/services/lego_blocks/units/modelDiagramObjectsBlock.ts` | the tiles, slabs, rods, lines, surfaces and circles, made with whichever three.js is passed in; shared with a drawing's `kit.model` |
-| draw | `src/services/lego_blocks/integrations/modelDiagramRendererBlock.ts` | owns the canvas, camera, light, ground shadow, labels and clicks; decides nothing about placement except where labels move |
+| draw | `src/services/lego_blocks/integrations/modelDiagramRendererBlock.ts` | owns the canvas, camera, light and frame; decides nothing about placement. Its parts, in `src/services/lego_blocks/units/`: `modelDiagramGroundBlock` (the ground shadow), `modelDiagramLabelLayerBlock` (the words over the canvas, which may move), `modelDiagramPickBlock` (what a click meant) |
 | find a model | `src/services/orchestrators/modelDiagramsOrch.ts`, `diagramDataSourceOrch.ts` | by name in any `model-diagrams/` folder of the vault, its data where its page's `code:` line says |
-| mount | `src/services/lego_blocks/integrations/modelDiagramMountBlock.ts` | `mountModelDiagram(el, props)`, no framework: strip or navigator, buttons, cards, keys, full screen |
+| mount | `src/services/lego_blocks/integrations/modelDiagramMountBlock.ts` | `mountModelDiagram(el, props)`, no framework: keeps the state, lays out, and puts the parts below together |
+| the mount's parts | `src/services/lego_blocks/units/`: `modelDiagramStepListsBlock` (strip, navigator), `modelDiagramInputRowBlock`, `modelDiagramTrainingRowBlock`, `modelDiagramCardElementsBlock`, `modelDiagramPictureCardBlock`, `modelDiagramFullScreenBlock` (full screen, width, keys), `modelDiagramThemeBlock`, `modelDiagramDomBlock` | each makes its own elements, is told what to show with `update`, and asks the mount through callbacks |
 | show in the app | `src/components/lego_blocks/integrations/ModelDiagramBlock.tsx` | thin React shell; imports the mount on demand |
 | export | `modelDiagramExportBlock`, `integrations/modelDiagramEngineBundleBlock.ts`, `modelDiagramEnginePlugin.ts` (beside `package.json`) | the same mount as one script inside one HTML file |
 
@@ -71,3 +74,5 @@ python3 scripts/model-diagram-diff.py tests/.model-diagram-check/<label>   # aft
 - **When the Mac's display sleeps**, the check's Chrome can stall (it draws with Metal). Pass `--chrome` a small script that adds `--use-angle=swiftshader --enable-unsafe-swiftshader`, and compare only shots made the same way.
 - The mount has no unit test: the check script is its only automatic look. Judge the result by eye too.
 - For performance, the reference point is Qwen 3.5 9B through its 55 steps: 8.7 ms average frame, 9.3 ms at the 95th percentile (Chrome, 120 Hz, 2x pixels, 2026-11-26).
+
+- **How wide the stage is:** the page area it scrolls in, past the text column. Where something stands beside the text (a contents list), mark the column `data-diagram-bounds` and the stage keeps to it.

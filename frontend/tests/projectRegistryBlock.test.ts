@@ -4,13 +4,15 @@ import {
   projectLabelBlock,
   projectAliasesFromProjectsBlock,
   projectMissionsFromProjectsBlock,
-  projectTaskSourcesFromProjectsBlock,
   projectRegistryFromProjectsBlock,
   renderProjectsMarkdownBlock,
   PROJECTS_MARKDOWN_BANNER_BLOCK,
+  projectKeyByNameBlock,
   resolveProjectByAliasBlock,
   resolveProjectByCwdBlock,
+  setCachedProjectAliasesBlock,
   setCachedProjectNamesBlock,
+  setCachedProjectRegistryBlock,
 } from '@/services/lego_blocks/units/projectRegistryBlock'
 import { relativizeProjectRootBlock } from '@/services/lego_blocks/units/projectBlock'
 
@@ -293,26 +295,6 @@ describe('the iOS attribution inversion', () => {
   })
 })
 
-describe('project task sources', () => {
-  it('maps a key to where its authored records live and what it calls them', () => {
-    const sources = projectTaskSourcesFromProjectsBlock([
-      { key: 'Thinking-Space', taskDir: '  tasks  ', taskLabel: 'Tasks' },
-      { key: 'F9', taskLabel: '  Thinking  ' },
-    ])
-    expect(sources['Thinking-Space']).toEqual({ dir: 'tasks', label: 'Tasks' })
-    // F9 keeps the default directory but names its half itself.
-    expect(sources.F9).toEqual({ dir: '', label: 'Thinking' })
-  })
-
-  it('omits projects that configure neither, so the defaults apply', () => {
-    const sources = projectTaskSourcesFromProjectsBlock([
-      { key: 'sfw' },
-      { key: '', taskDir: 'tasks' },
-    ])
-    expect(sources).toEqual({})
-  })
-})
-
 describe('project missions', () => {
   it('maps a key to its mission', () => {
     expect(
@@ -328,5 +310,15 @@ describe('project missions', () => {
     expect(
       projectMissionsFromProjectsBlock([{ key: 'sfw', mission: '   ' }, { key: 'nope' }]),
     ).toEqual({})
+  })
+})
+
+describe('projectKeyByNameBlock', () => {
+  afterEach(() => { setCachedProjectRegistryBlock([]); setCachedProjectNamesBlock({}); setCachedProjectAliasesBlock(new Map()) })
+  it('finds a key by the key, a name or an alias, however written, and else keeps the name', () => {
+    setCachedProjectRegistryBlock([{ project: 'Learn-AI', paths: ['/x'] }])
+    setCachedProjectNamesBlock({ garden: 'The Garden' })
+    setCachedProjectAliasesBlock(new Map([['old bench', 'bench']]))
+    expect(['Learn AI', 'learn-ai', 'the garden', 'Old-Bench', 'Nowhere'].map(projectKeyByNameBlock)).toEqual(['Learn-AI', 'Learn-AI', 'garden', 'bench', 'Nowhere'])
   })
 })

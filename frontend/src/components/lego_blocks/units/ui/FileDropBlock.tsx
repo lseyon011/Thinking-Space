@@ -1,5 +1,6 @@
 import { useRef, useState, type DragEvent } from 'react'
 import { Upload } from 'lucide-react'
+import { useTabLayoutBlock } from '@/components/lego_blocks/hooks/useTabLayoutBlock'
 import { Button } from '@/components/lego_blocks/units/ui/button'
 import { showTabErrorNoticeBlock, showTabNoticeBlock } from '@/services/lego_blocks/units/tabNoticeBlock'
 import { saveTabFilesOrch, type TabSavedFileBlock } from '@/services/orchestrators/tabFilesOrch'
@@ -24,14 +25,17 @@ function summary(saved: TabSavedFileBlock[]): string {
  * A place to drop files (or pick them), which saves them unchanged into one of
  * the tab's folders: an inbox for statements, receipts, exports. It never
  * writes over a file (saveTabFilesOrch) and says what it did, in a notice and
- * to `onSaved`. `folder` must be inside the tab's folders (its `dataFolders`).
+ * to `onSaved`; `quiet` for a tab that reads the files and says what came of them
+ * itself: one notice, not two. `folder` must be inside the tab's folders (its `dataFolders`).
  */
-export function FileDropBlock({ tab, folder, onSaved, label = 'Drop files here', hint, accept, className }: {
+export function FileDropBlock({ tab, folder, onSaved, quiet = false, label, hint, accept, className }: {
   tab: string
   /** Vault-relative, inside the tab's folders: "Money/inbox". */
   folder: string
   /** Told what happened to each file, once they are saved. */
   onSaved?: (saved: TabSavedFileBlock[]) => void
+  /** No notice that the files were saved, because `onSaved` gives one. A file that could not be saved is still said. */
+  quiet?: boolean
   label?: string
   /** A quiet line under the label: which files belong here. */
   hint?: string
@@ -39,6 +43,7 @@ export function FileDropBlock({ tab, folder, onSaved, label = 'Drop files here',
   accept?: string
   className?: string
 }) {
+  const { isPhone } = useTabLayoutBlock()
   const picker = useRef<HTMLInputElement>(null)
   const [over, setOver] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -56,7 +61,7 @@ export function FileDropBlock({ tab, folder, onSaved, label = 'Drop files here',
         ...tooLarge.map((file): TabSavedFileBlock => ({ name: file.name, path: null, outcome: 'failed', reason: 'over 200 MB' })),
       ]
       const failed = saved.some(file => file.outcome === 'failed')
-      showTabNoticeBlock({ text: summary(saved), tone: failed ? 'bad' : 'good' })
+      if (failed || !quiet) showTabNoticeBlock({ text: summary(saved), tone: failed ? 'bad' : 'good' })
       onSaved?.(saved)
     } catch (error) {
       showTabErrorNoticeBlock('Could not save the files', error)
@@ -93,9 +98,9 @@ export function FileDropBlock({ tab, folder, onSaved, label = 'Drop files here',
       )}
     >
       <Upload aria-hidden className="h-5 w-5 text-muted-foreground" />
-      <div className="text-body font-medium text-foreground">{busy ? 'Saving…' : label}</div>
+      <div className="text-body font-medium text-foreground">{busy ? 'Saving…' : label ?? (isPhone ? 'Add files' : 'Drop files here')}</div>
       {hint && <div className="text-caption text-muted-foreground">{hint}</div>}
-      <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => picker.current?.click()}>Choose files</Button>
+      <Button type="button" variant="outline" disabled={busy} onClick={() => picker.current?.click()}>Choose files</Button>
       <input ref={picker} type="file" multiple accept={accept} className="hidden" onChange={event => void save(event.currentTarget.files)} />
     </div>
   )

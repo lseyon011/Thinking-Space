@@ -1,10 +1,10 @@
-import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
 import type { Options as ReactMarkdownOptions } from 'react-markdown'
 import 'katex/dist/katex.min.css'
 
-type RemarkPlugins = NonNullable<ReactMarkdownOptions['remarkPlugins']>
+export { markdownMathRemarkPluginsBlock } from '@/services/lego_blocks/integrations/markdownMathOnDemandBlock'
+
 type RehypePlugins = NonNullable<ReactMarkdownOptions['rehypePlugins']>
 
-export const markdownMathRemarkPluginsBlock: RemarkPlugins = [[remarkMath, { singleDollarTextMath: false }]]
+/** Brings KaTeX with it. For notes: `markdownMathOnDemandBlock`. */
 export const markdownMathRehypePluginsBlock: RehypePlugins = [[rehypeKatex, { strict: false, output: 'html' }]]

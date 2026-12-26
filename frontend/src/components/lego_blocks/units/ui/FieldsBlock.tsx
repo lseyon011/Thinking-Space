@@ -1,11 +1,15 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { InlineEditorBlock, preloadInlineEditorBlock, type InlineEditorBlockHandle } from '@/components/lego_blocks/units/ui/InlineEditorBlock'
-import { Check, Search, X } from 'lucide-react'
+import { Check } from 'lucide-react'
+import * as APP_ICONS from '@/components/lego_blocks/units/ui/appIconsBlock'
 import { Button } from '@/components/lego_blocks/units/ui/button'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/lego_blocks/units/ui/select'
 import { Switch } from '@/components/lego_blocks/units/ui/switch'
+import { FIELD_FRAME_CLASS_BLOCK, InputBlock, NativeSelectBlock, PasswordInputBlock, fieldClassBlock } from '@/components/lego_blocks/units/ui/ControlsBlock'
 import type { UseTabSecretBlock } from '@/components/lego_blocks/hooks/useTabSecretBlock'
+import { readTabNumberBlock } from '@/services/lego_blocks/units/tabFormatBlock'
 import { cn } from '@/lib/utils'
+import { ChipBlock } from '@/components/lego_blocks/units/ui/ChipBlock'
+import { IconButtonBlock } from '@/components/lego_blocks/units/ui/TabActionsBlock'
 
 // Everything a person types or picks. Each field is a label, the control, and
 // one line under it (a hint, or the error in its place). `onChange` always
@@ -16,8 +20,8 @@ import { cn } from '@/lib/utils'
 // The two text fields type through `InlineEditorBlock`, so a form in any tab
 // writes with the New Note caret and selection; the other controls stay native.
 
-const CONTROL_CLASS =
-  'w-full rounded-control border border-input bg-background px-3 text-body text-foreground outline-none transition-[border-color,box-shadow] placeholder:text-muted-foreground/70 focus:border-ring focus:ring-2 focus:ring-ring/20 disabled:opacity-50 max-sm:text-base'
+// The look is ControlsBlock's, at a form's height (lg, 36px).
+const CONTROL_CLASS = cn(fieldClassBlock('lg'), 'w-full')
 
 interface FieldChromeProps {
   label?: string
@@ -30,8 +34,7 @@ interface FieldChromeProps {
 
 /** The control's frame for a text field: the same box as CONTROL_CLASS, lit
  *  while anything inside it has focus (the editor is not an <input>). */
-const TEXT_CONTROL_CLASS =
-  'w-full cursor-text rounded-control border border-input bg-background px-3 text-body text-foreground transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20 max-sm:text-base'
+const TEXT_CONTROL_CLASS = `${FIELD_FRAME_CLASS_BLOCK} cursor-text px-3 text-body`
 
 /** The label-control-hint wrapper. Use it directly only around a control the kit does not have. */
 export function FieldBlock({ label, hint, error, htmlFor, labelId, onLabelClick, className, children }: FieldChromeProps & {
@@ -80,7 +83,7 @@ export function TextFieldBlock({
       <div
         ref={frameRef}
         onMouseDown={(e) => { if (e.target === e.currentTarget) { e.preventDefault(); editorRef.current?.focus() } }}
-        className={cn(TEXT_CONTROL_CLASS, 'flex h-9 items-center', disabled && 'opacity-50', chrome.error && 'border-destructive-vivid/60')}
+        className={cn(TEXT_CONTROL_CLASS, 'flex h-9 [@media(pointer:coarse)]:min-h-11 items-center', disabled && 'opacity-50', chrome.error && 'border-destructive-vivid/60')}
       >
         <InlineEditorBlock
           ref={editorRef}
@@ -180,10 +183,18 @@ export function NumberFieldBlock({
   // What is being typed ("1.", "-") is not always a number yet, so the text is kept beside the value.
   const [draft, setDraft] = useState<string | null>(null)
   const shown = draft ?? (value === null ? '' : String(value))
+  const settle = () => {
+    setDraft(null)
+    if (value === null) return
+    // Through its digits: 701 * 0.1 is 70.10000000000001.
+    const stepped = step ? Number((Math.round(value / step) * step).toPrecision(15)) : value
+    const clamped = Math.min(max ?? Infinity, Math.max(min ?? -Infinity, stepped))
+    if (clamped !== value) onChange(clamped)
+  }
   return (
     <FieldBlock {...chrome} htmlFor={id}>
       <div className="relative">
-        <input
+        <InputBlock
           id={id}
           type="text"
           inputMode="decimal"
@@ -192,24 +203,16 @@ export function NumberFieldBlock({
           disabled={disabled}
           aria-invalid={Boolean(chrome.error)}
           onChange={(event) => {
-            const text = event.target.value.replace(',', '.')
-            if (!/^-?\d*\.?\d*$/.test(text)) return
+            const text = event.target.value
+            if (!/^-?[\d.,]*$/.test(text)) return
             setDraft(text)
-            if (text === '' || text === '-' || text === '.') {
-              onChange(null)
-              return
-            }
-            const parsed = Number(text)
-            if (Number.isFinite(parsed)) onChange(parsed)
+            onChange(readTabNumberBlock(text))
           }}
-          onBlur={() => {
-            setDraft(null)
-            if (value === null) return
-            const stepped = step ? Math.round(value / step) * step : value
-            const clamped = Math.min(max ?? Infinity, Math.max(min ?? -Infinity, stepped))
-            if (clamped !== value) onChange(clamped)
-          }}
-          className={cn(CONTROL_CLASS, 'h-9 tabular-nums', unit && 'pr-12', chrome.error && 'border-destructive-vivid/60')}
+          onBlur={settle}
+          // Enter sends the form while the caret is still here: what is sent is what leaving would keep.
+          onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) settle() }}
+          controlSize="lg"
+          className={cn('w-full tabular-nums', unit && 'pr-12')}
         />
         {unit && <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-label text-muted-foreground">{unit}</span>}
       </div>
@@ -224,6 +227,7 @@ export function DateFieldBlock({
   min,
   max,
   disabled,
+  ariaLabel,
   ...chrome
 }: FieldChromeProps & {
   value: string | null
@@ -231,20 +235,24 @@ export function DateFieldBlock({
   min?: string
   max?: string
   disabled?: boolean
+  /** Its name for a screen reader where no `label` is drawn (a day in a ComposerBlock's bottom row). */
+  ariaLabel?: string
 }) {
   const id = useId()
   return (
     <FieldBlock {...chrome} htmlFor={id}>
-      <input
+      <InputBlock
         id={id}
         type="date"
+        aria-label={ariaLabel}
         value={value ?? ''}
         min={min}
         max={max}
         disabled={disabled}
         aria-invalid={Boolean(chrome.error)}
         onChange={event => onChange(event.target.value || null)}
-        className={cn(CONTROL_CLASS, 'h-9', !value && 'text-muted-foreground', chrome.error && 'border-destructive-vivid/60')}
+        controlSize="lg"
+        className={cn('w-full', !value && 'text-muted-foreground')}
       />
     </FieldBlock>
   )
@@ -273,18 +281,23 @@ export function SelectFieldBlock<V extends string>({
 }) {
   const id = useId()
   const normalized = options.map(option => (typeof option === 'string' ? { value: option, label: option } : option))
+  const chosen = normalized.some(option => option.value === value)
   return (
     <FieldBlock {...chrome} htmlFor={id}>
-      {/* '' is "nothing chosen yet"; undefined would hand the field its own memory, and it warns when a choice comes. */}
-      <Select value={value ?? ''} onValueChange={next => onChange(next as V)} disabled={disabled}>
-        <SelectTrigger id={id} className={cn('h-9 text-body max-sm:text-base', chrome.error && 'border-destructive-vivid/60')}>
-          <SelectValue placeholder={placeholder} />
-        </SelectTrigger>
-        {/* Above a side panel (z-121) and a dialog (z-131), where a field usually lives. */}
-        <SelectContent className="z-[150]">
-          {normalized.map(option => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
-        </SelectContent>
-      </Select>
+      <NativeSelectBlock
+        id={id}
+        controlSize="lg"
+        value={value ?? ''}
+        onChange={event => onChange(event.target.value as V)}
+        disabled={disabled}
+        aria-label={chrome.label ? undefined : placeholder}
+        aria-invalid={Boolean(chrome.error)}
+        className={cn('w-full', !chosen && 'text-muted-foreground')}
+      >
+        {/* Nothing chosen yet, or one that is not offered: without this the first would look chosen. */}
+        {!chosen && <option value={value ?? ''} disabled hidden>{placeholder}</option>}
+        {normalized.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+      </NativeSelectBlock>
     </FieldBlock>
   )
 }
@@ -307,7 +320,7 @@ export function SwitchFieldBlock({
 }) {
   const id = useId()
   return (
-    <label htmlFor={id} className={cn('flex cursor-pointer items-center justify-between gap-4', disabled && 'cursor-default opacity-60', className)}>
+    <label htmlFor={id} className={cn('flex items-center justify-between gap-4', disabled && 'cursor-default opacity-60', className)}>
       <span className="min-w-0">
         <span className="block text-body font-medium leading-tight text-foreground">{label}</span>
         {description && <span className="mt-0.5 block text-label leading-snug text-muted-foreground">{description}</span>}
@@ -333,30 +346,31 @@ export function CheckboxBlock({
   disabled?: boolean
   className?: string
 }) {
+  const words = useId()
   const box = (
     <button
       type="button"
       role="checkbox"
       aria-checked={checked}
-      aria-label={label ? undefined : ariaLabel}
+      aria-label={label ? undefined : ariaLabel} aria-labelledby={label ? words : undefined}
       disabled={disabled}
       onClick={(event) => {
         event.stopPropagation()
         onChange(!checked)
       }}
       className={cn(
-        'relative flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[5px] border transition-colors before:absolute before:-inset-2.5 before:content-[\'\'] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-50',
-        checked ? 'border-foreground bg-foreground text-background' : 'border-foreground/30 bg-background hover:border-foreground/60',
+        'relative flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-[background-color,border-color,filter] duration-150 before:absolute before:-inset-2.5 before:content-[\'\'] [@media(pointer:coarse)]:before:-inset-3.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:brightness-90 disabled:opacity-45',
+        checked ? 'border-control-on bg-control-on text-white' : 'border-foreground/30 bg-control hover:border-foreground/50',
       )}
     >
-      {checked && <Check className="h-3 w-3" strokeWidth={3} />}
+      {checked && <Check className="h-2.5 w-2.5" strokeWidth={3.5} />}
     </button>
   )
   if (!label) return <span className={className}>{box}</span>
   return (
     <span className={cn('inline-flex items-center gap-2.5 text-body text-foreground', className)}>
       {box}
-      <span className="cursor-pointer" onClick={() => !disabled && onChange(!checked)}>{label}</span>
+      <span id={words} onClick={() => !disabled && onChange(!checked)}>{label}</span>
     </span>
   )
 }
@@ -368,22 +382,28 @@ export function SearchFieldBlock({
   placeholder = 'Search',
   className,
   autoFocus,
+  list,
 }: {
   value: string
   onChange: (next: string) => void
   placeholder?: string
   className?: string
   autoFocus?: boolean
+  /** The list under the field that the arrow keys move in, and its marked row: what a screen reader says while typing goes on. */
+  list?: { id: string; markedId?: string }
 }) {
   return (
-    <div className={cn('relative w-full max-w-[280px]', className)}>
-      <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-      <input
+    // A width of the caller's own is not held to the usual one: 340 was asked for, and the words in it were cut off.
+    // On a phone it is as wide as what stands under it
+    <div className={cn('relative w-full', /(^|\s)w-/.test(className ?? '') ? 'max-w-full' : 'sm:max-w-[280px]', className)}>
+      <APP_ICONS.search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+      <InputBlock
         type="search"
         autoFocus={autoFocus}
         value={value}
         placeholder={placeholder}
         aria-label={placeholder}
+        {...(list && { role: 'combobox', 'aria-autocomplete': 'list', 'aria-expanded': true, 'aria-controls': list.id, 'aria-activedescendant': list.markedId })}
         onChange={event => onChange(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === 'Escape' && value) {
@@ -391,17 +411,10 @@ export function SearchFieldBlock({
             onChange('')
           }
         }}
-        className={cn(CONTROL_CLASS, 'h-8 pl-8 pr-8 [&::-webkit-search-cancel-button]:hidden')}
+        className="w-full pl-8 pr-8"
       />
       {value && (
-        <button
-          type="button"
-          aria-label="Clear search"
-          onClick={() => onChange('')}
-          className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
+        <IconButtonBlock size="sm" icon={APP_ICONS.close} label="Clear search" className="absolute right-0.5 top-1/2 -translate-y-1/2" onClick={() => onChange('')} />
       )}
     </div>
   )
@@ -425,9 +438,10 @@ export function TagsFieldBlock({
   const [draft, setDraft] = useState('')
   const inputRef = useRef<HTMLInputElement | null>(null)
   const add = (raw: string) => {
-    const tag = raw.trim().replace(/,+$/, '').trim()
     setDraft('')
-    if (tag && !value.some(existing => existing.toLowerCase() === tag.toLowerCase())) onChange([...value, tag])
+    // "oak, pine" pasted is two: a comma ends a tag, wherever it came from.
+    const next = raw.split(',').map(tag => tag.trim()).reduce((tags, tag) => (tag && !tags.some(existing => existing.toLowerCase() === tag.toLowerCase()) ? [...tags, tag] : tags), value)
+    if (next !== value) onChange(next)
   }
   const offered = draft.trim()
     ? suggestions.filter(tag => tag.toLowerCase().startsWith(draft.trim().toLowerCase()) && !value.includes(tag)).slice(0, 5)
@@ -435,18 +449,14 @@ export function TagsFieldBlock({
   return (
     <FieldBlock {...chrome} htmlFor={id}>
       <div
-        className={cn(CONTROL_CLASS, 'flex min-h-9 flex-wrap items-center gap-1.5 px-2 py-1.5 focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20')}
+        className={cn(FIELD_FRAME_CLASS_BLOCK, 'flex min-h-9 [@media(pointer:coarse)]:min-h-11 cursor-text flex-wrap items-center gap-1.5 px-2 py-1.5 text-body')}
         onClick={() => inputRef.current?.focus()}
       >
         {value.map(tag => (
-          <span key={tag} className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-label text-foreground">
-            {tag}
-            <button type="button" aria-label={`Remove ${tag}`} onClick={() => onChange(value.filter(existing => existing !== tag))} className="rounded-full text-muted-foreground hover:text-foreground">
-              <X className="h-3 w-3" />
-            </button>
-          </span>
+          <ChipBlock key={tag} size="sm" onRemove={() => onChange(value.filter(existing => existing !== tag))}>{tag}</ChipBlock>
         ))}
-        <input
+        <InputBlock
+          bare
           ref={inputRef}
           id={id}
           value={draft}
@@ -465,15 +475,13 @@ export function TagsFieldBlock({
             }
           }}
           onBlur={() => add(draft)}
-          className="min-w-[80px] flex-1 bg-transparent text-body outline-none placeholder:text-muted-foreground/70 max-sm:text-base"
+          className="min-w-[80px] flex-1"
         />
       </div>
       {offered.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           {offered.map(tag => (
-            <button key={tag} type="button" onMouseDown={event => event.preventDefault()} onClick={() => add(tag)} className="rounded-full border border-border/70 px-2 py-0.5 text-label text-muted-foreground hover:bg-muted hover:text-foreground">
-              {tag}
-            </button>
+            <ChipBlock key={tag} size="sm" onMouseDown={event => event.preventDefault()} onClick={() => add(tag)}>{tag}</ChipBlock>
           ))}
         </div>
       )}
@@ -521,10 +529,12 @@ export function SecretFieldBlock({
       hint={hint ?? (secret.saved ? `Saved ${secret.hint} · only ever sent to ${secret.host}` : 'Kept encrypted on this Mac. The page cannot read it back.')}
     >
       <div className="flex items-center gap-2">
-        <input
+        <PasswordInputBlock
           id={id}
-          type="password"
-          autoComplete="off"
+          controlSize="lg"
+          revealLabel="Show key"
+          onPasteText={setDraft}
+          className="flex-1"
           value={draft}
           placeholder={secret.saved ? 'Paste a new key to replace it' : placeholder}
           onChange={event => setDraft(event.target.value)}
@@ -534,10 +544,9 @@ export function SecretFieldBlock({
               void save()
             }
           }}
-          className={cn(CONTROL_CLASS, 'h-9')}
         />
-        <Button type="button" size="sm" disabled={!draft.trim() || busy} onClick={() => void save()}>Save</Button>
-        {secret.saved && <Button type="button" size="sm" variant="outline" onClick={() => void secret.clear()}>Clear</Button>}
+        <Button type="button" disabled={!draft.trim() || busy} onClick={() => void save()}>Save</Button>
+        {secret.saved && <Button type="button" variant="outline" onClick={() => void secret.clear()}>Clear</Button>}
       </div>
     </FieldBlock>
   )
@@ -570,17 +579,17 @@ export function FieldRowBlock({ children }: { children: ReactNode }) {
 /** The Save and Cancel pair that ends a form. Save is a submit button. */
 export function FormActionsBlock({
   submitLabel = 'Save',
-  busyLabel = 'Saving…',
+  busyLabel,
   onCancel,
   busy,
   disabled,
   extra,
 }: {
   submitLabel?: string
-  /** What the button says while busy: "Writing…". */
+  /** What the button says while busy, where that is more than saving: "Writing…". */
   busyLabel?: string
   onCancel?: () => void
-  /** While saving: the button says so and cannot be pressed twice. */
+  /** While saving: the button shows it and cannot be pressed twice. */
   busy?: boolean
   disabled?: boolean
   /** On the far left, away from Save: a quiet "Remove". */
@@ -590,8 +599,8 @@ export function FormActionsBlock({
     <div className="flex items-center gap-2">
       {extra}
       <div className="ml-auto flex items-center gap-2">
-        {onCancel && <Button type="button" size="sm" variant="ghost" onClick={onCancel}>Cancel</Button>}
-        <Button type="submit" size="sm" disabled={busy || disabled}>{busy ? busyLabel : submitLabel}</Button>
+        {onCancel && <Button type="button" variant="outline" onClick={onCancel}>Cancel</Button>}
+        <Button type="submit" busy={busy ?? false} busyLabel={busyLabel} disabled={disabled && !busy}>{submitLabel}</Button>
       </div>
     </div>
   )

@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useVisibleIntervalBlock } from '@/components/lego_blocks/hooks/shared/useVisibleIntervalBlock'
 import type { ClosedSessionBlock, OpenSessionBlock } from '@/services/orchestrators/openSessionsOrch'
-import type { ClaudeSessionShownBlock } from '@/services/lego_blocks/units/openClaudeSessionTypesBlock'
+import type { ClaudeSessionStartInputBlock } from '@/services/lego_blocks/units/claudeSessionStartTypesBlock'
+import type { ClaudeSessionLeftoversBlock, ClaudeSessionShownBlock, ClaudeSessionStartedBlock, ClaudeSessionStoredBlock } from '@/services/lego_blocks/units/openClaudeSessionTypesBlock'
 
 const LOOK_AGAIN_MS = 10_000
+/** Claude Code takes some seconds to start in a new tab. */
+const OPENS_WITHIN_MS = 25_000
+const LOOK_FOR_NEW_MS = 1_000
 // Fetched when asked for: the AI-activity layer is not part of the app's start.
 /** What the last look found, so that opening a page again shows it at once. */
 let latest: OpenSessionBlock[] | null = null
@@ -20,10 +24,18 @@ export interface UseOpenSessionsBlock {
   /** Why the last look failed, in plain words. */
   error: string | null
   reload: () => Promise<void>
+  /** Of each idle one, by its id: what closing it now would leave behind, and the memory it holds. It runs git in their folders, so ask once a minute at most. */
+  leftovers: () => Promise<Record<string, ClaudeSessionLeftoversBlock>>
   /** Sessions that are not open, by words in their name, first prompt or project. */
   searchClosed: (query: string) => Promise<ClosedSessionBlock[]>
   /** Bring one on screen in iTerm: its tab, or a new one that resumes it. Throws a plain sentence. */
   show: (id: string) => Promise<ClaudeSessionShownBlock>
+  /** Close an idle one with its tab, to be opened again by `show`. The app asks the person first; `cancelled` when they say no. Throws a plain sentence when it cannot be. */
+  store: (id: string, how?: 'store' | 'close') => Promise<ClaudeSessionStoredBlock>
+  /** Start one for a project, to coordinate it or for a topic a tab keeps for it. The app asks the person first; `cancelled` when they say no. Goes to it when it is open already. */
+  start: (input: ClaudeSessionStartInputBlock) => Promise<ClaudeSessionStartedBlock>
+  /** After `show` or `start` said `opened-tab`: until the session in that tab is among the open ones, or half a minute at most. Its tab is there before it is. */
+  untilOpen: () => Promise<void>
 }
 
 /**
@@ -57,11 +69,33 @@ export function useOpenSessionsBlock(): UseOpenSessionsBlock {
 
   const searchClosed = useCallback(async (query: string) =>
     (await orch()).searchClosedSessionsOrch(query, new Set(sessions?.map(session => session.id))), [sessions])
+  const leftovers = useCallback(async () => (await orch()).loadSessionLeftoversOrch(), [])
   const show = useCallback(async (id: string) => {
     const shown = await (await orch()).showSessionOrch(id)
     void reload()
     return shown
   }, [reload])
 
-  return { available, sessions, error, reload, searchClosed, show }
+  const store = useCallback(async (id: string, how?: 'store' | 'close') => {
+    const stored = await (await orch()).storeSessionOrch(id, how)
+    await reload()
+    return stored
+  }, [reload])
+
+  const start = useCallback(async (input: ClaudeSessionStartInputBlock) => {
+    const started = await (await orch()).startSessionOrch(input)
+    void reload()
+    return started
+  }, [reload])
+
+  const untilOpen = useCallback(async () => {
+    const before = new Set(latest?.map(session => session.id))
+    for (const end = Date.now() + OPENS_WITHIN_MS; Date.now() < end;) {
+      await new Promise(resolve => setTimeout(resolve, LOOK_FOR_NEW_MS))
+      await reload()
+      if (latest?.some(session => !before.has(session.id))) return
+    }
+  }, [reload])
+
+  return { available, sessions, error, reload, leftovers, searchClosed, show, store, start, untilOpen }
 }

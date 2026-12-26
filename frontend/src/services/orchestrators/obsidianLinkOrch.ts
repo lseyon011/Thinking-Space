@@ -1,3 +1,4 @@
+import { dirnameLinkPathBlock, foundByBlock, joinLinkPathBlock, leafLinkPathBlock, mayHaveAccentsBlock, normalizeLinkPathBlock, spelledAsFileBlock } from '@/services/lego_blocks/units/linkPathBlock'
 import {
   buildWikilinkSuggestionsBlock,
   buildThinkingSpaceWikilinkHrefBlock,
@@ -7,9 +8,10 @@ import {
   splitTextByWikilinksBlock,
   type ResolveWikilinkPathBlockResult,
   type WikilinkSuggestionBlock,
-} from '@/services/lego_blocks/integrations/obsidianWikilinkBlock'
+} from '@/services/lego_blocks/units/obsidianWikilinkBlock'
 import { listMarkdownPaths } from './fileSystemOrch'
 import { getVaultFS } from '@/services/lego_blocks/integrations/fsBlock'
+import { getVaultAssetIndexPaths, onCacheTablesWrittenBlock } from '@/services/lego_blocks/integrations/dbBlock'
 
 const WIKILINK_CACHE_TTL_MS = 20_000
 
@@ -136,61 +138,79 @@ export async function resolveWikilinkTargetOrch(input: {
   })
 }
 
-function normalizeAssetCandidatePathBlock(path: string): string {
-  const sanitized = path.replace(/\\/g, '/').trim()
-  if (!sanitized) return ''
-  const parts = sanitized.split('/').filter(Boolean)
-  const stack: string[] = []
-  for (const part of parts) {
-    if (part === '.') continue
-    if (part === '..') {
-      if (stack.length > 0) stack.pop()
-      continue
-    }
-    stack.push(part)
+// Every file that is not a note, under its own name in small letters, from the list the last sync kept. Read when a
+// picture is first looked for by its name, held for the next one, and let go when a sync writes the list. Only what has
+// the name asked for goes on to be weighed: the full table of a vault's names (four for each file) made 60 MB of 20,000 files.
+let assetsByName: Promise<Map<string, string | string[]>> | null = null
+let watchesAssets = false
+
+function byName(paths: string[]): Map<string, string | string[]> {
+  const names = new Map<string, string | string[]>()
+  for (const path of paths) {
+    const name = foundByBlock(path.slice(path.lastIndexOf('/') + 1))
+    const before = names.get(name)
+    if (before === undefined) names.set(name, path)
+    else if (typeof before === 'string') names.set(name, [before, path])
+    else before.push(path)
   }
-  return stack.join('/')
+  return names
 }
 
-function dirnameAssetCandidatePathBlock(path: string): string {
-  const normalized = normalizeAssetCandidatePathBlock(path)
-  const idx = normalized.lastIndexOf('/')
-  if (idx < 0) return ''
-  return normalized.slice(0, idx)
+async function assetsNamed(name: string): Promise<string[]> {
+  if (!watchesAssets) {
+    watchesAssets = true
+    onCacheTablesWrittenBlock(['assets'], () => { assetsByName = null })
+  }
+  const reading = assetsByName ?? getVaultAssetIndexPaths().then(byName)
+  assetsByName = reading
+  reading.catch(() => { if (assetsByName === reading) assetsByName = null })
+  const names = await reading
+  return [name, `${name}.excalidraw`].flatMap(each => names.get(foundByBlock(each)) ?? [])
 }
 
-function joinAssetCandidatePathBlock(parent: string, child: string): string {
-  const base = normalizeAssetCandidatePathBlock(parent)
-  const rel = child.replace(/\\/g, '/').trim()
-  if (!base) return normalizeAssetCandidatePathBlock(rel)
-  if (!rel) return base
-  return normalizeAssetCandidatePathBlock(`${base}/${rel}`)
+/** Tells when files other than notes came or went: a picture that was not found looks again. Returns the unsubscribe. */
+export function onVaultAssetsListedOrch(listener: () => void): () => void {
+  return onCacheTablesWrittenBlock(['assets'], listener)
 }
 
+/** Where the picture or file a link names is: beside the note, at the path it gives, or, for a bare name, the nearest file of that name. */
 export async function resolveWikilinkAssetTargetOrch(input: {
   currentPath: string
   target: string
 }): Promise<string | null> {
-  const parsed = parseWikilinkTargetBlock(input.target)
-  const rawPath = parsed.path.trim()
+  return resolveMarkdownLinkFileOrch({ currentPath: input.currentPath, path: parseWikilinkTargetBlock(input.target).path })
+}
+
+/** The same for a plain markdown link or picture, whose path is decoded already: a # in it belongs to the name. */
+export async function resolveMarkdownLinkFileOrch(input: {
+  currentPath: string
+  path: string
+}): Promise<string | null> {
+  const rawPath = input.path.trim()
   if (!rawPath) return null
   const normalizedRawPath = rawPath.replace(/\\/g, '/')
-  const currentDir = dirnameAssetCandidatePathBlock(input.currentPath)
+  const currentDir = dirnameLinkPathBlock(input.currentPath)
   const fs = getVaultFS()
 
   const candidates = new Set<string>()
   if (normalizedRawPath.startsWith('/')) {
-    candidates.add(normalizeAssetCandidatePathBlock(normalizedRawPath.slice(1)))
+    candidates.add(normalizeLinkPathBlock(normalizedRawPath.slice(1)))
   } else {
-    candidates.add(joinAssetCandidatePathBlock(currentDir, normalizedRawPath))
-    candidates.add(normalizeAssetCandidatePathBlock(normalizedRawPath))
+    candidates.add(joinLinkPathBlock(currentDir, normalizedRawPath))
+    candidates.add(normalizeLinkPathBlock(normalizedRawPath))
   }
 
   for (const candidate of candidates) {
     if (!candidate) continue
-    if (await fs.exists(candidate)) return candidate
+    if (!(await fs.exists(candidate))) continue
+    if (!mayHaveAccentsBlock(candidate)) return candidate
+    // The disk finds a name with an accent however it is written; the app knows the file by its own spelling
+    return spelledAsFileBlock(candidate, await (/\.md$/i.test(candidate) ? getCachedMarkdownPaths() : assetsNamed(leafLinkPathBlock(candidate))).catch(() => []))
   }
-  return null
+
+  if (normalizedRawPath.includes('/')) return null
+  const { path } = resolveWikilinkPathBlock({ currentPath: input.currentPath, target: normalizedRawPath, candidatePaths: await assetsNamed(normalizedRawPath).catch(() => []) })
+  return path && await fs.exists(path) ? path : null
 }
 
 export async function getWikilinkSuggestionsOrch(input: {

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { cn } from '@/lib/utils'
+import { InputBlock } from '@/components/lego_blocks/units/ui/ControlsBlock'
 
 /* The whole navigation surface for a touch reader: where you are, and a way to
    get somewhere else.
@@ -33,7 +34,7 @@ export default function PdfPageScrubberBlock({
   return (
     <div
       className={cn(
-        'pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center px-4 pb-[max(1rem,env(safe-area-inset-bottom))]',
+        'pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center px-4 pb-[max(1rem,var(--ltm-safe-bottom,0px))]',
         'transition-opacity duration-200 ease-out',
         shown ? 'opacity-100' : 'opacity-0',
         className,
@@ -44,15 +45,15 @@ export default function PdfPageScrubberBlock({
     >
       <div
         className={cn(
-          'flex w-full max-w-md items-center gap-3 rounded-full border border-border/60 bg-card/90 px-4 py-2 shadow-lg backdrop-blur',
+          'flex w-full max-w-md items-center gap-3 rounded-full border border-border/60 bg-card px-4 py-2 shadow-lg',
           shown && 'pointer-events-auto',
         )}
         onClick={(event) => event.stopPropagation()}
       >
-        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+        <span className="shrink-0 text-label leading-4 tabular-nums text-muted-foreground">
           {pageNumber} / {numPages}
         </span>
-        <input
+        <InputBlock
           type="range"
           min={1}
           max={numPages}
@@ -66,7 +67,7 @@ export default function PdfPageScrubberBlock({
              queues dozens of competing animations and the page never settles
              where the thumb is. */
           onChange={(event) => onSeek(Number(event.target.value), scrubbing)}
-          className="h-1 w-full cursor-pointer appearance-none rounded-full bg-border accent-primary"
+          className="h-1 w-full rounded-full bg-border"
           aria-label="Page"
         />
       </div>

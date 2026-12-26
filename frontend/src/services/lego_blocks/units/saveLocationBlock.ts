@@ -5,7 +5,7 @@
 // "Vault" is our word, not theirs, so the provider is named whenever the vault
 // path gives it away, and anything else synced is still called the cloud.
 
-/** Mirrors `BROWSER_VAULT_ROOT_BLOCK` (fsBlock); a unit can't import an integration. */
+/** Mirrors `BROWSER_VAULT_ROOT_BLOCK` (browserVaultFsBlock); a unit can't import an integration. */
 const BROWSER_VAULT_ROOT = 'browser-fs'
 
 export type SaveLocationKindBlock = 'icloud' | 'google-drive' | 'dropbox' | 'onedrive' | 'cloud' | 'folder' | 'device'
@@ -17,7 +17,8 @@ export interface SaveLocationBlock {
   synced: boolean
 }
 
-export function saveLocationBlock(vaultRoot: string | null, platform: { isMac: boolean }): SaveLocationBlock {
+/** `device`: what the app calls it, such as "This iPhone" (thisDeviceLabelBlock). */
+export function saveLocationBlock(vaultRoot: string | null, device: string): SaveLocationBlock {
   const root = vaultRoot ?? ''
   // The web build's vault is a folder the browser was handed (File System
   // Access). The browser never reveals its real path, so whether it is synced
@@ -31,7 +32,19 @@ export function saveLocationBlock(vaultRoot: string | null, platform: { isMac: b
   if (/CloudStorage|Box Sync|pCloud|Sync\.com|Nextcloud|Syncthing/i.test(root)) {
     return { kind: 'cloud', phrase: 'to the cloud', synced: true }
   }
-  return { kind: 'device', phrase: platform.isMac ? 'on this Mac' : 'on this device', synced: false }
+  return { kind: 'device', phrase: `on ${device.replace(/^This/, 'this')}`, synced: false }
+}
+
+/** Where a folder is, as the Files app on the iPhone and iPad names it. */
+export function folderIsInBlock(place: string, device: string): string {
+  switch (saveLocationBlock(place, device).kind) {
+    case 'icloud': return 'iCloud Drive'
+    case 'google-drive': return 'Google Drive'
+    case 'dropbox': return 'Dropbox'
+    case 'onedrive': return 'OneDrive'
+    case 'cloud': return 'Cloud storage'
+    default: return `On My ${device.replace(/^This /, '')}`
+  }
 }
 
 /** The status line's states. `pending` is typed-but-not-yet-written: shown as

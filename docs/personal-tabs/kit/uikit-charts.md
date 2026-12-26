@@ -1,0 +1,58 @@
+# UIKit: what the chart can do
+
+`ChartBlock` for more than a plain line or bars. When to use a chart, and the other pieces: [uikit-tables.md](uikit-tables.md).
+
+A chart names itself to a screen reader from its series' labels and its first and last point, so give each series a `label` that says what it is. The arrow keys move along it and Enter does what a click does (`onPick`). A ring is one picture with every slice in its name: what `onPick` opens must be in a list beside it too.
+
+On `ChartBlock`, beyond `kind`, `data`, `xKey` and `series`:
+
+| To… | Use |
+|---|---|
+| mix bars, lines and points | `draw` on a series |
+| show what is expected or compared against | `dash` (`dashed`, `dotted`), a thinner `width`, `opacity` |
+| show something that holds until it changes | `shape: 'step'` |
+| colour each bar by what it is, or light the one picked | `colorOf`, `opacityOf` |
+| write the amounts on the bars | `valueLabel` |
+| pile parts into one bar | the same `stack` name on each, `round` on the top and bottom ones |
+| mark a day, an average, a target range or an act | `marks` (`ChartMarkBlock[]`: `kind` `line`, `area` or `dot`) |
+| write an amount at the right edge: the figure now, a target, a high | `edge` (`ChartEdgeBlock[]`: `y`, `label`, `note`, `filled` for the one that matters, `from` for a fine line from its day). The first keep their place, the others make way |
+| say when things happened, under the plot | `strip` (`ChartStripBlock`: `label` and `items`, each a `ChartStripItemBlock` with a letter, a short `note`, a `name`, and a `tip` for pointing at it). Close together they lose their notes, then their letters. Without a letter, a dot |
+| draw a year as wide as a year, built of its quarters | `spans` (`ChartSpanBlock[]`: `x` and `y` from and to, `color`, `hatched` for what is expected, a `label` inside where it fits, a `title` over it, or several to take the longest that fits); `halo` on a line that runs over them |
+| say what a few points are | `callouts` (`ChartCalloutBlock[]`: a dot with a `label` and a `note`, which make way for each other; the first choose first) |
+| shade between two lines | `from` on an area: the property it starts at |
+| place points by value, so a gap in time looks like one | `x={{ scale: 'time' }}` (or `'number'`) |
+| shorten the axis words | `y={{ format }}`, `formatXTitle` for the tooltip |
+| name many bars | `x={{ tilt: true }}` writes every label on a slant; `x={{ hide: true }}` when a chart right below has the same ones |
+| write a stack's total over it | a mark `{ kind: 'dot', x, y: total, size: 0, label }`, never a label on its top part, which goes astray where that part is empty |
+| fill parts of one sum as areas | `solid` on each series, their amounts added up beforehand, the largest first |
+| say more on hover, empty points too | `tooltip`; `tooltipOnTop` keeps a large one clear of the lines |
+| go somewhere on a click | `onPick` |
+| draw it in a panel of your own | `bare`, with a `ChartLegendBlock`; `height="fill"` |
+
+Round steps for a scale you work out yourself: `chartStepBlock(span, count)`, the 1, 2, 5 or 10 that gives about `count` amounts.
+
+A colour is one value or a `ChartColorBlock` with one for each mode.
+
+## A grid of figures as a chart
+
+`NumberGridBlock` with `chart` (`NumberGridChartBlock`) has one row over it: your own controls (`choices`), and at the right lines, comparison, many small ones, stacked | table, chart | what it is drawn on, copy. It opens as the table; the kind that was pressed is kept on this device under its `id`.
+
+- `format` writes an amount; `measure` and `across` name the two axes; `isNewestFirst` where the columns run from new to old.
+- A column needs a `name` in plain words to be drawn. `part` ("3 months") when it is not a whole one: it is never joined to the others or compared with them. `before` is the key of the column it is compared with: for a quarter, the same one a year ago.
+- A cell gives its `amount` when its `value` is more than a number, a row its `name` when its `label` is more than words.
+- Each `heading` with its rows is one section, and one is drawn at a time: the chart's title is the menu of them. `isParts` on a heading says that its rows add up to a whole; only then can they be stacked.
+- A row has one colour in all four kinds, by its place in its section. `null` is nothing there, never 0: a line ends.
+
+## The look of figures across a page
+
+A `SummaryPanelBlock` with `across` has a `look` (`SummaryLookBlock`):
+
+| `look` | It fits when | It needs |
+|---|---|---|
+| `plain` (left out) | the figures stand each for itself: a price, a count, a date | nothing |
+| `lines` | how each figure moved matters as much as where it stands: weight, hours, spending month by month | `history` on the rows, and on the panel for the large figure: numbers, oldest first. A figure without one has no line and keeps its room |
+| `parts` | the figures are one whole cut up: where the money, the week or the storage went | `amount` on every row, and `whole` (`{ amount, words }`, such as "of $48,200.00 that came in"). `amount` on the panel when the large figure is a part too: what is left |
+
+Parts are a whole when there are two to ten, none is below zero, and together they come to the whole within 1%, which is what rounding takes. Where more was spent than came in, they are none. A look that is not true of the figures is drawn plain, and in development the console and `npm run look` say why (`[kit] …`), so data that changes never shows a false bar.
+
+**Ask the person which one, once, when the tab is made**, in their words and with your own suggestion and why: "Your five figures add up to what came in. I would show them as one bar, so you see at once where it went. Or with a small line under each for how it moved, or just the numbers. Which do you like?" Offer only the looks that are true of their figures; if that is only the plain one, do not ask. They can have it changed later by saying so: it is one word in the code.

@@ -1,83 +1,27 @@
-import { type Dispatch, type MutableRefObject, type SetStateAction } from 'react'
-import { X, FileText, Pencil, BookOpenText, Maximize2 } from 'lucide-react'
-import { SaveStatusBlock } from '@/components/lego_blocks/units/SaveStatusBlock'
-import { type SaveStatusKindBlock } from '@/services/lego_blocks/units/saveLocationBlock'
-import { type ExcalidrawSaveTriggerBlock } from '@/services/lego_blocks/units/excalidrawSaveGuardBlock'
-import { openFileInNewTabOrch } from '@/services/orchestrators/fileSystemOrch'
-import MarkdownRichEditorBlock from '@/components/lego_blocks/integrations/MarkdownRichEditorLazyBlock'
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/lego_blocks/units/ui/tooltip'
-import InfoPanelToggleButtonBlock from '@/components/lego_blocks/units/InfoPanelToggleButtonBlock'
-import OverflowMenuButtonBlock from '@/components/lego_blocks/units/ui/OverflowMenuButtonBlock'
-import { type ContextMenuEntryBlock } from '@/components/lego_blocks/units/ui/ContextMenuBlock'
+import type { Dispatch, MutableRefObject, SetStateAction } from 'react'
+import type { SaveStatusKindBlock } from '@/services/lego_blocks/units/saveLocationBlock'
+import type { ExcalidrawSaveTriggerBlock } from '@/services/lego_blocks/units/excalidrawSaveGuardBlock'
+import type { ContextMenuEntryBlock } from '@/components/lego_blocks/units/ui/ContextMenuBlock'
 import { cn } from '@/lib/utils'
-import { type MarkdownMeta, type MarkdownFrontmatterMetaState } from '@/components/lego_blocks/units/MarkdownDocumentContentBlock'
-import { type MemorizedSession } from '@/services/lego_blocks/units/memorizedSessionsBlock'
+import type { MarkdownMeta } from '@/components/lego_blocks/units/MarkdownDocumentContentBlock'
+import type { MarkdownFrontmatterMetaState } from '@/services/lego_blocks/units/frontmatterTextBlock'
+import type { MemorizedSession } from '@/services/lego_blocks/units/memorizedSessionsBlock'
+import MarkdownDocumentActionsBlock from './MarkdownDocumentActionsBlock'
+import MarkdownDocumentDetailsBlock from './MarkdownDocumentDetailsBlock'
+import MarkdownDocumentNameBlock from './MarkdownDocumentNameBlock'
 
-function formatMemorizedTimeRange(startedIso: string, endedIso: string): string {
-  const fmt = (iso: string) =>
-    new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
-  return `${fmt(startedIso)}–${fmt(endedIso)}`
-}
-
-/** The document's header: title, rename, path, actions and status. Moved out of MarkdownDocumentBlock.tsx unchanged (2026-12-18). */
-export default function MarkdownDocumentHeaderBlock({
-  besideSidebar,
-  breadcrumb,
-  canRenameInHeader,
-  chromeContainerRef,
-  closeDocument,
-  commitHeaderRename,
-  error,
-  filename,
-  filenameDraft,
-  finishEditing,
-  frontmatterMeta,
-  handleSave,
-  headerMenuEntries,
-  headerPeek,
-  headerRenameInputRef,
-  hideTopBarInView,
-  htmlHeaderCollapses,
-  htmlRunsToEdges,
-  isEditing,
-  isExcalidrawDoc,
-  isExternalDocument,
-  isHeaderHidden,
-  isHeaderRenameActive,
-  isIosPhone,
-  isLinkedDocument,
-  lastSavedAt,
-  loading,
-  longPressToEditActive,
-  memorizedSessions,
-  meta,
-  onClose,
-  onOpenAsNotebook,
-  path,
-  renameError,
-  renaming,
-  saveConfirmToken,
-  saveStatus,
-  saving,
-  setDraftFrontmatterYaml,
-  setExcalidrawImmersive,
-  setFilenameDraft,
-  setIsHeaderRenameActive,
-  setRenameError,
-  setSaveConfirmToken,
-  setShowMeta,
-  showCloseButton,
-  showMeta,
-  startEditing,
-  startHeaderRename,
-  headerHeight,
-}: {
+export interface MarkdownDocumentHeaderProps {
   headerHeight: number
+  /** Reading with the whole window, as the PDF and book readers have it. */
+  isFullScreen: boolean
+  toggleFullScreen: () => void
   besideSidebar: boolean
   breadcrumb: string
   canRenameInHeader: boolean
   chromeContainerRef: MutableRefObject<HTMLDivElement | null>
   closeDocument: () => Promise<void>
+  /** False while what was typed could not be put in the file. */
+  saveBeforeLeaving: () => Promise<boolean>
   commitHeaderRename: () => Promise<void>
   error: string | null
   filename: string
@@ -86,6 +30,8 @@ export default function MarkdownDocumentHeaderBlock({
   frontmatterMeta: MarkdownFrontmatterMetaState
   handleSave: (trigger?: ExcalidrawSaveTriggerBlock) => Promise<void>
   headerMenuEntries: ContextMenuEntryBlock[]
+  /** The note's scroller, for the reading pacer. */
+  pacerScrollRef?: MutableRefObject<HTMLDivElement | null>
   headerPeek: { peeking: boolean; zoneProps: { onMouseEnter: () => void; onMouseLeave: () => void; }; regionProps: { onMouseEnter: () => void; onMouseLeave: () => void; }; }
   headerRenameInputRef: MutableRefObject<HTMLInputElement | null>
   hideTopBarInView: boolean
@@ -105,6 +51,10 @@ export default function MarkdownDocumentHeaderBlock({
   meta: MarkdownMeta | null
   onClose: (() => void) | undefined
   onOpenAsNotebook: ((path: string) => void) | undefined
+  mindmapOpen: boolean
+  setMindmapOpen: Dispatch<SetStateAction<boolean>>
+  /** Takes the place in the row where the reading view puts Contents and Mindmap. */
+  setReadingToolsHost: (host: HTMLElement | null) => void
   path: string
   renameError: string | null
   renaming: boolean
@@ -122,13 +72,16 @@ export default function MarkdownDocumentHeaderBlock({
   showMeta: boolean
   startEditing: () => void
   startHeaderRename: () => void
-}) {
+}
+
+/** The document's header: the frame that hides, peeks and sticks. What stands in it is three parts, each handed these props and naming the ones it uses. */
+export default function MarkdownDocumentHeaderBlock(props: MarkdownDocumentHeaderProps) {
+  const { besideSidebar, chromeContainerRef, headerHeight, headerPeek, hideTopBarInView, htmlHeaderCollapses, htmlRunsToEdges, isHeaderHidden, isIosPhone, meta, showMeta } = props
   return (
-    <>
     <div
       ref={chromeContainerRef}
       className={cn(
-        'z-40 bg-card',
+        'z-40 bg-paper',
         // An HTML page scrolls inside its own webview, so the header is
         // not in the scrolled flow: sliding it away would leave its gap
         // behind. Pull it out of the layout instead and let the page
@@ -157,327 +110,26 @@ export default function MarkdownDocumentHeaderBlock({
     >
       <div
         className={cn(
-          hideTopBarInView && 'bg-card shadow-float transition-[transform,opacity] duration-200 ease-out',
+          hideTopBarInView && 'bg-paper shadow-float transition-[transform,opacity] duration-200 ease-out',
           hideTopBarInView && !headerPeek.peeking && 'pointer-events-none -translate-y-full opacity-0',
         )}
       >
       <div
         className={cn(
           'ts-md-header ts-doc-header flex items-start justify-between gap-3 border-b border-border/50',
-          isIosPhone ? 'flex-col items-stretch px-4 py-3.5' : 'px-6 py-5',
-          htmlRunsToEdges && (isIosPhone ? 'pr-6' : 'pr-8'),
+          // Under a finger the buttons are 44pt high, and the name stands level with them.
+          isIosPhone ? 'items-center py-0 pl-4 pr-1' : 'px-6 py-5 [@media(pointer:coarse)]:items-center',
+          htmlRunsToEdges && (isIosPhone ? 'pr-1' : 'pr-8'),
           htmlRunsToEdges && !besideSidebar && (isIosPhone ? 'pl-6' : 'pl-8'),
         )}
       >
-        <div className={cn('min-w-0 flex-1', isIosPhone && 'w-full')}>
-          <div className="flex w-full min-w-0 items-center gap-2">
-            <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
-            {isEditing && canRenameInHeader && isHeaderRenameActive ? (
-              <input
-                ref={headerRenameInputRef}
-                type="text"
-                value={filenameDraft}
-                onChange={(event) => {
-                  setFilenameDraft(event.target.value)
-                  if (renameError) setRenameError(null)
-                }}
-                onBlur={() => { void commitHeaderRename() }}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') {
-                    event.preventDefault()
-                    void commitHeaderRename()
-                    return
-                  }
-                  if (event.key === 'Escape') {
-                    event.preventDefault()
-                    setFilenameDraft(filename)
-                    setRenameError(null)
-                    setIsHeaderRenameActive(false)
-                  }
-                }}
-                disabled={renaming || saving}
-                className="h-8 min-w-0 flex-1 appearance-none border-0 bg-transparent px-0 text-sm font-medium shadow-none outline-none ring-0 focus:border-0 focus:bg-transparent focus:shadow-none focus:outline-none focus:ring-0 focus-visible:outline-none focus-visible:ring-0 disabled:opacity-60"
-                aria-label="File name"
-              />
-            ) : isEditing && canRenameInHeader ? (
-              <button
-                type="button"
-                onClick={startHeaderRename}
-                className="min-w-0 flex-1 truncate text-left font-medium"
-                title="Rename file"
-              >
-                {filename}
-              </button>
-            ) : showCloseButton && onClose && !isExternalDocument ? (
-              // In a sheet, the name is the way out to the vault: it opens the
-              // file in Thinking Space in its own tab and closes the sheet.
-              <button
-                type="button"
-                onClick={() => { openFileInNewTabOrch(path); onClose() }}
-                className="min-w-0 truncate text-left font-medium underline-offset-4 hover:underline"
-                title="Open in vault"
-              >
-                {filename}
-              </button>
-            ) : (
-              <span className="truncate font-medium">{filename}</span>
-            )}
-            {isLinkedDocument && (
-              <span className="shrink-0 rounded-full border border-border px-1.5 py-0.5 text-micro font-medium text-muted-foreground" title="From a linked folder. It can be read here and is never changed.">
-                Read only
-              </span>
-            )}
-            {isExternalDocument && (
-              <span
-                className="shrink-0 rounded-full border border-warning-vivid/40 bg-warning-vivid/10 px-1.5 py-0.5 text-micro font-medium text-warning-strong"
-                title="Opened from outside your vault. Edits save to this file; it is not part of your hierarchy or search."
-              >
-                Outside vault
-              </span>
-            )}
-          </div>
-          {breadcrumb && (
-            <div className="mt-0.5 truncate text-xs text-muted-foreground" title={isExternalDocument ? breadcrumb : undefined}>{breadcrumb}</div>
-          )}
-          {renameError && (
-            <div className="mt-1 truncate text-xs text-destructive">{renameError}</div>
-          )}
-        </div>
+        <MarkdownDocumentNameBlock {...props} />
 
-        <div className={cn(
-          'flex shrink-0 items-center gap-1',
-          isIosPhone && 'w-full min-w-0 flex-wrap justify-start gap-1.5',
-        )}>
-          <TooltipProvider delayDuration={200}>
-          {/* First, so its reserved width opens into the empty space on
-              its left (see SaveStatusBlock) instead of between controls. */}
-          {isEditing && <SaveStatusBlock status={saveStatus} savedAt={lastSavedAt} compact={isIosPhone} confirmToken={saveConfirmToken} onSaveNow={() => { void handleSave().then(() => setSaveConfirmToken(Date.now())) }} />}
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span className="inline-flex">
-                <InfoPanelToggleButtonBlock active={showMeta} onToggle={() => setShowMeta(v => !v)} title="Metadata" />
-              </span>
-            </TooltipTrigger>
-            <TooltipContent side="bottom">Metadata</TooltipContent>
-          </Tooltip>
-
-          {!isEditing && onOpenAsNotebook && path.toLowerCase().endsWith('.md') && !isExcalidrawDoc && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  onClick={() => onOpenAsNotebook(path)}
-                  disabled={loading || !!error}
-                  className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-                  aria-label="Notebook view"
-                >
-                  <BookOpenText className="h-4 w-4" />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">Notebook view</TooltipContent>
-            </Tooltip>
-          )}
-
-          {!isEditing && !isLinkedDocument && (
-            longPressToEditActive ? (
-              <TooltipProvider delayDuration={200}>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button
-                      onClick={() => startEditing()}
-                      disabled={loading || !!error}
-                      className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-                      aria-label="Edit file"
-                    >
-                      <Pencil className="h-4 w-4" />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent side="bottom" className="max-w-[15rem] text-center leading-snug">
-                    Click to edit — or press &amp; hold anywhere on the page to edit right where you tap.
-                  </TooltipContent>
-                </Tooltip>
-              </TooltipProvider>
-            ) : (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    onClick={() => startEditing()}
-                    disabled={loading || !!error}
-                    className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-                    aria-label="Edit file"
-                  >
-                    <Pencil className="h-4 w-4" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="bottom">Edit file</TooltipContent>
-              </Tooltip>
-            )
-          )}
-
-          {isEditing && !isExcalidrawDoc && (
-            <>
-              <button
-                type="button"
-                onClick={() => { void finishEditing() }}
-                disabled={saving}
-                title="Back to reading (Esc)"
-                className={cn(
-                  'inline-flex items-center font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50',
-                  isIosPhone ? 'h-7 rounded-md px-2 text-caption' : 'rounded-lg px-2.5 py-1 text-xs',
-                )}
-              >
-                Done
-              </button>
-            </>
-          )}
-
-          {isEditing && isExcalidrawDoc && (
-            <>
-              <button
-                type="button"
-                onClick={() => { void finishEditing() }}
-                disabled={saving}
-                title="Back to reading (Esc)"
-                className={cn(
-                  'inline-flex items-center font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50',
-                  isIosPhone ? 'h-7 rounded-md px-2 text-caption' : 'rounded-lg px-2.5 py-1 text-xs',
-                )}
-              >
-                Done
-              </button>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    onClick={() => setExcalidrawImmersive(true)}
-                    className="rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                    aria-label="Focus canvas"
-                  >
-                    <Maximize2 className="h-4 w-4" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="bottom">Focus canvas</TooltipContent>
-              </Tooltip>
-            </>
-          )}
-
-          <OverflowMenuButtonBlock entries={headerMenuEntries} title="More actions" />
-
-          {showCloseButton && onClose && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  onClick={() => { void closeDocument() }}
-                  className={cn(
-                    'transition-colors hover:bg-muted',
-                    isIosPhone ? 'rounded-md p-1.5' : 'rounded-lg p-1.5',
-                  )}
-                  aria-label="Close"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">Close</TooltipContent>
-            </Tooltip>
-          )}
-          </TooltipProvider>
-        </div>
+        <MarkdownDocumentActionsBlock {...props} />
       </div>
 
-      {showMeta && meta && (
-        <div className={cn(
-          'space-y-2 border-b border-border/30 bg-muted/30 py-4 text-xs text-muted-foreground',
-          isIosPhone ? 'px-5' : 'px-7',
-        )}>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-            <span><strong className="text-foreground/70">{meta.lines ?? '…'}</strong> lines</span>
-            <span><strong className="text-foreground/70">{meta.words ?? '…'}</strong> words</span>
-            <span><strong className="text-foreground/70">{meta.headings ?? '…'}</strong> headings</span>
-            <span>{meta.size}</span>
-            <span>Created: <strong className="text-foreground/70">{meta.createdAt ?? '—'}</strong></span>
-            <span>Updated: <strong className="text-foreground/70">{meta.updatedAt ?? '—'}</strong></span>
-          </div>
-
-          {memorizedSessions.length > 0 && (
-            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-              <span className="text-label font-medium text-muted-foreground">
-                Memorized
-              </span>
-              <span className="flex flex-wrap gap-x-2 gap-y-1">
-                {memorizedSessions.map((session, i) => (
-                  <strong key={`${session.date}-${session.startedAt ?? i}`} className="text-foreground/70">
-                    {session.date}
-                    {session.startedAt && session.endedAt && (
-                      <span className="font-normal text-muted-foreground">
-                        {' '}
-                        {formatMemorizedTimeRange(session.startedAt, session.endedAt)}
-                      </span>
-                    )}
-                  </strong>
-                ))}
-              </span>
-            </div>
-          )}
-
-          {!isExcalidrawDoc && (
-            <div className="space-y-1.5 border-t border-border/30 pt-2">
-              <div className="text-caption font-medium text-muted-foreground">Properties</div>
-
-              {isEditing ? (
-                <div className="space-y-1">
-                  {/* Edited as raw YAML so the file stays byte-identical (EDITOR contract), but
-                      as YAML: highlighted, compact, and as tall as its lines (up to a cap). */}
-                  <div style={{ height: Math.min(360, Math.max(88, frontmatterMeta.yamlText.split('\n').length * 21 + 16)) }}>
-                    <MarkdownRichEditorBlock
-                      value={frontmatterMeta.yamlText}
-                      onChange={setDraftFrontmatterYaml}
-                      currentPath={path}
-                      languagePath="frontmatter.yaml"
-                      enableFormattingToolbar={false}
-                      className="h-full w-full"
-                      editorClassName="rounded-lg border border-border/50 bg-background text-body"
-                      placeholder={'title: My note\ntype: thought\nparent: project-root'}
-                      compactMobile={isIosPhone}
-                    />
-                  </div>
-                  {frontmatterMeta.parseError ? (
-                    <div className="text-caption text-destructive-strong">
-                      YAML parse error: {frontmatterMeta.parseError}
-                    </div>
-                  ) : !frontmatterMeta.hasFrontmatter && (
-                    <div className="text-caption text-muted-foreground">Add YAML above to create properties.</div>
-                  )}
-                </div>
-              ) : (
-                <div className="space-y-1">
-                  {frontmatterMeta.parseError && (
-                    <div className="text-caption text-destructive-strong">
-                      YAML parse error: {frontmatterMeta.parseError}
-                    </div>
-                  )}
-                  {!frontmatterMeta.hasFrontmatter && (
-                    <div className="text-caption text-muted-foreground">No YAML frontmatter.</div>
-                  )}
-                  {frontmatterMeta.hasFrontmatter && !frontmatterMeta.parseError && frontmatterMeta.entries.length === 0 && (
-                    <div className="text-caption text-muted-foreground">YAML frontmatter is empty.</div>
-                  )}
-                  {frontmatterMeta.entries.length > 0 && (
-                    <dl className="grid grid-cols-[minmax(7rem,max-content)_1fr] gap-x-4 text-label">
-                      {frontmatterMeta.entries.map((entry) => (
-                        <div key={entry.key} className="contents [&>*]:border-b-[0.5px] [&>*]:border-border/40 [&>*]:py-1 last:[&>*]:border-b-0">
-                          <dt className="text-muted-foreground">{entry.key}</dt>
-                          <dd className="break-words text-foreground/90">{entry.value || <span className="text-muted-foreground/60">empty</span>}</dd>
-                        </div>
-                      ))}
-                    </dl>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      )}
+      {showMeta && meta && <MarkdownDocumentDetailsBlock {...props} meta={meta} />}
       </div>
     </div>
-    </>
   )
 }

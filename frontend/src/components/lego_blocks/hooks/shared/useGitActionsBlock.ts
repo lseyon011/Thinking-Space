@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { gitCommitAllOrch, gitPushOrch, readGitSyncStatusOrch } from '@/services/orchestrators/gitSyncToolsOrch'
-import { getStoredVaultRoot } from '@/services/orchestrators/storageOrch'
+import { onAutoCommitChangeBlock } from '@/services/lego_blocks/integrations/autoCommitStateBlock'
+import { getStoredVaultRoot } from '@/services/lego_blocks/units/storageKeyBlock'
 import { type GitActionSummary } from '@/components/lego_blocks/units/appShellPartsBlock'
 
 /**
@@ -26,10 +27,13 @@ export function useGitActionsBlock({ needsVaultSetup, gitSyncToolsSupported }: {
       return
     }
 
-    const root = getStoredVaultRoot()
-    const status = readGitSyncStatusOrch(root)
-    setLastGitCommitAt(status.lastCommitAt)
-    setLastGitPushAt(status.lastPushAt)
+    const read = () => {
+      const status = readGitSyncStatusOrch(getStoredVaultRoot())
+      setLastGitCommitAt(status.lastCommitAt)
+      setLastGitPushAt(status.lastPushAt)
+    }
+    read()
+    return onAutoCommitChangeBlock(read)
   }, [needsVaultSetup])
 
   const openGitCommitDialog = useCallback(() => {
@@ -107,9 +111,5 @@ export function useGitActionsBlock({ needsVaultSetup, gitSyncToolsSupported }: {
     }
   }, [gitActionRunning, gitSyncToolsSupported, needsVaultSetup])
 
-  const handleNativeGitPush = useCallback(() => {
-    void runGitAction('push')
-  }, [runGitAction])
-
-  return { gitActionRunning, lastGitCommitAt, lastGitPushAt, lastGitActionSummary, gitCommitDialogOpen, setGitCommitDialogOpen, gitCommitMessageDraft, setGitCommitMessageDraft, gitCommitMessageInputRef, openGitCommitDialog, runGitAction, handleNativeGitPush }
+  return { gitActionRunning, lastGitCommitAt, lastGitPushAt, lastGitActionSummary, gitCommitDialogOpen, setGitCommitDialogOpen, gitCommitMessageDraft, setGitCommitMessageDraft, gitCommitMessageInputRef, openGitCommitDialog, runGitAction }
 }

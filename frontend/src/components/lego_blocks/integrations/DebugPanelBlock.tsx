@@ -1,5 +1,7 @@
-import { useState, useRef, useEffect, useCallback } from 'react'
-import { X, Trash2, Copy, Check, ChevronDown, ChevronRight, AlertCircle, AlertTriangle, Info, Bug, Cpu } from 'lucide-react'
+import type { DebugHostSnapshotBlock } from '@/services/lego_blocks/units/debugHostSnapshotTypesBlock'
+import { memo, useState, useRef, useEffect, useCallback } from 'react'
+import { X, ChevronDown, ChevronRight, Info, Bug, Cpu } from 'lucide-react'
+import * as APP_ICONS from '@/components/lego_blocks/units/ui/appIconsBlock'
 import {
   readReadingTraceBlock,
   readReadingLiveStateBlock,
@@ -15,8 +17,17 @@ import {
   listFrameRecordingsBlock,
   type FrameRecordingBlock,
 } from '@/services/lego_blocks/units/frameTimingBlock'
+import { DebugDiskBlock, DebugRunningBlock } from '@/components/lego_blocks/units/DebugHoldingsBlock'
+import { readWebSitePreferencesOrch } from '@/services/orchestrators/webSiteOrch'
 import { useResizableSheetBlock } from '@/components/lego_blocks/hooks/useResizableSheetBlock'
+import KeptSheetFocusBlock from '@/components/lego_blocks/units/KeptSheetFocusBlock'
 import SheetResizeHandleBlock from '@/components/lego_blocks/units/SheetResizeHandleBlock'
+import { InputBlock } from '@/components/lego_blocks/units/ui/ControlsBlock'
+import { Button } from '@/components/lego_blocks/units/ui/button'
+import { IconButtonBlock } from '@/components/lego_blocks/units/ui/TabActionsBlock'
+import { ChipBlock } from '@/components/lego_blocks/units/ui/ChipBlock'
+import { ViewTabsBlock } from '@/components/lego_blocks/units/ui/ViewTabsBlock'
+import ChipBadgeBlock, { type LabelToneBlock } from '@/components/lego_blocks/units/ChipBadgeBlock'
 
 interface DebugPanelBlockProps {
   entries: DebugLogEntryBlock[]
@@ -27,68 +38,37 @@ interface DebugPanelBlockProps {
 
 type TabFilter = 'all' | 'error' | 'warn' | 'info' | 'debug' | 'performance' | 'reading'
 
-interface DebugHostProcessMetricBlock {
-  pid: number
-  type: string
-  name: string | null
-  serviceName: string | null
-  cpuPercent: number
-  idleWakeupsPerSecond: number
-  workingSetBytes: number
-  peakWorkingSetBytes: number
-  threads: number | null
-}
-
-interface DebugHostPerformanceSnapshotBlock {
-  appCpuPercent: number
-  appMemoryWorkingSetBytes: number
-  appMemoryPeakWorkingSetBytes: number
-  processCount: number
-  threadCount: number | null
-  browserProcessCount: number
-  rendererProcessCount: number
-  utilityProcessCount: number
-  gpuProcessCount: number
-  logicalCpuCount: number
-  gpuProcessCpuPercent: number | null
-  gpuProcessMemoryWorkingSetBytes: number | null
-  gpuRenderer: string | null
-  gpuModel: string | null
-  gpuFeatureStatus: Record<string, string>
-  topProcesses: DebugHostProcessMetricBlock[]
-}
-
 const LEVEL_CONFIG: Record<DebugLogLevel, {
-  icon: typeof AlertCircle
-  badge: string
+  icon: typeof APP_ICONS.error
+  tone: LabelToneBlock
   text: string
   rail: string
   bg: string
 }> = {
   error: {
-    icon: AlertCircle,
-    badge: 'bg-destructive-vivid/15 text-destructive-strong border-destructive-vivid/30',
+    icon: APP_ICONS.error,
+    tone: 'bad',
     text: 'text-destructive',
     rail: 'bg-destructive-vivid',
     bg: 'hover:bg-destructive-vivid/[0.04]',
   },
   warn: {
-    icon: AlertTriangle,
-    badge: 'bg-warning-vivid/15 text-warning-strong border-warning-vivid/30',
+    icon: APP_ICONS.warning,
+    tone: 'warning',
     text: 'text-warning',
     rail: 'bg-warning-vivid',
     bg: 'hover:bg-warning-vivid/[0.04]',
   },
   info: {
     icon: Info,
-    badge: 'bg-tone-blue-vivid/15 text-tone-blue border-tone-blue-vivid/30',
+    tone: 'info',
     text: 'text-tone-blue',
     rail: 'bg-tone-blue-vivid',
     bg: 'hover:bg-tone-blue-vivid/[0.04]',
   },
   debug: {
     icon: Info,
-    badge: 'bg-muted/60 text-muted-foreground border-border/40',
+    tone: 'neutral',
     text: 'text-muted-foreground',
     rail: 'bg-muted-foreground/40',
     bg: 'hover:bg-muted/30',
@@ -151,15 +131,13 @@ function LogEntry({ entry }: { entry: DebugLogEntryBlock }) {
 
         <div className="min-w-0 flex-1">
           <div className="mb-1 flex flex-wrap items-center gap-1.5">
-            <span className={`inline-flex items-center rounded-md border px-1.5 py-px text-micro font-semibold uppercase tracking-[0.06em] ${cfg.badge}`}>
-              {entry.level}
-            </span>
+            <ChipBadgeBlock tone={cfg.tone} size="sm">{entry.level}</ChipBadgeBlock>
             {entry.source && (
-              <span className="rounded-md bg-muted/60 px-1.5 py-px font-mono text-micro text-muted-foreground">
+              <span className="font-mono text-micro text-muted-foreground">
                 {entry.source}
               </span>
             )}
-            <span className="ml-auto font-mono text-micro tabular-nums text-muted-foreground/60">
+            <span className="ml-auto font-mono text-micro tabular-nums text-muted-foreground">
               {formatTime(entry.timestamp)}
             </span>
           </div>
@@ -167,25 +145,21 @@ function LogEntry({ entry }: { entry: DebugLogEntryBlock }) {
           <p className="break-words text-body leading-snug text-foreground/90">{message}</p>
 
           {hasExtra && (
-            <button
-              type="button"
-              onClick={() => setExpanded(v => !v)}
-              className="mt-1.5 inline-flex items-center gap-0.5 text-caption text-muted-foreground transition-colors hover:text-foreground"
-            >
-              {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+            <Button type="button" variant="link" size="sm" aria-expanded={expanded} onClick={() => setExpanded(v => !v)}>
+              {expanded ? <ChevronDown /> : <ChevronRight />}
               {expanded ? 'Hide details' : 'Show details'}
-            </button>
+            </Button>
           )}
 
           {expanded && (
             <div className="mt-2 space-y-2">
               {entry.details && (
-                <pre className="whitespace-pre-wrap break-words rounded-md border border-border/40 bg-muted/30 px-3 py-2 font-mono text-caption leading-relaxed text-muted-foreground">
+                <pre className="whitespace-pre-wrap break-words rounded-control bg-muted/60 px-3 py-2 font-mono text-caption leading-relaxed text-muted-foreground">
                   {humanizeMessageBlock(entry.details)}
                 </pre>
               )}
               {entry.stack && (
-                <pre className="whitespace-pre-wrap break-words rounded-md border border-destructive-vivid/20 bg-destructive-vivid/[0.06] px-3 py-2 font-mono text-caption leading-relaxed text-destructive/90">
+                <pre className="whitespace-pre-wrap break-words rounded-control bg-destructive-vivid/[0.06] px-3 py-2 font-mono text-caption leading-relaxed text-destructive/90">
                   {entry.stack}
                 </pre>
               )}
@@ -193,14 +167,14 @@ function LogEntry({ entry }: { entry: DebugLogEntryBlock }) {
           )}
         </div>
 
-        <button
-          type="button"
+        <IconButtonBlock
+          size="sm"
+          icon={APP_ICONS.copy}
+          label="Copy entry"
           onClick={handleCopy}
-          aria-label="Copy entry"
-          className="mt-0.5 shrink-0 rounded-md p-1 text-muted-foreground/50 opacity-0 transition-all hover:bg-muted/60 hover:text-foreground group-hover:opacity-100"
-        >
-          {copied ? <Check className="h-3 w-3 text-success-vivid" /> : <Copy className="h-3 w-3" />}
-        </button>
+          done={copied ? 'Copied' : null}
+          className="-my-1 opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
+        />
       </div>
     </div>
   )
@@ -224,29 +198,29 @@ function ReadingTraceTabBlock({
     return 'text-muted-foreground'
   }
   return (
-    <div className="space-y-3 p-3 text-xs">
-      <div className="rounded-lg border border-border/60 p-2">
+    <div className="space-y-3 p-3 text-label leading-4">
+      <div className="rounded-control bg-muted/60 px-3 py-2">
         <div className="mb-1 font-medium text-foreground/80">Measuring now</div>
         {live ? (
           <pre className="overflow-x-auto whitespace-pre-wrap break-all text-muted-foreground">
             {JSON.stringify(live, null, 2)}
           </pre>
         ) : (
-          <p className="text-muted-foreground/60">
+          <p className="text-muted-foreground">
             Nothing. Open a document in the workspace and this fills in within a
             second of any scroll or tap — if it stays empty, the sitting never started.
           </p>
         )}
       </div>
-      <div className="rounded-lg border border-border/60 p-2">
+      <div className="rounded-control bg-muted/60 px-3 py-2">
         <div className="mb-1 font-medium text-foreground/80">Recent outcomes</div>
         {trace.length === 0 ? (
-          <p className="text-muted-foreground/60">No reading events yet this session.</p>
+          <p className="text-muted-foreground">No reading events yet this session.</p>
         ) : (
           <div className="space-y-1">
             {trace.slice().reverse().map((e, i) => (
               <div key={`${e.at}-${i}`} className="flex gap-2">
-                <span className="shrink-0 tabular-nums text-muted-foreground/50">
+                <span className="shrink-0 tabular-nums text-muted-foreground">
                   {e.at.slice(11, 19)}
                 </span>
                 <span className={`shrink-0 font-medium ${color(e.outcome)}`}>{e.outcome}</span>
@@ -312,10 +286,10 @@ function fmtGpuStatus(value: string | undefined): string {
 function MetricRow({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
     <div className="flex items-baseline justify-between py-1.5">
-      <span className="text-xs text-muted-foreground">{label}</span>
+      <span className="text-label leading-4 text-muted-foreground">{label}</span>
       <div className="text-right">
-        <span className="font-mono text-xs text-foreground/90">{value}</span>
-        {sub && <span className="ml-1.5 font-mono text-micro text-muted-foreground/60">{sub}</span>}
+        <span className="font-mono text-label leading-4 text-foreground/90">{value}</span>
+        {sub && <span className="ml-1.5 font-mono text-micro text-muted-foreground">{sub}</span>}
       </div>
     </div>
   )
@@ -323,8 +297,8 @@ function MetricRow({ label, value, sub }: { label: string; value: string; sub?: 
 
 function MetricSection({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="rounded-lg border border-border/40 bg-muted/20 px-3 py-2">
-      <p className="mb-1 text-micro font-semibold uppercase tracking-widest text-muted-foreground/50">{title}</p>
+    <div className="rounded-control bg-muted/60 px-3 py-2">
+      <p className="mb-1 text-caption font-semibold text-muted-foreground">{title}</p>
       <div className="divide-y divide-border/30">{children}</div>
     </div>
   )
@@ -351,7 +325,7 @@ function UsageBar({
         <div className={`absolute left-0 top-0 h-full rounded-full opacity-30 ${usedColor}`} style={{ width: `${totalPct}%` }} />
         <div className={`absolute left-0 top-0 h-full rounded-full ${usedColor}`} style={{ width: `${usedPct}%` }} />
       </div>
-      <div className="flex justify-between text-micro text-muted-foreground/60">
+      <div className="flex justify-between text-micro text-muted-foreground">
         <span>{usedLabel}</span>
         <span>{usedPct}% of {totalLabel}</span>
       </div>
@@ -392,34 +366,22 @@ function FrameRecorderSection() {
   }
 
   return (
-    <MetricSection title="Frame Timing">
+    <MetricSection title="Frame timing">
       <div className="flex items-center gap-1.5 pb-2">
-        <input
+        <InputBlock
           value={label}
           onChange={e => setLabel(e.target.value)}
           placeholder="what are you doing?"
           disabled={recording}
-          className="min-w-0 flex-1 rounded border border-border/50 bg-background px-2 py-1 text-caption disabled:opacity-50"
+          className="h-7 min-w-0 flex-1 px-2 py-1 text-caption"
         />
-        <button
-          type="button"
-          onClick={recording ? stop : start}
-          className={`shrink-0 rounded px-2.5 py-1 text-caption font-medium ${
-            recording
-              ? 'bg-destructive-vivid/15 text-destructive-strong'
-              : 'bg-primary text-primary-foreground'
-          }`}
-        >
+        <Button type="button" size="sm" variant={recording ? 'outline' : 'default'} onClick={recording ? stop : start}>
           {recording ? 'Stop' : 'Record'}
-        </button>
+        </Button>
         {recordings.length > 0 && (
-          <button
-            type="button"
-            onClick={() => { clearFrameRecordingsBlock(); setRecordings([]) }}
-            className="shrink-0 rounded px-2 py-1 text-caption text-muted-foreground hover:bg-accent/60"
-          >
+          <Button type="button" size="sm" variant="outline" destructive onClick={() => { clearFrameRecordingsBlock(); setRecordings([]) }}>
             Clear
-          </button>
+          </Button>
         )}
       </div>
 
@@ -460,12 +422,19 @@ function FrameRecorderSection() {
   )
 }
 
+/**
+ * Seldom, or this page mostly shows itself: after anything is redrawn the graphics part holds up to 440 MB
+ * more for some seconds, and read every five seconds it never came to rest (measured 2026-12-24). The first
+ * reading still has the opening of the page in it, so a second one follows when that has settled.
+ */
+const REFRESH_MS = 30_000
+const SETTLED_MS = 10_000
+
 function PerformanceTab() {
-  const [tick, setTick] = useState(0)
-  const [hostMetrics, setHostMetrics] = useState<DebugHostPerformanceSnapshotBlock | null>(null)
+  const [, refresh] = useState(0)
+  const [hostMetrics, setHostMetrics] = useState<DebugHostSnapshotBlock | null>(null)
   const [hostMetricsError, setHostMetricsError] = useState<string | null>(null)
 
-  useVisibleIntervalBlock(() => setTick(t => t + 1), 1000)
 
   const hasHostSnapshot = Boolean(window.electronAPI?.debugPerformanceSnapshot)
   const disposedRef = useRef(false)
@@ -501,12 +470,18 @@ function PerformanceTab() {
       return
     }
     void loadHostMetrics()
+    const settled = setTimeout(() => void loadHostMetrics(), SETTLED_MS)
+    return () => clearTimeout(settled)
   }, [hasHostSnapshot, loadHostMetrics])
 
-  useVisibleIntervalBlock(
-    () => { void loadHostMetrics() },
-    hasHostSnapshot ? 1000 : null,
-  )
+  // One reading, one redraw: what the page knows of itself is read again while drawing.
+  useVisibleIntervalBlock(() => { if (hasHostSnapshot) void loadHostMetrics(); else refresh(n => n + 1) }, REFRESH_MS)
+
+  const [sites, setSites] = useState<ReadonlyMap<string, string>>(() => new Map())
+  useEffect(() => {
+    // Without the list a site is shown without its name.
+    void readWebSitePreferencesOrch().then(({ bookmarks }) => setSites(new Map(bookmarks.map(({ partition, name }) => [partition, name])))).catch(() => undefined)
+  }, [])
 
   const mem = perfMemory()
   const uptime = performance.now()
@@ -518,32 +493,17 @@ function PerformanceTab() {
 
   return (
     <div className="space-y-3 p-3">
-      <FrameRecorderSection />
       {hostMetrics && (
         <>
-          <MetricSection title="App Health">
-            <MetricRow label="App CPU" value={fmtPercent(hostMetrics.appCpuPercent)} sub={`${hostMetrics.logicalCpuCount} logical cores`} />
-            <MetricRow label="App RAM Used" value={fmtBytes(hostMetrics.appMemoryWorkingSetBytes)} sub={`${hostMetrics.processCount} processes`} />
-            <MetricRow label="App Peak RAM" value={fmtBytes(hostMetrics.appMemoryPeakWorkingSetBytes)} />
-            <MetricRow label="Threads" value={hostMetrics.threadCount != null ? String(hostMetrics.threadCount) : 'Unavailable'} sub={`${hostMetrics.rendererProcessCount} renderer · ${hostMetrics.utilityProcessCount} utility`} />
+          <DebugRunningBlock parts={hostMetrics.parts} memoryBytes={hostMetrics.memoryBytes} isMemoryExact={hostMetrics.isMemoryExact} />
+          <DebugDiskBlock disk={hostMetrics.disk} sites={sites} />
+
+          <MetricSection title="Processor">
+            <MetricRow label="In use" value={fmtPercent(hostMetrics.appCpuPercent)} sub={`100% is one of ${hostMetrics.logicalCpuCount} cores`} />
+            {hostMetrics.threadCount != null && <MetricRow label="Threads" value={String(hostMetrics.threadCount)} />}
           </MetricSection>
 
-          <MetricSection title="App Memory">
-            <MetricRow label="RAM Used" value={fmtBytes(hostMetrics.appMemoryWorkingSetBytes)} sub={`${hostMetrics.processCount} processes`} />
-            <MetricRow label="Peak RAM" value={fmtBytes(hostMetrics.appMemoryPeakWorkingSetBytes)} />
-            <div className="pb-1.5 pt-0.5">
-              <UsageBar
-                used={hostMetrics.appMemoryWorkingSetBytes}
-                total={Math.max(hostMetrics.appMemoryPeakWorkingSetBytes, hostMetrics.appMemoryWorkingSetBytes, 1)}
-                usedLabel={`${fmtBytes(hostMetrics.appMemoryWorkingSetBytes)} used`}
-                totalLabel={`peak ${fmtBytes(Math.max(hostMetrics.appMemoryPeakWorkingSetBytes, hostMetrics.appMemoryWorkingSetBytes))}`}
-              />
-            </div>
-          </MetricSection>
-
-          <MetricSection title="GPU">
-            <MetricRow label="GPU process CPU" value={hostMetrics.gpuProcessCpuPercent != null ? fmtPercent(hostMetrics.gpuProcessCpuPercent) : 'Unavailable'} />
-            <MetricRow label="GPU process RAM" value={hostMetrics.gpuProcessMemoryWorkingSetBytes != null ? fmtBytes(hostMetrics.gpuProcessMemoryWorkingSetBytes) : 'Unavailable'} sub={`${hostMetrics.gpuProcessCount} processes`} />
+          <MetricSection title="Graphics">
             <MetricRow label="GPU compositing" value={gpuCompositingStatus} />
             <MetricRow label="WebGL" value={gpuWebglStatus} />
             {(hostMetrics.gpuModel || hostMetrics.gpuRenderer) && (
@@ -554,47 +514,27 @@ function PerformanceTab() {
               />
             )}
           </MetricSection>
-
-          <MetricSection title="Top Processes">
-            {hostMetrics.topProcesses.map((processMetric) => (
-              <div key={`${processMetric.pid}-${processMetric.type}`} className="flex items-start justify-between gap-3 py-1.5">
-                <div className="min-w-0">
-                  <p className="truncate text-xs text-foreground/90">
-                    {processMetric.name || processMetric.serviceName || processMetric.type}
-                  </p>
-                  <p className="font-mono text-micro text-muted-foreground/60">
-                    pid {processMetric.pid} · {processMetric.type}
-                    {processMetric.threads != null ? ` · ${processMetric.threads} threads` : ''}
-                  </p>
-                </div>
-                <div className="shrink-0 text-right">
-                  <p className="font-mono text-xs text-foreground/90">{fmtPercent(processMetric.cpuPercent)}</p>
-                  <p className="font-mono text-micro text-muted-foreground/60">{fmtBytes(processMetric.workingSetBytes)}</p>
-                </div>
-              </div>
-            ))}
-          </MetricSection>
         </>
       )}
 
       {hostMetricsError && (
-        <MetricSection title="Host Metrics">
-          <div className="py-2 text-xs text-muted-foreground/50">{hostMetricsError}</div>
+        <MetricSection title="Host metrics">
+          <div className="py-2 text-label leading-4 text-muted-foreground">{hostMetricsError}</div>
         </MetricSection>
       )}
 
       {/* Memory */}
       {mem ? (
-        <MetricSection title="Memory">
+        <MetricSection title="The page’s JavaScript">
           <MetricRow label="JS Heap Used" value={fmtBytes(mem.used)} sub={`/ ${fmtBytes(mem.total)} allocated`} />
-          <MetricRow label="Heap Limit" value={fmtBytes(mem.limit)} />
+          <MetricRow label="Heap limit" value={fmtBytes(mem.limit)} />
           <div className="pb-1.5 pt-0.5">
             <HeapBar used={mem.used} limit={mem.limit} />
           </div>
         </MetricSection>
       ) : (
-        <MetricSection title="Memory">
-          <div className="py-2 text-xs text-muted-foreground/50">Not available in this environment</div>
+        <MetricSection title="The page’s JavaScript">
+          <div className="py-2 text-label leading-4 text-muted-foreground">Not available in this environment</div>
         </MetricSection>
       )}
 
@@ -602,12 +542,13 @@ function PerformanceTab() {
         <MetricSection title="Runtime">
           <MetricRow label="Uptime" value={fmtUptime(uptime)} />
           <MetricRow label="Resources loaded" value={String(resources.length)} sub={transferTotal > 0 ? fmtBytes(transferTotal) + ' transferred' : undefined} />
-          {hostMetrics && <MetricRow label="Browser process" value={String(hostMetrics.browserProcessCount)} sub={`${hostMetrics.processCount} total app processes`} />}
         </MetricSection>
+
+      <FrameRecorderSection />
 
       {/* Navigation timing */}
       {nav && (
-        <MetricSection title="Navigation Timing">
+        <MetricSection title="Navigation timing">
           <MetricRow label="DNS lookup" value={`${Math.round(nav.domainLookupEnd - nav.domainLookupStart)} ms`} />
           <MetricRow label="TCP connect" value={`${Math.round(nav.connectEnd - nav.connectStart)} ms`} />
           <MetricRow label="TTFB" value={`${Math.round(nav.responseStart - nav.requestStart)} ms`} />
@@ -617,28 +558,68 @@ function PerformanceTab() {
         </MetricSection>
       )}
 
-      <p className="text-right text-micro text-muted-foreground/40">Refreshes every second · tick {tick}</p>
+      <p className="text-right text-micro text-muted-foreground">Refreshes every {REFRESH_MS / 1000} seconds</p>
     </div>
   )
 }
 
-export default function DebugPanelBlock({ entries, isOpen, onClose, onClear }: DebugPanelBlockProps) {
-  const [activeTab, setActiveTab] = useState<TabFilter>('all')
-  const [copiedAll, setCopiedAll] = useState(false)
+/** The entries, the newest last: it opens at its end, and stays there as they come unless one scrolls up. */
+function LogList({ entries, emptyTitle }: { entries: DebugLogEntryBlock[]; emptyTitle: string }) {
   const listRef = useRef<HTMLDivElement | null>(null)
   const [autoScroll, setAutoScroll] = useState(true)
-  // Both tabs render their own surface rather than the log list, and neither
-  // has anything for the copy/clear buttons in the header to act on. (AI runs
-  // moved out to their own sheet — AiRunsPanelBlock, opened from the ⋯ menu.)
-  const isPerfTab = activeTab === 'performance'
-  const isReadingTab = activeTab === 'reading'
-  const isOwnSurface = isPerfTab || isReadingTab
 
   // Auto-scroll to bottom when new entries arrive
   useEffect(() => {
     if (!autoScroll || !listRef.current) return
     listRef.current.scrollTop = listRef.current.scrollHeight
   }, [entries, autoScroll])
+
+  const handleScroll = () => {
+    if (!listRef.current) return
+    const { scrollTop, scrollHeight, clientHeight } = listRef.current
+    setAutoScroll(scrollHeight - scrollTop - clientHeight < 40)
+  }
+
+  return (
+    <>
+      <div ref={listRef} onScroll={handleScroll} className="ltm-nav-scroll min-h-0 flex-1 overflow-y-auto">
+        {entries.length === 0
+          ? <EmptyStateBlock fill compact icon={Bug} title={emptyTitle} />
+          : <div>{entries.map(entry => <LogEntry key={entry.id} entry={entry} />)}</div>}
+      </div>
+
+      {/* Footer — auto-scroll toggle */}
+      <div className="flex shrink-0 items-center justify-between border-t border-border/40 px-4 py-2">
+        <span className="text-caption text-muted-foreground">
+          {entries.length} entr{entries.length === 1 ? 'y' : 'ies'}
+        </span>
+        <ChipBlock
+          size="sm"
+          on={autoScroll}
+          onClick={() => {
+            setAutoScroll(v => {
+              if (!v && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight
+              return !v
+            })
+          }}
+        >
+          Auto-scroll
+        </ChipBlock>
+      </div>
+    </>
+  )
+}
+
+/** Memoised: it stays mounted while closed, and would be drawn at every switch of place (switching-places.md). */
+export default memo(function DebugPanelBlock({ entries, isOpen, onClose, onClear }: DebugPanelBlockProps) {
+  const [activeTab, setActiveTab] = useState<TabFilter>('all')
+  const [copiedAll, setCopiedAll] = useState(false)
+  // Both tabs render their own surface rather than the log list, and neither
+  // has anything for the copy/clear buttons in the header to act on. (AI runs
+  // moved out to their own sheet — AiRunsPanelBlock, opened from the ⋯ menu.)
+  const isPerfTab = activeTab === 'performance'
+  const isReadingTab = activeTab === 'reading'
+  const isOwnSurface = isPerfTab || isReadingTab
 
   // Reading-attention trace. Read on every render of this tab rather than
   // subscribed: the panel is already open-on-demand, and a subscription would
@@ -671,20 +652,15 @@ export default function DebugPanelBlock({ entries, isOpen, onClose, onClear }: D
     }
   }
 
+  const panelRef = useRef<HTMLDivElement | null>(null)
   const sheet = useResizableSheetBlock('debug-console', 520)
-
-  const handleScroll = () => {
-    if (!listRef.current) return
-    const { scrollTop, scrollHeight, clientHeight } = listRef.current
-    setAutoScroll(scrollHeight - scrollTop - clientHeight < 40)
-  }
 
   return (
     <>
       {/* Backdrop */}
       {isOpen && (
         <div
-          className="fixed inset-0 z-[88] bg-black/20 backdrop-blur-[1px]"
+          className="fixed inset-0 z-[88] ltm-scrim"
           onClick={onClose}
           aria-hidden
         />
@@ -694,131 +670,58 @@ export default function DebugPanelBlock({ entries, isOpen, onClose, onClear }: D
 
       {/* Panel */}
       <div
+        ref={panelRef}
         role="dialog"
+        tabIndex={-1}
         aria-label="Debug console"
         aria-hidden={!isOpen}
         data-ltm-sheet={isOpen ? '' : undefined} style={{ width: `min(96vw, ${sheet.width}px)` }}
-        className={`fixed right-0 top-0 z-[89] flex h-full flex-col border-l border-border/60 bg-background/95 backdrop-blur-xl transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-          isOpen ? 'translate-x-0 shadow-2xl' : 'translate-x-full'
+        className={`fixed right-0 top-0 z-[89] flex h-full flex-col outline-none border-l border-border/60 bg-background ${
+          isOpen ? 'animate-slide-in shadow-2xl' : 'invisible translate-x-full'
         }`}
       >
         {/* Header */}
         <div className="flex shrink-0 items-center gap-2 border-b border-border/50 px-4 py-3">
           <Bug className="h-4 w-4 text-muted-foreground" />
-          <span className="flex-1 text-sm font-semibold text-foreground">Debug Console</span>
+          <span className="flex-1 text-reading leading-5 font-semibold text-foreground">Debug Console</span>
           {!isOwnSurface && (
             <>
-              <button
-                type="button"
+              <IconButtonBlock
+                size="sm"
+                icon={APP_ICONS.copy}
+                label="Copy visible entries"
                 onClick={handleCopyAll}
                 disabled={filtered.length === 0}
-                title="Copy visible entries"
-                aria-label="Copy visible entries"
-                className="rounded p-1.5 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                {copiedAll ? <Check className="h-3.5 w-3.5 text-success-vivid" /> : <Copy className="h-3.5 w-3.5" />}
-              </button>
-              <button
-                type="button"
-                onClick={onClear}
-                disabled={entries.length === 0}
-                title="Clear all entries"
-                aria-label="Clear all entries"
-                className="rounded p-1.5 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
+                done={copiedAll ? 'Copied' : null}
+              />
+              <IconButtonBlock size="sm" icon={APP_ICONS.delete} label="Clear all entries" onClick={onClear} disabled={entries.length === 0} />
             </>
           )}
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close debug panel"
-            className="rounded p-1.5 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
+          <IconButtonBlock size="sm" icon={X} label="Close debug panel" onClick={onClose} />
         </div>
 
         {/* Tabs */}
-        <div className="ltm-nav-scroll flex shrink-0 gap-1 overflow-x-auto border-b border-border/50 px-2 pt-1">
-          {TABS.map(tab => {
-            const count = countFor(tab.id)
-            const isActive = activeTab === tab.id
-            const hasErrors = tab.id === 'error' && count > 0
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`relative shrink-0 whitespace-nowrap rounded-t px-3 py-2 text-xs font-medium transition-colors ${
-                  isActive
-                    ? 'text-foreground after:absolute after:bottom-0 after:left-2 after:right-2 after:h-px after:bg-foreground'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                {tab.id === 'performance' && <Cpu className="h-3 w-3 shrink-0" />}
-                {tab.label}
-                {count > 0 && (
-                  <span className={`rounded px-1 py-px text-micro tabular-nums font-semibold ${
-                    hasErrors
-                      ? 'bg-destructive-vivid/20 text-destructive-vivid'
-                      : isActive
-                        ? 'bg-muted text-muted-foreground'
-                        : 'bg-muted/50 text-muted-foreground'
-                  }`}>
-                    {count > 999 ? '999+' : count}
-                  </span>
-                )}
-              </button>
-            )
-          })}
+        <div className="shrink-0 border-b border-border/50 px-4 py-2">
+          <ViewTabsBlock
+            ariaLabel="Debug console"
+            tabs={TABS.map(tab => ({ id: tab.id, label: tab.label, icon: tab.id === 'performance' ? Cpu : undefined, count: countFor(tab.id) || undefined }))}
+            value={activeTab}
+            onChange={id => setActiveTab(id as TabFilter)}
+          />
         </div>
 
-        {/* Content */}
-        {isOwnSurface ? (
-          <div ref={listRef} className="ltm-nav-scroll min-h-0 flex-1 overflow-y-auto">
+        {/* Only while it is open: closed, 500 entries were some 14,000 elements behind every page, and the Performance tab went on measuring. */}
+        {isOpen && (isOwnSurface ? (
+          <div className="ltm-nav-scroll min-h-0 flex-1 overflow-y-auto">
             {isPerfTab
               ? <PerformanceTab />
               : <ReadingTraceTabBlock trace={readingTrace} live={readingLive} />}
           </div>
         ) : (
-          <>
-            <div
-              ref={listRef}
-              onScroll={handleScroll}
-              className="ltm-nav-scroll min-h-0 flex-1 overflow-y-auto"
-            >
-              {filtered.length === 0 ? (
-                <EmptyStateBlock fill compact icon={Bug} title={`No ${activeTab === 'all' ? '' : `${activeTab} `}entries yet`} />
-              ) : (
-                <div>
-                  {filtered.map(entry => <LogEntry key={entry.id} entry={entry} />)}
-                </div>
-              )}
-            </div>
-
-            {/* Footer — auto-scroll toggle */}
-            <div className="flex shrink-0 items-center justify-between border-t border-border/40 px-4 py-2">
-              <span className="text-caption text-muted-foreground/60">
-                {filtered.length} entr{filtered.length === 1 ? 'y' : 'ies'}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setAutoScroll(v => {
-                    if (!v && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight
-                    return !v
-                  })
-                }}
-                className={`text-caption transition-colors ${autoScroll ? 'text-tone-blue-vivid hover:text-tone-blue-strong' : 'text-muted-foreground/60 hover:text-muted-foreground'}`}
-              >
-                {autoScroll ? 'Auto-scroll on' : 'Auto-scroll off'}
-              </button>
-            </div>
-          </>
-        )}
+          <LogList entries={filtered} emptyTitle={`No ${activeTab === 'all' ? '' : `${activeTab} `}entries yet`} />
+        ))}
       </div>
+      <KeptSheetFocusBlock isOpen={isOpen} sheet={panelRef} layer={89} onClose={onClose} />
     </>
   )
-}
+})

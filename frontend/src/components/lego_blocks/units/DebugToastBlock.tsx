@@ -1,5 +1,8 @@
-import { X, AlertCircle, AlertTriangle, Info, ExternalLink } from 'lucide-react'
+import { X, Info } from 'lucide-react'
+import * as APP_ICONS from '@/components/lego_blocks/units/ui/appIconsBlock'
 import type { DebugLogEntryBlock } from '@/services/lego_blocks/units/debugLogBlock'
+import { Button } from '@/components/lego_blocks/units/ui/button'
+import { IconButtonBlock } from '@/components/lego_blocks/units/ui/TabActionsBlock'
 
 interface DebugToastBlockProps {
   entry: DebugLogEntryBlock
@@ -9,14 +12,14 @@ interface DebugToastBlockProps {
 
 const LEVEL_CONFIG = {
   error: {
-    icon: AlertCircle,
+    icon: APP_ICONS.error,
     accentClass: 'before:bg-destructive-vivid',
     iconClass: 'text-destructive',
     labelClass: 'text-destructive',
     label: 'Error',
   },
   warn: {
-    icon: AlertTriangle,
+    icon: APP_ICONS.warning,
     accentClass: 'before:bg-warning-vivid',
     iconClass: 'text-warning',
     labelClass: 'text-warning',
@@ -60,16 +63,16 @@ export default function DebugToastBlock({ entry, onDismiss, onOpenPanel }: Debug
 
   return (
     <div
-      className={`ltm-animate-slide-up pointer-events-auto relative flex w-[380px] max-w-[calc(100vw-2rem)] items-start gap-3 overflow-hidden rounded-xl border border-border/70 bg-background/95 px-3.5 py-3 pl-4 shadow-lg shadow-black/5 ring-1 ring-black/5 backdrop-blur-xl before:absolute before:inset-y-0 before:left-0 before:w-1 ${cfg.accentClass}`}
+      className={`ltm-animate-slide-up pointer-events-auto relative flex w-[380px] max-w-[calc(100vw-2rem)] items-start gap-3 overflow-hidden rounded-xl border border-border/70 bg-background px-3.5 py-3 pl-4 shadow-lg shadow-black/5 ring-1 ring-black/5 before:absolute before:inset-y-0 before:left-0 before:w-1 ${cfg.accentClass}`}
     >
       <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${cfg.iconClass}`} />
       <div className="min-w-0 flex-1">
         <div className="mb-0.5 flex items-center gap-1.5">
-          <span className={`text-micro font-semibold uppercase tracking-[0.08em] ${cfg.labelClass}`}>
+          <span className={`text-caption font-semibold ${cfg.labelClass}`}>
             {cfg.label}
           </span>
           {entry.source && (
-            <span className="rounded bg-muted/60 px-1.5 py-px font-mono text-micro text-muted-foreground">
+            <span className="font-mono text-micro text-muted-foreground">
               {entry.source}
             </span>
           )}
@@ -77,23 +80,12 @@ export default function DebugToastBlock({ entry, onDismiss, onOpenPanel }: Debug
         <p className="line-clamp-3 break-words text-body leading-snug text-foreground/90">
           {message}
         </p>
-        <button
-          type="button"
-          onClick={onOpenPanel}
-          className="mt-2 inline-flex items-center gap-1 text-caption text-muted-foreground transition-colors hover:text-foreground"
-        >
-          <ExternalLink className="h-3 w-3" />
+        <Button type="button" variant="link" size="sm" onClick={onOpenPanel}>
+          <APP_ICONS.openOutside />
           Open debug panel
-        </button>
+        </Button>
       </div>
-      <button
-        type="button"
-        onClick={onDismiss}
-        aria-label="Dismiss"
-        className="-mr-1 -mt-1 shrink-0 rounded-md p-1 text-muted-foreground/60 transition-colors hover:bg-muted/60 hover:text-foreground"
-      >
-        <X className="h-3.5 w-3.5" />
-      </button>
+      <IconButtonBlock size="sm" icon={X} label="Dismiss" className="-mr-1 -mt-1" onClick={onDismiss} />
     </div>
   )
 }

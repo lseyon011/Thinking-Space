@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { atomicWriteFileSyncBlock } from './atomicWriteBlock';
 
 /**
  * Connects Claude Code's status line to Thinking Space, and takes it back out.
@@ -85,25 +86,8 @@ function readSettingsBlock(settingsPath: string): SettingsBlock | null {
   }
 }
 
-/** Temp in the same directory, then rename: never a half-written file. */
-function writeFileAtomicBlock(target: string, text: string, mode?: number): void {
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  const temp = `${target}.thinking-space-${process.pid}-${Date.now()}.tmp`;
-  try {
-    fs.writeFileSync(temp, text, mode === undefined ? 'utf8' : { encoding: 'utf8', mode });
-    fs.renameSync(temp, target);
-  } catch (error) {
-    try {
-      fs.unlinkSync(temp);
-    } catch {
-      // Nothing to clean up.
-    }
-    throw error;
-  }
-}
-
 function writeSettingsBlock(settingsPath: string, settings: SettingsBlock): void {
-  writeFileAtomicBlock(settingsPath, `${JSON.stringify(settings, null, 2)}\n`);
+  atomicWriteFileSyncBlock(settingsPath, `${JSON.stringify(settings, null, 2)}\n`);
 }
 
 /** POSIX single-quoting: safe for any string, including one with quotes in it. */
@@ -154,11 +138,11 @@ export function connectClaudeStatusLineBlock(
     // The whole file, as it was, before the first byte of ours goes in. Kept
     // only when there was a file to keep.
     if (fs.existsSync(paths.settingsPath)) {
-      fs.copyFileSync(paths.settingsPath, path.join(paths.stateDir, SETTINGS_BACKUP_NAME_BLOCK));
+      atomicWriteFileSyncBlock(path.join(paths.stateDir, SETTINGS_BACKUP_NAME_BLOCK), fs.readFileSync(paths.settingsPath), fs.statSync(paths.settingsPath).mode & 0o777);
     }
     // What to put back. Written before the settings change, so there is never
     // a moment where we have changed the setting and cannot undo it.
-    writeFileAtomicBlock(
+    atomicWriteFileSyncBlock(
       path.join(paths.stateDir, CONNECT_RECORD_NAME_BLOCK),
       `${JSON.stringify({ previous, connectedAt: Date.now() }, null, 2)}\n`,
     );
@@ -166,7 +150,7 @@ export function connectClaudeStatusLineBlock(
     let command: string;
     if (previousCommand) {
       const wrapperPath = path.join(paths.stateDir, CLAUDE_STATUSLINE_WRAPPER_NAME_BLOCK);
-      writeFileAtomicBlock(wrapperPath, wrapperScriptBlock(paths.scriptPath, previousCommand), 0o755);
+      atomicWriteFileSyncBlock(wrapperPath, wrapperScriptBlock(paths.scriptPath, previousCommand), 0o755);
       command = `"${wrapperPath}"`;
     } else {
       // Quoted, always: the app bundle's own path has a space in it.
@@ -181,6 +165,35 @@ export function connectClaudeStatusLineBlock(
     return { ok: true, mode: previousCommand ? 'wrapped' : 'direct' };
   } catch {
     return { ok: false, reason: 'write-failed' };
+  }
+}
+
+/**
+ * After the app was renamed, the path of our script in its bundle is gone. Points our own entry (or the
+ * wrapper around theirs) at the script's new place. Only ever a path of ours that no longer exists: a
+ * working entry, someone else's, or a settings file we cannot read is left alone.
+ */
+export function repointClaudeStatusLineBlock(paths: ClaudeStatusLinePathsBlock): boolean {
+  if (!paths.scriptPath || !fs.existsSync(paths.scriptPath)) return false;
+  const settings = readSettingsBlock(paths.settingsPath);
+  const statusLine = settings?.statusLine as Record<string, unknown> | undefined;
+  const command = typeof statusLine?.command === 'string' ? statusLine.command : '';
+  try {
+    const direct = /^"([^"]*\/claude-statusline\.sh)"$/.exec(command)?.[1];
+    if (direct) {
+      if (fs.existsSync(direct)) return false;
+      writeSettingsBlock(paths.settingsPath, { ...settings, statusLine: { ...statusLine, command: `"${paths.scriptPath}"` } });
+      return true;
+    }
+    const wrapper = path.join(paths.stateDir, CLAUDE_STATUSLINE_WRAPPER_NAME_BLOCK);
+    if (command !== `"${wrapper}"`) return false;
+    const text = fs.readFileSync(wrapper, 'utf8');
+    const quoted = /^printf '%s' "\$input" \| ('(?:[^']|'\\'')*') >\/dev\/null/m.exec(text)?.[1];
+    if (!quoted || fs.existsSync(quoted.slice(1, -1).replace(/'\\''/g, "'"))) return false;
+    atomicWriteFileSyncBlock(wrapper, text.replace(quoted, () => shellQuoteBlock(paths.scriptPath)), 0o755);
+    return true;
+  } catch {
+    return false;
   }
 }
 

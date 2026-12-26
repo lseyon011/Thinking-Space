@@ -1,8 +1,9 @@
 import { useEffect, useRef, type CSSProperties } from 'react'
 import { cn } from '@/lib/utils'
-import type {
-  EditorCommandBlock,
-  EditorCommandSectionBlock,
+import {
+  editorSlashRowIdBlock,
+  type EditorCommandBlock,
+  type EditorCommandSectionBlock,
 } from '@/components/lego_blocks/units/editorCommandsBlock'
 
 // The `/` menu. Purely presentational: it owns no query state, no filtering and
@@ -25,6 +26,7 @@ export interface EditorSlashMenuPositionBlock {
 }
 
 export interface EditorSlashCommandMenuBlockProps {
+  id: string
   sections: readonly EditorCommandSectionBlock[]
   activeId: string | null
   position: EditorSlashMenuPositionBlock
@@ -33,6 +35,7 @@ export interface EditorSlashCommandMenuBlockProps {
 }
 
 export default function EditorSlashCommandMenuBlock({
+  id,
   sections,
   activeId,
   position,
@@ -64,18 +67,20 @@ export default function EditorSlashCommandMenuBlock({
       <div
         className={cn(
           'pointer-events-auto max-h-[19rem] w-[19.5rem] overflow-y-auto overscroll-contain',
-          'rounded-xl border border-border/60 bg-background/95 shadow-2xl backdrop-blur-xl',
+          'rounded-xl border border-border/60 bg-background shadow-2xl',
           'ring-1 ring-black/[0.04] dark:ring-white/[0.06]',
           'py-1.5',
         )}
+        id={id}
         role="listbox"
         aria-label="Insert"
       >
         {sections.map((section, sectionIndex) => (
-          <div key={section.group}>
+          <div key={section.group} role="group" aria-label={section.group}>
             <div
+              aria-hidden
               className={cn(
-                'px-3 pb-1 text-micro font-semibold uppercase tracking-[0.09em] text-muted-foreground/70',
+                'px-3 pb-1 text-caption font-semibold text-muted-foreground',
                 sectionIndex === 0 ? 'pt-1' : 'pt-2.5',
               )}
             >
@@ -87,6 +92,7 @@ export default function EditorSlashCommandMenuBlock({
               return (
                 <button
                   key={command.id}
+                  id={editorSlashRowIdBlock(id, command.id)}
                   ref={isActive ? activeRowRef : undefined}
                   type="button"
                   role="option"
@@ -115,7 +121,7 @@ export default function EditorSlashCommandMenuBlock({
                     <span
                       className={cn(
                         'shrink-0 font-mono text-caption tabular-nums',
-                        isActive ? 'text-accent-foreground/60' : 'text-muted-foreground/60',
+                        isActive ? 'text-accent-foreground/60' : 'text-muted-foreground',
                       )}
                     >
                       {command.syntax}

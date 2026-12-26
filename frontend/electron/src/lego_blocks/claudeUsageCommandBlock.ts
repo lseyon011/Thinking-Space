@@ -2,6 +2,7 @@ import { execFile } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { appendLinesSyncBlock } from './appendLinesBlock';
 
 import { AI_USAGE_LOG_DIR_BLOCK } from './aiUsagePathsBlock';
 import { resolveChildCwdBlock } from './childProcessCwdBlock';
@@ -34,13 +35,17 @@ const CLAUDE_USAGE_TIMEOUT_MS_BLOCK = 20_000;
 /** One run a minute at most, however often the card refreshes. */
 const CLAUDE_USAGE_MIN_INTERVAL_MS_BLOCK = 60_000;
 
-const CLAUDE_USAGE_ARGS_BLOCK = [
+export const CLAUDE_USAGE_ARGS_BLOCK = [
   '-p',
   '/usage',
   '--output-format',
   'json',
   '--no-session-persistence',
   '--strict-mcp-config',
+  // Not the vault's: a `.claude/commands/usage.md` there would run in place of the real `/usage`.
+  // (`--disable-slash-commands` would take `/usage` away too.)
+  '--setting-sources',
+  'user',
   '--settings',
   JSON.stringify({ disableAllHooks: true }),
 ];
@@ -198,8 +203,7 @@ export function appendClaudeUsageCommandSampleBlock(
     };
     const month = new Date(reading.asOfMs).toISOString().slice(0, 7);
     const dir = path.join(logDir, 'claude');
-    fs.mkdirSync(dir, { recursive: true });
-    fs.appendFileSync(path.join(dir, `${month}.jsonl`), `${JSON.stringify(row)}\n`);
+    appendLinesSyncBlock(path.join(dir, `${month}.jsonl`), [JSON.stringify(row)]);
     return null;
   } catch (error) {
     return `claude usage sample failed: ${error instanceof Error ? error.message : String(error)}`;

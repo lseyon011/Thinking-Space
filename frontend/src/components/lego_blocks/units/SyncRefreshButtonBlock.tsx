@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { RefreshCw } from 'lucide-react'
+import * as APP_ICONS from '@/components/lego_blocks/units/ui/appIconsBlock'
 import { useAmbientSyncActivityBlock } from '../hooks/useAmbientSyncActivityBlock'
 
 /**
@@ -97,14 +97,14 @@ export default function SyncRefreshButtonBlock({
       aria-busy={active}
       title={title}
     >
-      <RefreshCw
+      <APP_ICONS.refresh
         className={`h-3.5 w-3.5 shrink-0 transition-colors duration-300 ${
           active ? 'animate-[ltm-syncbtn-spin_1.1s_linear_infinite]' : ''
         }`}
         style={active ? { color: 'var(--ltm-profile-accent, #10b981)' } : undefined}
       />
       {showCount && (
-        <span className="animate-[ltm-syncbtn-count-in_0.25s_ease-out] text-micro font-medium tabular-nums text-muted-foreground">
+        <span className="animate-[ltm-syncbtn-count-in_0.25s_ease-out] text-micro font-medium tabular-nums text-foreground/70">
           {completedCount.toLocaleString()}/{totalCount.toLocaleString()}
         </span>
       )}

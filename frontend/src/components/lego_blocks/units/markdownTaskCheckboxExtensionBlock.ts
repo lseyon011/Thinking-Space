@@ -1,3 +1,4 @@
+import { syntaxTree } from '@codemirror/language'
 import { RangeSetBuilder, type Extension } from '@codemirror/state'
 import {
   Decoration,
@@ -7,6 +8,7 @@ import {
   type ViewUpdate,
   WidgetType,
 } from '@codemirror/view'
+import { isInMarkdownCodeBlock } from '@/components/lego_blocks/units/editorOpenQueryBlock'
 
 // Live-preview phase 3: rendered elements that are also controls.
 // - `- [ ]` / `- [x]` task markers render as real checkboxes; clicking one
@@ -38,11 +40,15 @@ class TaskCheckboxWidgetBlock extends WidgetType {
     input.type = 'checkbox'
     input.checked = this.checked
     input.className = 'ltm-cm-task-checkbox'
-    input.setAttribute('aria-label', this.checked ? 'Mark task not done' : 'Mark task done')
+    // As in the note that is read: its state is said by the box, its words come after it.
+    input.setAttribute('aria-label', 'Task')
     // mousedown would move the editor selection onto the line (revealing raw
     // syntax and swallowing the click) — claim it first.
-    input.addEventListener('mousedown', (event) => event.preventDefault())
-    input.addEventListener('click', (event) => {
+    const box = document.createElement('span')
+    box.className = 'ltm-cm-task-box'
+    box.append(input)
+    box.addEventListener('mousedown', (event) => event.preventDefault())
+    box.addEventListener('click', (event) => {
       event.preventDefault()
       view.dispatch({
         changes: {
@@ -52,7 +58,7 @@ class TaskCheckboxWidgetBlock extends WidgetType {
         },
       })
     })
-    return input
+    return box
   }
 
   override ignoreEvent(): boolean {
@@ -77,7 +83,12 @@ export const markdownTaskCheckboxThemeBlock: Extension = EditorView.baseTheme({
     verticalAlign: 'middle',
     margin: '0 0.15em 0.15em 0',
     accentColor: 'hsl(var(--primary))',
-    cursor: 'pointer',
+    cursor: 'default',
+  },
+  // A finger's room around the small box: as wide as a finger, as tall as the line lets it be.
+  '@media (pointer: coarse)': {
+    '.ltm-cm-task-box': { position: 'relative' },
+    '.ltm-cm-task-box::after': { content: '""', position: 'absolute', inset: '-6px -12px -6px -20px' },
   },
   '.ltm-cm-task-done-line': {
     opacity: '0.55',
@@ -107,7 +118,7 @@ export function createMarkdownTaskCheckboxExtensionBlock(
       }
 
       update(update: ViewUpdate) {
-        if (update.docChanged || update.viewportChanged || update.selectionSet) {
+        if (update.docChanged || update.viewportChanged || update.selectionSet || syntaxTree(update.startState) !== syntaxTree(update.state)) {
           this.decorations = this.build(update.view)
         }
       }
@@ -129,9 +140,10 @@ export function createMarkdownTaskCheckboxExtensionBlock(
             const line = view.state.doc.lineAt(position)
             position = line.to + 1
             if (cursorLines.has(line.number)) continue
+            const start = line.from + line.text.search(/\S|$/)
 
             const taskMatch = TASK_MARKER_RE_BLOCK.exec(line.text)
-            if (taskMatch) {
+            if (taskMatch && !isInMarkdownCodeBlock(view.state, start, 1)) {
               const checked = taskMatch[2].toLowerCase() === 'x'
               const bracketStart = line.from + taskMatch[0].lastIndexOf(`[${taskMatch[2]}]`)
               const bracketEnd = bracketStart + 3
@@ -148,7 +160,7 @@ export function createMarkdownTaskCheckboxExtensionBlock(
               continue
             }
 
-            if (line.text.length > 0 && HORIZONTAL_RULE_RE_BLOCK.test(line.text)) {
+            if (line.text.length > 0 && HORIZONTAL_RULE_RE_BLOCK.test(line.text) && !isInMarkdownCodeBlock(view.state, start, 1)) {
               builder.add(
                 line.from,
                 line.to,

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { InputBlock } from '@/components/lego_blocks/units/ui/ControlsBlock'
 
 /* "5 / 23", where the 5 is a field: click it, type a page, press Enter.
 
@@ -43,15 +44,16 @@ export default function PdfPageJumpBlock({
   const width = `${Math.max(String(numPages || pageNumber).length, 1) + 0.5}ch`
 
   return (
-    <span className="flex shrink-0 items-center gap-1 whitespace-nowrap px-1 text-xs tabular-nums text-muted-foreground">
-      <input
+    <span className="flex shrink-0 items-center gap-1 whitespace-nowrap px-1 text-label leading-4 tabular-nums text-muted-foreground">
+      <InputBlock bare
         type="text"
         inputMode="numeric"
         aria-label="Page number"
         title="Go to page"
         value={shown}
         style={{ width }}
-        className="rounded-md bg-transparent py-1 text-center text-foreground outline-none transition-colors hover:bg-muted focus:bg-muted"
+        // Under 16px a touch browser zooms the page on focus.
+        className="rounded-control bg-transparent py-1 text-center text-foreground transition-colors hover:bg-muted focus:bg-muted [@media(pointer:coarse)]:text-[max(16px,1em)] [@media(pointer:coarse)]:leading-6"
         onFocus={(event) => event.currentTarget.select()}
         onChange={(event) => setDraft(event.target.value.replace(/[^0-9]/g, ''))}
         onBlur={commitBlock}

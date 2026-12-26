@@ -85,6 +85,24 @@ export function stepNavigationBlock(
   return { history: { entries: history.entries, index }, route: history.entries[index] }
 }
 
+/** How many steps back is the page this place was come to from: a book opened in Reading is one step from Reading, however
+ *  many links were followed on the way. Null when the place's own first page (its address with nothing after it) came first, or nothing did. */
+export function stepsToWhereCameFromBlock({ entries, index }: NavigationHistoryBlock): number | null {
+  for (let at = index - 1; at >= 0; at--) {
+    if (pathnameOf(entries[at]) !== pathnameOf(entries[index])) return index - at
+    if (entries[at] === pathnameOf(entries[at])) return null
+  }
+  return null
+}
+
+/** How many places the menu on Back lists. */
+export const BACK_PLACES_LIMIT_BLOCK = 10
+
+/** The places Back steps through, the nearest first, and how many steps back each one is. */
+export function listBackPlacesBlock(history: NavigationHistoryBlock, limit: number = BACK_PLACES_LIMIT_BLOCK): Array<{ route: string; steps: number }> {
+  return history.entries.slice(0, Math.max(0, history.index)).reverse().slice(0, limit).map((route, at) => ({ route, steps: at + 1 }))
+}
+
 /** How many places the cross-tab "recently visited" list keeps (⌘K's Recent). */
 export const RECENT_VISITS_LIMIT_BLOCK = 30
 

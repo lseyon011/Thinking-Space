@@ -1,19 +1,18 @@
 import { useState } from 'react'
+import { isPersonalTabRouteBlock } from '@/components/lego_blocks/units/personalTabManifestBlock'
+import type { UILayoutSurface } from '@/services/lego_blocks/units/uiLayoutBlock'
 import { useChromeStateEventBlock } from '@/components/lego_blocks/hooks/shared/useChromeStateEventBlock'
 import { thinkingSpaceGoogleWorkspaceChromeBlock, type ThinkingSpaceGoogleWorkspaceChromeStateBlock } from '@/services/lego_blocks/units/thinkingSpaceGoogleWorkspaceChromeBlock'
-import { organizerSidebarChromeBlock, type OrganizerSidebarChromeStateBlock } from '@/services/lego_blocks/units/organizerSidebarChromeBlock'
-import { webullSidebarChromeBlock, type WebullSidebarChromeStateBlock } from '@/personal_extension/services/lego_blocks/units/webullSidebarChromeBlock'
-import { siResearchSidebarChromeBlock, type SiResearchSidebarChromeStateBlock } from '@/personal_extension/services/lego_blocks/units/siResearchSidebarChromeBlock'
 import { workspaceTabSidebarChromeBlock, type WorkspaceTabSidebarChromeStateBlock } from '@/services/lego_blocks/units/workspaceTabSidebarChromeBlock'
-import { toolsSidebarChromeBlock, type ToolsSidebarChromeStateBlock } from '@/services/lego_blocks/units/toolsSidebarChromeBlock'
+import { schedulesSidebarChromeBlock, type SchedulesSidebarChromeStateBlock } from '@/services/lego_blocks/units/schedulesSidebarChromeBlock'
 import { readingSidebarChromeBlock, type ReadingSidebarChromeStateBlock } from '@/services/lego_blocks/units/readingSidebarChromeBlock'
 import { settingsSidebarChromeBlock, type SettingsSidebarChromeStateBlock } from '@/services/lego_blocks/units/settingsSidebarChromeBlock'
 
 /**
  * What each tab says about its side panel and header (shown, collapsed, label), heard from the
- * events the tabs send, for the shell's toggle buttons. Moved out of App.tsx unchanged (2026-12-18).
+ * events the tabs send, and which of the shell's toggle buttons the page at `pathname` has.
  */
-export function useSidebarChromeStatesBlock() {
+export function useSidebarChromeStatesBlock({ pathname, surface }: { pathname: string; surface: UILayoutSurface }) {
   const [thinkingSpaceGoogleWorkspaceChromeState, setThinkingSpaceGoogleWorkspaceChromeState] = useState<ThinkingSpaceGoogleWorkspaceChromeStateBlock>({
     enabled: false,
     explorerCollapsed: false,
@@ -21,31 +20,14 @@ export function useSidebarChromeStatesBlock() {
     showHeaderToggle: false,
   })
 
-  const [organizerSidebarChromeState, setOrganizerSidebarChromeState] = useState<OrganizerSidebarChromeStateBlock>({
-    enabled: false,
-    collapsed: false,
-    label: 'Organizer',
-    headerVisible: true,
-    showHeaderToggle: false,
-  })
-  const [webullSidebarChromeState, setWebullSidebarChromeState] = useState<WebullSidebarChromeStateBlock>({
-    enabled: false,
-    collapsed: false,
-    label: 'webull',
-  })
-  const [siResearchSidebarChromeState, setSiResearchSidebarChromeState] = useState<SiResearchSidebarChromeStateBlock>({
-    enabled: false,
-    collapsed: false,
-    label: 'si-research',
-  })
   const [workspaceTabSidebarChromeState, setWorkspaceTabSidebarChromeState] = useState<WorkspaceTabSidebarChromeStateBlock>({
     enabled: false,
     collapsed: false,
   })
-  const [toolsSidebarChromeState, setToolsSidebarChromeState] = useState<ToolsSidebarChromeStateBlock>({
+  const [schedulesSidebarChromeState, setSchedulesSidebarChromeState] = useState<SchedulesSidebarChromeStateBlock>({
     enabled: false,
     collapsed: false,
-    label: 'Tools',
+    label: 'Schedules',
   })
   const [readingSidebarChromeState, setReadingSidebarChromeState] = useState<ReadingSidebarChromeStateBlock>({
     enabled: false,
@@ -66,41 +48,6 @@ export function useSidebarChromeStatesBlock() {
         explorerCollapsed: Boolean(detail.explorerCollapsed),
         headerVisible: Boolean(detail.headerVisible),
         showHeaderToggle: Boolean(detail.showHeaderToggle),
-      })
-    },
-  )
-
-  useChromeStateEventBlock<OrganizerSidebarChromeStateBlock>(
-    organizerSidebarChromeBlock.stateEvent,
-    (detail) => {
-      setOrganizerSidebarChromeState({
-        enabled: Boolean(detail.enabled),
-        collapsed: Boolean(detail.collapsed),
-        label: typeof detail.label === 'string' ? detail.label : 'Organizer',
-        headerVisible: detail.headerVisible !== false,
-        showHeaderToggle: Boolean(detail.showHeaderToggle),
-      })
-    },
-  )
-
-  useChromeStateEventBlock<WebullSidebarChromeStateBlock>(
-    webullSidebarChromeBlock.stateEvent,
-    (detail) => {
-      setWebullSidebarChromeState({
-        enabled: Boolean(detail.enabled),
-        collapsed: Boolean(detail.collapsed),
-        label: typeof detail.label === 'string' ? detail.label : 'webull',
-      })
-    },
-  )
-
-  useChromeStateEventBlock<SiResearchSidebarChromeStateBlock>(
-    siResearchSidebarChromeBlock.stateEvent,
-    (detail) => {
-      setSiResearchSidebarChromeState({
-        enabled: Boolean(detail.enabled),
-        collapsed: Boolean(detail.collapsed),
-        label: typeof detail.label === 'string' ? detail.label : 'si-research',
       })
     },
   )
@@ -126,13 +73,13 @@ export function useSidebarChromeStatesBlock() {
     },
   )
 
-  useChromeStateEventBlock<ToolsSidebarChromeStateBlock>(
-    toolsSidebarChromeBlock.stateEvent,
+  useChromeStateEventBlock<SchedulesSidebarChromeStateBlock>(
+    schedulesSidebarChromeBlock.stateEvent,
     (detail) => {
-      setToolsSidebarChromeState({
+      setSchedulesSidebarChromeState({
         enabled: Boolean(detail.enabled),
         collapsed: Boolean(detail.collapsed),
-        label: typeof detail.label === 'string' ? detail.label : 'Tools',
+        label: typeof detail.label === 'string' ? detail.label : 'Schedules',
       })
     },
   )
@@ -148,5 +95,27 @@ export function useSidebarChromeStatesBlock() {
     },
   )
 
-  return { thinkingSpaceGoogleWorkspaceChromeState, organizerSidebarChromeState, webullSidebarChromeState, siResearchSidebarChromeState, workspaceTabSidebarChromeState, toolsSidebarChromeState, readingSidebarChromeState, settingsSidebarChromeState }
+  const showGoogleWorkspaceChromeControls = pathname === '/thinking-space'
+    && thinkingSpaceGoogleWorkspaceChromeState.enabled
+  const showWorkspaceTabSidebarChromeControl = isPersonalTabRouteBlock(pathname) && workspaceTabSidebarChromeState.enabled
+  const showSchedulesSidebarChromeControl = schedulesSidebarChromeState.enabled
+    && (pathname === '/ai/schedules' || pathname.startsWith('/ai/schedules/'))
+  const showSettingsSidebarChromeControl = pathname === '/settings' && settingsSidebarChromeState.enabled
+  // Reading and AI Textbooks share one side menu, so they share its button.
+  const showReadingSidebarChromeControl = readingSidebarChromeState.enabled && (pathname === '/reading' || pathname === '/textbooks')
+  // On Capacitor, each of these tabs owns its own edge-swipe gesture.
+  // Suppress the global nav-drawer swipe so they don't conflict.
+  const tabOwnsSidebarSwipe = showGoogleWorkspaceChromeControls
+    || showWorkspaceTabSidebarChromeControl
+    || showSchedulesSidebarChromeControl
+    || showSettingsSidebarChromeControl
+  // Keep the explorer collapse button in the same left-cluster position as every
+  // other surface's chrome button (was previously right-aligned off Electron
+  // desktop, which made it jump position on web/PWA). Capacitor still uses its
+  // own top-chrome menu variant.
+  const showLeftAlignedGoogleWorkspaceChromeControls = showGoogleWorkspaceChromeControls
+    && surface !== 'capacitor-ios'
+    && surface !== 'capacitor-android'
+
+  return { thinkingSpaceGoogleWorkspaceChromeState, workspaceTabSidebarChromeState, schedulesSidebarChromeState, readingSidebarChromeState, settingsSidebarChromeState, showGoogleWorkspaceChromeControls, showWorkspaceTabSidebarChromeControl, showSchedulesSidebarChromeControl, showSettingsSidebarChromeControl, showReadingSidebarChromeControl, tabOwnsSidebarSwipe, showLeftAlignedGoogleWorkspaceChromeControls }
 }

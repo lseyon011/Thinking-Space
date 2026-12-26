@@ -9,10 +9,11 @@
 // while openai-compat work is queued or running, nothing at all when idle. The
 // panel asks for a one-shot refresh when it opens; it never starts a loop.
 
-import { getManualOpenSourceAiCredentialsBlock } from '@/services/lego_blocks/integrations/aiCredentialStoreBlock'
+import { knownAiKeysBlock } from '@/services/lego_blocks/integrations/aiKeysClientBlock'
 import {
   hasIntelligenceWorkForProviderBlock,
   pumpIntelligenceQueueBlock,
+  setBigJobsAloneBlock,
   setIntelligenceDispatchGateBlock,
   subscribeIntelligenceQueueBlock,
 } from '@/services/lego_blocks/integrations/intelligence/jobQueueBlock'
@@ -35,23 +36,28 @@ let installed = false
 let pollTimer: ReturnType<typeof setTimeout> | null = null
 let inflight: Promise<EngineStateBlock> | null = null
 const listeners = new Set<() => void>()
-const readyWaiters = new Set<() => void>()
+/** Jobs waiting for it to be ready, and whether it was stopped on purpose meanwhile. */
+const readyWaiters = new Set<{ done: () => void; sawPlannedStop: boolean }>()
 
 function baseUrlBlock(): string | null {
-  return getManualOpenSourceAiCredentialsBlock()?.baseUrl ?? null
+  return knownAiKeysBlock().local.baseUrl || null
 }
 
 function setState(next: EngineStateBlock): void {
   const wasOpen = isEngineDispatchableBlock(state.kind)
+  const before = state
   state = next
   if (next.source === 'supervisor' && next.kind !== 'down') supervisorSeen = true
   const isOpen = isEngineDispatchableBlock(next.kind)
-  if (isOpen && !wasOpen) {
-    // A restarted engine may be a different build, and a probe made while it
-    // was down cached `null` — both make the cached profile wrong now.
+  // A restarted engine may be a different build or run another model, and a
+  // probe made while it was down cached `null`: the cached profile is wrong now.
+  if (before.kind !== 'unknown' && ((isOpen && !wasOpen) || (next.model ?? null) !== (before.model ?? null))) {
     const baseUrl = baseUrlBlock()
     if (baseUrl) invalidateServerProfileBlock(baseUrl)
-    for (const resolve of [...readyWaiters]) resolve()
+  }
+  if (next.pausedBy) for (const waiter of readyWaiters) waiter.sawPlannedStop = true
+  if (isOpen && !wasOpen) {
+    for (const { done } of [...readyWaiters]) done()
     readyWaiters.clear()
     pumpIntelligenceQueueBlock()
   }
@@ -68,6 +74,14 @@ export function isEngineSupervisedBlock(): boolean {
   return supervisorSeen
 }
 
+/** The saved server changed: what was heard was about another one. */
+export function forgetEngineStateBlock(): void {
+  supervisorSeen = false
+  inflight = null
+  state = { kind: 'unknown', source: 'none', checkedAt: 0 }
+  for (const fn of listeners) fn()
+}
+
 export function subscribeEngineStateBlock(fn: () => void): () => void {
   listeners.add(fn)
   return () => listeners.delete(fn)
@@ -78,15 +92,17 @@ export function refreshEngineStateBlock(): Promise<EngineStateBlock> {
   if (inflight) return inflight
   const baseUrl = baseUrlBlock()
   if (!baseUrl) return Promise.resolve(state)
-  inflight = probeEngineStateBlock(baseUrl, supervisorSeen)
+  const probe = probeEngineStateBlock(baseUrl, supervisorSeen)
     .then(next => {
+      if (baseUrlBlock() !== baseUrl) return state // the server was changed meanwhile
       setState(next)
       return next
     })
     .finally(() => {
-      inflight = null
+      if (inflight === probe) inflight = null
     })
-  return inflight
+  inflight = probe
+  return probe
 }
 
 function nextDelayBlock(): number {
@@ -113,6 +129,8 @@ export function ensureEngineMonitorBlock(): void {
   // can never happen would hold the queue shut forever.
   setIntelligenceDispatchGateBlock(providerId =>
     providerId !== PROVIDER_ID || state.kind === 'unknown' || isEngineDispatchableBlock(state.kind))
+  // The spare engine reads slowly: one long prompt took 4 to 5 minutes on it, and four at once had not finished after 9.
+  setBigJobsAloneBlock(providerId => providerId === PROVIDER_ID && state.isFallback === true)
   subscribeIntelligenceQueueBlock(schedulePoll)
 }
 
@@ -120,8 +138,9 @@ export function ensureEngineMonitorBlock(): void {
  * Resolve once the engine is dispatchable again. Rejects with the signal's
  * reason if it aborts first, so a cancel during the wait unwinds like any other
  * cancel. The caller holds a running job, so the work-driven poll keeps going.
+ * `wasPlannedStop`: it was away because the Mac was busy or the person turned it off, not because it died.
  */
-export function waitForEngineReadyBlock(signal: AbortSignal): Promise<EngineStateBlock> {
+export function waitForEngineReadyBlock(signal: AbortSignal): Promise<EngineStateBlock & { wasPlannedStop?: boolean }> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) {
       reject(signal.reason)
@@ -129,19 +148,21 @@ export function waitForEngineReadyBlock(signal: AbortSignal): Promise<EngineStat
     }
     const done = () => {
       signal.removeEventListener('abort', onAbort)
-      resolve(state)
+      resolve({ ...state, wasPlannedStop: waiter.sawPlannedStop })
     }
+    const waiter = { done, sawPlannedStop: state.pausedBy !== undefined }
     const onAbort = () => {
-      readyWaiters.delete(done)
+      readyWaiters.delete(waiter)
       reject(signal.reason)
     }
     signal.addEventListener('abort', onAbort, { once: true })
-    readyWaiters.add(done)
+    readyWaiters.add(waiter)
     // The death that sent us here has not been observed yet: the last probe
     // may still say ready, and a supervisor needs a moment to notice the exit.
     // Close the gate and look again after one poll interval, not at once — an
     // immediate probe can catch the dying engine still answering.
-    state = { ...state, kind: 'restarting', reason: 'Connection to the engine dropped', retryAfterS: null, checkedAt: Date.now() }
+    // A pause already seen is the reason, and stays what is shown.
+    if (!state.pausedBy) state = { ...state, kind: 'restarting', reason: 'Connection to the engine dropped', retryAfterS: null, checkedAt: Date.now() }
     for (const fn of listeners) fn()
     schedulePoll(POLL_MS)
   })

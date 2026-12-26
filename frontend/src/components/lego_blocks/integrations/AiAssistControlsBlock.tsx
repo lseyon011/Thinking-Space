@@ -1,3 +1,5 @@
+import { appLocaleBlock } from '@/services/lego_blocks/units/regionFormatBlock'
+import { Button } from '@/components/lego_blocks/units/ui/button'
 import { useMemo, useState, type ReactNode } from 'react'
 import { Sparkles } from 'lucide-react'
 import { WorkspaceSegmentedBlock } from '@/components/lego_blocks/units/ui/WorkspacePartsBlock'
@@ -5,7 +7,7 @@ import type { AiAssistAction } from '@/services/orchestrators/aiAssistOrch'
 import type { AiAssistPromptHistoryEntryBlock } from '@/services/orchestrators/aiAssistPromptHistoryOrch'
 import UniversalSearchBlock from '@/components/lego_blocks/integrations/UniversalSearchBlock'
 import { Switch } from '@/components/lego_blocks/units/ui/switch'
-import { cn } from '@/lib/utils'
+import ChipBadgeBlock from '@/components/lego_blocks/units/ChipBadgeBlock'
 
 const AI_ASSIST_ACTIONS: Array<{ action: AiAssistAction; label: string }> = [
   { action: 'grammar', label: 'Grammar' },
@@ -34,7 +36,7 @@ interface AiAssistControlsBlockProps {
 function formatPromptHistoryLastUsedBlock(value: string): string {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return 'recently'
-  return date.toLocaleDateString(undefined, {
+  return date.toLocaleDateString(appLocaleBlock(), {
     month: 'short',
     day: 'numeric',
     year: 'numeric',
@@ -71,23 +73,14 @@ export default function AiAssistControlsBlock({
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="inline-flex items-center text-sm font-medium text-foreground">AI assist</span>
+        <span className="inline-flex items-center text-reading leading-5 font-medium text-foreground">AI assist</span>
         {statusPill && (
-          <span
-            className={cn(
-              'inline-flex h-8 items-center rounded-md border px-2 text-xs',
-              statusPill.tone === 'success' && 'border-success-vivid/40 bg-success-vivid/10 text-success-strong',
-              statusPill.tone === 'error' && 'border-destructive-vivid/40 bg-destructive-vivid/10 text-destructive-strong',
-              statusPill.tone === 'neutral' && 'border-border/60 bg-background text-muted-foreground',
-            )}
-          >
-            {statusPill.text}
-          </span>
+          <ChipBadgeBlock tone={statusPill.tone === 'success' ? 'good' : statusPill.tone === 'error' ? 'bad' : 'neutral'}>{statusPill.text}</ChipBadgeBlock>
         )}
       </div>
 
       <div className="space-y-2">
-        <label className="text-xs font-medium text-muted-foreground">
+        <label className="text-label leading-4 font-medium text-muted-foreground">
           Prompt
         </label>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -112,25 +105,26 @@ export default function AiAssistControlsBlock({
             onEscapeKeyDown={() => setPromptHistoryOpen(false)}
             disabled={actionDisabled}
             className="w-full"
-            inputClassName="h-8 rounded-md border border-border/60 bg-background pl-8 pr-2.5 text-xs text-foreground outline-none focus:ring-2 focus:ring-ring focus:ring-offset-0"
-            dropdownClassName="z-50 mt-1 rounded-md border border-border/70 bg-background shadow-lg"
+            inputClassName="h-8 pl-8 pr-2.5 text-label"
+            dropdownClassName="ltm-popover z-50 mt-1 rounded-panel"
             listClassName="max-h-52 overflow-auto p-1"
             itemClassName="rounded-sm"
           />
-          <button
+          <Button
             type="button"
             onClick={() => onRunCustomPrompt(customPrompt.trim())}
-            disabled={!canRunPrompt}
-            className="inline-flex h-8 items-center justify-center gap-1 rounded-md border border-border bg-background px-3 text-xs font-medium text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+            disabled={!canRunPrompt && runningAction !== 'custom'}
+            busy={runningAction === 'custom'}
+            variant="outline"
           >
-            <Sparkles className="h-3.5 w-3.5" />
-            {runningAction === 'custom' ? 'Applying...' : 'Apply'}
-          </button>
+            <Sparkles />
+            Apply
+          </Button>
         </div>
       </div>
 
       <div className="space-y-2">
-        <label className="text-xs font-medium text-muted-foreground">Presets</label>
+        <label className="text-label leading-4 font-medium text-muted-foreground">Presets</label>
         <div className="flex flex-wrap items-center gap-2">
           <WorkspaceSegmentedBlock
             ariaLabel="Preset"
@@ -139,21 +133,22 @@ export default function AiAssistControlsBlock({
             onChange={setSelectedPreset}
             disabled={actionDisabled}
           />
-          <button
+          <Button
             type="button"
             onClick={() => onRun(selectedPreset)}
-            disabled={actionDisabled}
-            className="inline-flex h-8 items-center justify-center gap-1 rounded-md border border-border bg-background px-3 text-xs font-medium text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+            disabled={actionDisabled && runningAction !== selectedPreset}
+            busy={runningAction === selectedPreset}
+            variant="outline"
           >
-            <Sparkles className="h-3.5 w-3.5" />
-            {runningAction === selectedPreset ? 'Running...' : `Run ${AI_ASSIST_ACTIONS.find((item) => item.action === selectedPreset)?.label ?? 'Preset'}`}
-          </button>
+            <Sparkles />
+            {`Run ${AI_ASSIST_ACTIONS.find((item) => item.action === selectedPreset)?.label ?? 'Preset'}`}
+          </Button>
         </div>
       </div>
 
       {showThinkToggle && (
-        <label className="flex items-center justify-between rounded-md border border-border/60 bg-background px-3 py-2">
-          <div className="text-xs text-muted-foreground">Think before answering</div>
+        <label className="flex items-center justify-between rounded-control bg-muted/60 px-3 py-2">
+          <div className="text-label leading-4 text-muted-foreground">Think before answering</div>
           <Switch
             checked={!!thinkEnabled}
             onCheckedChange={(checked) => onThinkEnabledChange?.(checked)}
@@ -164,7 +159,7 @@ export default function AiAssistControlsBlock({
 
       {inlineReviewActionsSlot}
 
-      <div className="text-xs text-muted-foreground">
+      <div className="text-label leading-4 text-muted-foreground">
         {helperText}
       </div>
     </div>

@@ -6,6 +6,8 @@ A drawing is a free-form 3D HTML page, made by an agent working in a vault. This
 
 **The rule everything is tested against: do not limit the author.** Any page is accepted, every kit part is optional, and the checker reports without blocking.
 
+**How a person asks for one:** "Make a 3D drawing of how <thing> works, for <subject>. Use the shared components." The session reads the guide (`thinkspc skill get --name drawings`); the guide does the rest.
+
 | Part | Where |
 |---|---|
 | the kit: steps, frames, taps, size, handshake | `drawingKitBlock` |
@@ -15,7 +17,8 @@ A drawing is a free-form 3D HTML page, made by an agent working in a vault. This
 | npm files, fetched, checked and kept | `integrations/npmPackageCacheBlock.ts` |
 | what counts as a fault, and the report | `drawingCheckBlock` (pure, plus the scripts that run in the page) |
 | a headless Chrome | `integrations/headlessChromeBlock.ts` |
-| the three commands | `integrations/drawingToolsBlock.ts`, through `drawingCapabilityBlock` |
+| the three commands | `services/orchestrators/drawingToolsBlock.ts`; `drawingCheckToolBlock`, `drawingAdoptToolBlock` |
+| components: `kit.component`, and the commands `components`, `add`, `update`, `share` | `drawingKitComponentsBlock` (in the page), `drawingComponentsBlock` (files and tags, pure), `integrations/drawingComponentToolsBlock.ts` (disk) |
 
 ## Decisions
 
@@ -24,21 +27,26 @@ A drawing is a free-form 3D HTML page, made by an agent working in a vault. This
 - **The kit's styles are in a CSS layer**, so any rule of the page wins without a fight over specificity.
 - **Label placement is the model engine's** (`modelDiagramLabelsBlock`), one copy. The kit adds the stage's edges and its own bar as walls, and eases a label to a new place.
 - **The page's own things over the stage** (`kit.drawing({ avoid })`, 2026-12-18, from the battery drawing): page elements are walls for labels and also take a band of the stage out of every camera fit (`drawingFreeInsetsBlock`: each wall takes the edge band that costs the least). A page that names none is fitted with the same arithmetic as before. The kit writes the free part to `data-drawing-free` on its stage, and `check --cover` crops to it, so a cover is the drawing without the bar, header or panel; a page built with an older kit has no such attribute and is pictured as before.
+- **Adopting a finished page** (`thinkspc drawing adopt`): the page is copied letter for letter to `.html-parts/<name>/<name>.html` (the files beside it that it uses first, the page last, each whole or not at all: a source that is there is trusted and built over the finished page) and nothing else is written, so check and build treat it as any drawing and build packs its CDN libraries at the versions it names. The decision rests on a dry pack: `packDrawingBlock` returns `outside`, every address it left as it was, and adopt refuses on any of them (Google Fonts aside: offline the page takes its next font) and on addresses written in its scripts (`drawingRuntimeAddressesBlock`), since a fetch at run time cannot be packed. A source that names files it no longer holds gets them back from the finished page, script for script (`drawingRecoverScriptsBlock`), and refuses if the two do not line up.
+- **Covers of pages that announce nothing** (2026-12-19): `--cover` is a short plan (`drawingCoverPlanBlock`: steps, times, `press <label> xN`, in order). A step number on a page with no moments counts only if `#step=N` changes the picture; otherwise the report says no cover was written and how to say where it is. `--hide` hides by `visibility`, so the layout under it does not move.
+- **Details beside the drawing** (2026-12-19, Anurag's design: the side panel cleans the page to the drawing): the page gives its words as data on the handshake (`drawingDetailsBlock`: `detail` per moment, `details.things`, `details.sections`, `shown`) and does not lay them out. In the desktop app `LiveHtmlPageBlock` puts `DrawingDetailsPaneBlock` in a `ResizablePaneBlock` beside the webview, so the webview narrows and the page refits by its own resize; it tells the page `hostDetails(true)` so the kit's panel stays away. In a file or the web app's frame the kit draws the same data itself (`drawingKitDetailsBlock`, also `kit.panel()` for a page that writes its own handshake), with a small Markdown reader built on `textContent`, and adds its open panel to the stage's walls. One source for the text. Proved on a copy of the gene page by hand: its own STOPS and WORDS became `window.drawing.details`; the kit script has to come before the page's own scripts, because build puts `data.json` before the last plain `<script>`.
+- **kit.answers' line and probe** (2026-12-19): the line is placed by a `:where()` stylesheet put first in `<head>`, so any rule of the page wins without `!important`. The kit lists its live sources on `window.__drawingLiveSources`; check folds every request under them into one note.
 - **Modules are packed without a bundler.** The installed `thinkspc` has no `node_modules`. Each module travels as plain text in the page, and a small script gives each a `blob:` address and adds one import map. So a module runs exactly as npm published it. Classic scripts are put where they stood; a page written for the vault's old `build.py` comes out byte for byte the same.
 - **A library's version is in the page's source**, as an ordinary import map of jsDelivr links. `build` reads the same files from npm's package, checks its sha512 and keeps it in `~/.thinking-space/cache/npm`. The request carries a name and a version.
 - **`window.drawing = { moments, now, go, setTheme }`**, all optional. A step is one kind of moment, because some pages have views or a timeline instead. Moments count from 1.
 - **The tools live only in the command line.** `capabilityRunner.ts` registers them in a port; in the app, and so for an extension, the port is empty and the call is refused.
 - **20 MB is the most a drawing may put in the vault** (Anurag, 2026-12-18), because the vault syncs to every device. `build` writes a larger page to Downloads and says why. It never drops anything by itself.
 
+- **A label never stays under a button** (2026-12-22): the stage's edges and the page's own elements are `hard` walls (`ModelDiagramLabelWallBlock`). With no clear ground near, a label that may move used to be put back where it was, under the buttons. Now it lies on the drawing, or goes a long way with its line back. The engine passes no hard wall, so its placement is unchanged. A label the page marks `crowded: 'stay'` never moves, so a page full of them piles up when narrow; that is the page's to fix.
 - **One placer for the kit and the model engine** (`modelDiagramLabelsBlock`). The kit's `crowded: 'row'` is a mode only the kit uses: a short step sideways costs less than a small step up or down, and a whole line most, then it falls back to the nudge. The engine never asks for it, so its pictures and scene hashes stay as they are.
+
+## Components
+
+The drawing kit's shared components, and why they are shaped as they are: [drawing-kit-components.md](drawing-kit-components.md).
 
 ## The checker
 
-- It opens the page with the network off, so what it sees is what an offline reader sees. A page given by address keeps its network, and requests to its own server are reported as a fact.
-- Pictures are taken with reduced motion, then speed is measured once with motion allowed. Light and dark run side by side in two Chromes.
-- **Words on each other** are found line by line, and so are words hidden under another label's box: the gene page's overlaps were of the second kind, where no letters meet.
-- **An empty stage** means almost every pixel is one colour with the words hidden. A dark picture with faint lights passes; constant motion is not a fault.
-- **A Mac that falls asleep during a check** (a closed lid does it every minute or so) is not a page that hangs: time limits count only time awake. After 12 waking seconds without a picture, which a sleeping display can cause, the check starts again in software and says so.
+What `thinkspc drawing check` looks at and why: [drawing-check.md](drawing-check.md). What moving the older pages onto the kit taught it and the kit is there too.
 
 ## kit.model: a model as a part of a drawing
 
@@ -59,7 +67,7 @@ A drawing is a free-form 3D HTML page, made by an agent working in a vault. This
 
 - **Opened from a file:** a page asks a server on 127.0.0.1 with `Origin: null`, and reads the answer only when the server allows that origin (tested in Chrome: GET and a JSON POST, `127.0.0.1` and `localhost`; no further private-network step was asked for). The guide gives a server pattern that allows `null` and the desktop page origin only, never `*`.
 - **In the desktop app:** a page is served from `ltm-app://page-<hash of its folder>`, one origin per folder, and nothing in its partition filters requests; a server allowing that origin can be read. Seen only in code: check in the desktop app.
-- **In the web build:** the page is a sandboxed blob frame and inherits the app's `connect-src 'self' data: blob:`, so it reaches nothing on the computer and uses its recorded answers. That is not loosened for drawings.
+- **In the web build:** the page is a sandboxed blob frame and reaches nothing on the computer, so it uses its recorded answers ([files-beside-a-page.md](files-beside-a-page.md)).
 
 ## kit.transformer: the model inside the page
 
@@ -73,5 +81,6 @@ A drawing is a free-form 3D HTML page, made by an agent working in a vault. This
 
 - **`LiveHtmlPageBlock` is the one way the app shows a vault HTML page that runs.** The file view (`HtmlDocumentBlock`) and the Textbooks tab both use it. Desktop: a webview in its own partition, served from the page's folder, or a `data:` copy when no folder can be served. Web: a blob frame with `sandbox="allow-scripts allow-forms allow-popups"`, never the app's origin.
 - **The handshake is optional and checked as data** (`drawingHandshakeBlock`). Only a page that names `window.drawing` or `kit.drawing(` is given a start address (`#step=n&theme=`). The app sends a script built only from a theme in its list and a whole step; the desktop runs it with `executeJavaScript`, the web frame gets it by `postMessage` through a small bridge added to the shown copy. What the page sends back is parsed by `parseDrawingReportBlock`: a string under 32 KB, a step within its moments, at most 200 names cut to 80 characters, shown as text. Anything else is dropped whole. A message from any window but the page's own frame is ignored. The rule is in `docs/contracts/SECURITY.md`.
+- **A page may ask its tab for a topic, or a placed `.html` page, by name** (`pageTopicRequestBlock`, `usePageTopicRequestBlock`): heard only where the owner gives `onOpenTopic`, which only the Textbooks tab does, also for a page it opens full size (`PageTopicContext`). The rule is in SECURITY.md.
 - **Steps count from 1 in the app too.** The desktop waits for the page's next moment with a long wait script, not a timer.
 - Only the desktop app shows the webview path, the served folder and `executeJavaScript`. The browser build shows the frame path; `tests/drawingHandshake.test.tsx` checks both the parsing and the frame.

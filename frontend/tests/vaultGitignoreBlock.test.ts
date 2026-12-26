@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { setManagedVaultGitignorePrefixes } from '@/services/lego_blocks/units/vaultGitignoreBlock'
+import { setManagedVaultGitignorePrefixes } from '@/services/lego_blocks/integrations/vaultGitignoreBlock'
 import type { VaultFS } from '@/services/lego_blocks/integrations/fsBlock'
 
 function makeMockVaultFs(initialFiles?: Record<string, string>): {
@@ -10,7 +10,7 @@ function makeMockVaultFs(initialFiles?: Record<string, string>): {
   const fs = {
     read: async (path: string) => {
       const value = files.get(path)
-      if (value == null) throw new Error(`Missing file: ${path}`)
+      if (value == null) throw new Error(`No such file: ${path}`)
       return value
     },
     write: async (path: string, data: string) => {
@@ -34,12 +34,18 @@ async function writeAndRead(
   prefixes: string[],
   initial?: Record<string, string>,
 ): Promise<string> {
-  const { fs, files } = makeMockVaultFs(initial)
+  const { fs, files } = makeMockVaultFs({ '.git': '', ...initial })
   await setManagedVaultGitignorePrefixes(prefixes, fs)
   return files.get('.gitignore') ?? ''
 }
 
 describe('vaultGitignoreBlock', () => {
+  it('writes nothing into a folder that is no git repository', async () => {
+    const { fs, files } = makeMockVaultFs({ 'Note.md': 'words' })
+    await setManagedVaultGitignorePrefixes(['prices'], fs)
+    expect([...files.keys()]).toEqual(['Note.md'])
+  })
+
   it('ignores baseline prefixes that have no tracked exceptions', async () => {
     const result = await writeAndRead([])
     expect(result).toContain('/ai-raw/')
@@ -93,15 +99,15 @@ describe('vaultGitignoreBlock', () => {
   })
 
   it('still applies exceptions when the caller passes the prefix explicitly', async () => {
-    const result = await writeAndRead(['ai-activity', 'webull-data'])
+    const result = await writeAndRead(['ai-activity', 'price-data'])
     expect(result).toContain('/ai-activity/*')
     expect(result).toContain('!/ai-activity/thinking-organizer/')
-    expect(result).toContain('/webull-data/')
+    expect(result).toContain('/price-data/')
   })
 
   it('leaves a folder with its own .gitignore to that file', async () => {
-    const result = await writeAndRead(['webull-data', 'tracked-data'], { 'tracked-data/.gitignore': 'prices.csv\n' })
-    expect(result).toContain('/webull-data/')
+    const result = await writeAndRead(['price-data', 'tracked-data'], { 'tracked-data/.gitignore': 'prices.csv\n' })
+    expect(result).toContain('/price-data/')
     expect(result).not.toContain('/tracked-data/')
   })
 })

@@ -23,11 +23,9 @@
 
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { vaultRoot } from './vaultRoot.mjs'
 
-const VAULT_ROOT =
-  process.env.THINKSPC_VAULT_ROOT ||
-  process.env.LTM_VAULT_ROOT ||
-  '/Users/patila06/Library/Mobile Documents/iCloud~md~obsidian/Documents/Long-Term-Memory-iCloud'
+const VAULT_ROOT = vaultRoot()
 const BASE_URL = (process.env.BASE_URL || 'http://127.0.0.1:1234/v1').replace(/\/+$/, '')
 const MODEL = process.env.MODEL || 'qwen2.5-7b-instruct'
 const API_KEY = process.env.API_KEY || 'not-needed'
@@ -176,15 +174,15 @@ const LABEL_SYSTEM = [
   '',
   'Rules for naming themes:',
   '  - 2-5 words. No dates. No punctuation-heavy titles.',
-  '  - Name the workstream, not the session (prefer "Webull work",',
+  '  - Name the workstream, not the session (prefer "Billing work",',
   '    "AMD study", "auth pipeline overhaul" — NOT "logo fix",',
   '    "credential decryption bug").',
   '  - Sessions that touch the same product/file/company almost always',
   '    belong together, even if the session titles use different words.',
   '    Example: a session titled "Refining ticker logo rendering in',
-  '    Webull positions" and one titled "Electron credential store fix,',
-  '    UI spacing, and Webull workspace layout polishing" are BOTH',
-  '    "Webull work" — group them.',
+  '    invoices" and one titled "Electron credential store fix,',
+  '    UI spacing, and billing page layout polishing" are BOTH',
+  '    "Billing work" — group them.',
   '  - If a session doesn\'t fit any real theme, assign it to a theme',
   '    called "Misc". Do not invent a one-item theme for it.',
   '',

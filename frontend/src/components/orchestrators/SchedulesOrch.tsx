@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { Loader2, Plus, RefreshCw } from 'lucide-react'
+import { CalendarClock, Plus } from 'lucide-react'
+import * as APP_ICONS from '@/components/lego_blocks/units/ui/appIconsBlock'
 import { useScheduleListBlock } from '@/components/lego_blocks/hooks/useScheduleListBlock'
 import { useWorkspaceShellBlock } from '@/components/lego_blocks/hooks/useWorkspaceShellBlock'
 import ScheduleFormBlock from '@/components/lego_blocks/integrations/ScheduleFormBlock'
@@ -9,11 +10,12 @@ import NotificationsConfigBlock from '@/components/lego_blocks/integrations/Noti
 import { WorkspaceShellBlock } from '@/components/lego_blocks/integrations/WorkspaceShellBlock'
 import { ListGroupBlock, ListRowBlock } from '@/components/lego_blocks/units/ui/ListBlock'
 import { BannerBlock, EmptyStateBlock } from '@/components/lego_blocks/units/ui/StateBlock'
-import { WorkspaceSectionLabelBlock } from '@/components/lego_blocks/units/ui/WorkspacePartsBlock'
 import { WorkspaceSidebarBlock } from '@/components/lego_blocks/units/ui/WorkspaceSidebarBlock'
 import { cn } from '@/lib/utils'
-import type { ScheduleSpecBlock, ScheduleTriggerSpecBlock } from '@/services/lego_blocks/integrations/schedulesBlock'
-import { toolsSidebarChromeBlock } from '@/services/lego_blocks/units/toolsSidebarChromeBlock'
+import { isSchedulesBridgeAvailable, type ScheduleSpecBlock, type ScheduleTriggerSpecBlock } from '@/services/lego_blocks/integrations/schedulesBlock'
+import { schedulesSidebarChromeBlock } from '@/services/lego_blocks/units/schedulesSidebarChromeBlock'
+import { SpinnerBlock } from '@/components/lego_blocks/units/ui/SpinnerBlock'
+import { HeadingBlock } from '@/components/lego_blocks/units/ui/HeadingBlock'
 
 interface SchedulesOrchProps {
   active?: boolean
@@ -43,7 +45,15 @@ function summarizeSchedule(trigger: ScheduleTriggerSpecBlock): string {
   return Array.from(new Set(times)).join(' · ')
 }
 
-export default function SchedulesOrch({ active = true }: SchedulesOrchProps) {
+/** Schedules live in the Mac app's main process; a phone, an iPad and the web app say so. */
+export default function SchedulesOrch(props: SchedulesOrchProps) {
+  if (!isSchedulesBridgeAvailable()) {
+    return <EmptyStateBlock fill icon={CalendarClock} title="Schedules run on your Mac" description="Open Thinking Space there to see, add or change them." />
+  }
+  return <DesktopSchedulesOrch {...props} />
+}
+
+function DesktopSchedulesOrch({ active = true }: SchedulesOrchProps) {
   const { pathname } = useLocation()
   const navigate = useNavigate()
   const { mode, editKey } = parseRoute(pathname)
@@ -51,8 +61,7 @@ export default function SchedulesOrch({ active = true }: SchedulesOrchProps) {
   const { schedules, externalAgents, loading, error, refresh } = useScheduleListBlock()
   const shell = useWorkspaceShellBlock({
     route: '/ai/schedules',
-    // Schedules lights the Tools rail item, and uses its top-bar button too.
-    chrome: toolsSidebarChromeBlock,
+    chrome: schedulesSidebarChromeBlock,
     label: 'Schedules',
     collapsedStorageKey: 'schedules-sidebar-collapsed',
     active,
@@ -103,31 +112,30 @@ export default function SchedulesOrch({ active = true }: SchedulesOrchProps) {
           disabled={loading}
           className="ltm-motion-fast flex w-full items-center gap-2 border-t border-border/60 px-5 py-2.5 text-label text-muted-foreground transition-colors hover:text-foreground"
         >
-          {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+          <SpinnerBlock icon={APP_ICONS.refresh} turning={loading} />
           Refresh
         </button>
       )}
+      paneGround=""
       paneClassName=""
     >
         <div className="mx-auto w-full max-w-3xl px-6 py-6">
           <header className="mb-4">
-            <h1 className="text-2xl font-semibold tracking-tight">Schedules</h1>
-            <p className="mt-1 text-sm text-muted-foreground">
+            <HeadingBlock level="page" className="mb-1">Schedules</HeadingBlock>
+            <p className="text-body text-muted-foreground">
               Background tasks that run on a schedule — anchor pings, auto-commits, scheduled agent runs.
             </p>
           </header>
 
           <div className="mb-6 space-y-3">
             <BannerBlock tone="warn" title="Heads up">
-              Scheduled jobs run through Thinking Space itself, so the app needs to be running at the scheduled time. Quitting the app pauses your schedules.
+              Schedules run on this Mac, also when Thinking Space is closed. To stop one, turn it off here.
             </BannerBlock>
             {error && <BannerBlock tone="bad" title="The schedules could not be loaded">{error}</BannerBlock>}
           </div>
 
           {(mode === 'create' || mode === 'edit') && (
-            <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-              {mode === 'create' ? 'New schedule' : (activeSpec?.title ?? 'Edit schedule')}
-            </h2>
+            <HeadingBlock level="section">{mode === 'create' ? 'New schedule' : (activeSpec?.title ?? 'Edit schedule')}</HeadingBlock>
           )}
 
           {mode === 'list' && (
@@ -141,7 +149,7 @@ export default function SchedulesOrch({ active = true }: SchedulesOrchProps) {
               <NotificationsConfigBlock />
               {externalAgents.length > 0 && (
                 <div>
-                  <WorkspaceSectionLabelBlock>{`Other programs' agents · ${externalAgents.length}`}</WorkspaceSectionLabelBlock>
+                  <HeadingBlock level="group" className="mt-0">{`Other programs' agents · ${externalAgents.length}`}</HeadingBlock>
                   <ListGroupBlock>
                     {externalAgents.map(agent => <ListRowBlock key={agent.label} title={agent.label} />)}
                   </ListGroupBlock>
@@ -155,6 +163,7 @@ export default function SchedulesOrch({ active = true }: SchedulesOrchProps) {
               <ScheduleRunControlsBlock
                 spec={activeSpec}
                 onChanged={() => void refresh()}
+                onSaved={setActiveSpec}
               />
             </div>
           )}
@@ -164,6 +173,7 @@ export default function SchedulesOrch({ active = true }: SchedulesOrchProps) {
               key={mode === 'edit' ? `edit-${editKey}` : 'create'}
               mode={mode}
               editKey={editKey}
+              enabled={activeSpec?.key === editKey ? activeSpec?.enabled : undefined}
               onLoaded={setActiveSpec}
               onSaved={(spec) => {
                 setActiveSpec(spec)

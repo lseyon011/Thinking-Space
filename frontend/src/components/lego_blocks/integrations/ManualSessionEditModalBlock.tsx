@@ -1,5 +1,8 @@
+import { humanDurationBlock } from '@/services/lego_blocks/units/localDateBlock'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Plus, Trash2 } from 'lucide-react'
+import { Plus } from 'lucide-react'
+import * as APP_ICONS from '@/components/lego_blocks/units/ui/appIconsBlock'
+import { PopoverBlock } from '@/components/lego_blocks/units/ui/PopoverBlock'
 import { Button } from '@/components/lego_blocks/units/ui/button'
 import { DialogBlock } from '@/components/lego_blocks/units/ui/DialogBlock'
 import InlineEditorBlock, { preloadInlineEditorBlock, type InlineEditorBlockHandle } from '@/components/lego_blocks/units/ui/InlineEditorBlock'
@@ -10,6 +13,8 @@ import {
   deleteManualSession,
 } from '@/services/lego_blocks/integrations/manualSessionBlock'
 import type { ManualSessionRecord } from '@/services/lego_blocks/units/manualSessionParserBlock'
+import { wakingDayBlock } from '@/services/lego_blocks/units/wakingDayBlock'
+import { InputBlock } from '@/components/lego_blocks/units/ui/ControlsBlock'
 
 interface Props {
   /** Existing record to edit; omit/null to create a new one. */
@@ -40,16 +45,15 @@ function msToLocalTime(ms: number): string {
   const d = new Date(ms)
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
-function fmtDurationMs(ms: number): string {
-  if (ms <= 0) return '0m'
-  const totalMin = Math.round(ms / 60_000)
-  const h = Math.floor(totalMin / 60)
-  const m = totalMin % 60
-  if (h === 0) return `${m}m`
-  if (m === 0) return `${h}h`
-  return `${h}h ${m}m`
+const wholeNumber = (typed: string): number => Math.max(0, parseInt(typed, 10) || 0)
+/** The date on which a time of day `dayIso` comes. A day runs from waking up to waking up: what is logged for it at
+ *  half past midnight was after midnight, and on the day's own date it would count for the day before. */
+function dateInDay(dayIso: string, time: string): string {
+  const next = new Date(`${dayIso}T${time}`)
+  next.setDate(next.getDate() + 1)
+  const isNight = Number(time.slice(0, 2)) < 6
+  return isNight && next.getTime() <= Date.now() && wakingDayBlock(next) === dayIso ? msToLocalDate(next.getTime()) : dayIso
 }
-
 /** Project combobox: filter existing projects, or deliberately create a new
  *  label only when nothing matches — keeps "Painting/painting" from splitting. */
 function ProjectCombobox({
@@ -72,7 +76,7 @@ function ProjectCombobox({
 
   return (
     <div className="relative">
-      <input
+      <InputBlock
         ref={inputRef}
         type="text"
         value={value}
@@ -80,31 +84,33 @@ function ProjectCombobox({
         onChange={e => { onChange(e.target.value); setOpen(true) }}
         onFocus={() => setOpen(true)}
         onBlur={() => window.setTimeout(() => setOpen(false), 120)}
-        className="w-full rounded-md border border-border/50 bg-background/60 px-2 py-1.5 text-xs text-foreground focus:border-border focus:outline-none"
+        className="w-full px-2 py-1.5 text-label leading-4"
       />
       {open && (matches.length > 0 || (trimmed && !exactExists)) && (
-        <div className="ltm-popover absolute z-10 mt-1 max-h-52 w-full overflow-auto rounded-md py-1">
+        <PopoverBlock anchor={inputRef} onClose={() => setOpen(false)} role="listbox" label="Projects" focusIn="never" width={inputRef.current?.offsetWidth} maxHeight={208} className="rounded-md py-1">
           {matches.map(p => (
             <button
               key={p}
-              type="button"
+              type="button" role="option" aria-selected={p === value}
+              onClick={() => { onChange(p); setOpen(false) }}
               onMouseDown={e => { e.preventDefault(); onChange(p); setOpen(false) }}
-              className="flex w-full items-center px-2.5 py-1 text-left text-xs text-foreground/85 hover:bg-foreground/[0.06]"
+              className="flex w-full items-center px-2.5 py-1 text-left text-label leading-4 text-foreground/85 hover:bg-foreground/[0.06]"
             >
               {p}
             </button>
           ))}
           {trimmed && !exactExists && (
             <button
-              type="button"
+              type="button" role="option" aria-selected={false}
+              onClick={() => { onChange(trimmed); setOpen(false) }}
               onMouseDown={e => { e.preventDefault(); onChange(trimmed); setOpen(false) }}
-              className="flex w-full items-center gap-1.5 border-t border-border/30 px-2.5 py-1 text-left text-xs text-foreground/85 hover:bg-foreground/[0.06]"
+              className="flex w-full items-center gap-1.5 border-t border-border/30 px-2.5 py-1 text-left text-label leading-4 text-foreground/85 hover:bg-foreground/[0.06]"
             >
               <Plus className="h-3 w-3 text-muted-foreground" />
               Create “{trimmed}”
             </button>
           )}
-        </div>
+        </PopoverBlock>
       )}
     </div>
   )
@@ -123,8 +129,9 @@ export default function ManualSessionEditModalBlock({
   const [note, setNote] = useState(record?.note ?? '')
   const noteRef = useRef<InlineEditorBlockHandle | null>(null)
   useEffect(() => { preloadInlineEditorBlock() }, [])
-  const [date, setDate] = useState(record ? msToLocalDate(record.startMs) : (defaultDateIso ?? todayLocalIso()))
+  const [pickedDate, setDate] = useState(record ? msToLocalDate(record.startMs) : null)
   const [startTime, setStartTime] = useState(record ? msToLocalTime(record.startMs) : nowLocalTime())
+  const date = pickedDate ?? (defaultDateIso ? dateInDay(defaultDateIso, startTime) : todayLocalIso())
   const initialDurMin = record ? Math.max(1, Math.round((record.endMs - record.startMs) / 60_000)) : 60
   const [hours, setHours] = useState(String(Math.floor(initialDurMin / 60)))
   const [minutes, setMinutes] = useState(String(initialDurMin % 60))
@@ -135,16 +142,14 @@ export default function ManualSessionEditModalBlock({
     const ms = Date.parse(`${date}T${startTime}`)
     return Number.isFinite(ms) ? ms : null
   }, [date, startTime])
-  const durationMs = useMemo(() => {
-    const h = Math.max(0, parseInt(hours || '0', 10) || 0)
-    const m = Math.max(0, parseInt(minutes || '0', 10) || 0)
-    return (h * 60 + m) * 60_000
-  }, [hours, minutes])
+  const durationMs = (wholeNumber(hours) * 60 + wholeNumber(minutes)) * 60_000
 
+  /** Saving was tried: from then on the form says what is missing. */
+  const [tried, setTried] = useState(false)
   const isValid = !!project.trim() && startMs != null && durationMs >= 60_000
 
   const handleSave = async () => {
-    if (!isValid || startMs == null) return
+    if (!isValid || startMs == null) { setTried(true); return }
     setSaving(true)
     setError(null)
     const proj = project.trim()
@@ -189,94 +194,95 @@ export default function ManualSessionEditModalBlock({
   return (
     <DialogBlock
       title={isEdit ? 'Edit logged session' : 'Log a session'}
+      description={isEdit ? undefined : 'Add time you spent without an AI, such as painting or reading on paper.'}
       width={448}
       busy={saving}
       onClose={onClose}
       footer={(
         <>
           {isEdit && (
-            <Button type="button" size="sm" variant="ghost" onClick={handleDelete} disabled={saving} className="mr-auto text-destructive-strong hover:bg-destructive-vivid/10 hover:text-destructive-strong">
-              <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+            <Button type="button" variant="outline" destructive className="mr-auto" onClick={handleDelete} disabled={saving}>
+              <APP_ICONS.delete />
               Delete
             </Button>
           )}
-          <Button type="button" size="sm" variant="ghost" onClick={onClose} disabled={saving}>Cancel</Button>
-          <Button type="button" size="sm" onClick={handleSave} disabled={!isValid || saving}>
-            {saving ? 'Saving…' : isEdit ? 'Save' : 'Log session'}
+          <Button type="button" variant="outline" onClick={onClose} disabled={saving}>Cancel</Button>
+          <Button type="button" onClick={handleSave} busy={saving}>
+            {isEdit ? 'Save' : 'Log session'}
           </Button>
         </>
       )}
     >
-    <div className="space-y-3 text-xs">
+    <div className="space-y-3 text-label leading-4">
       <label className="flex flex-col gap-1">
-        <span className="text-micro uppercase tracking-[0.1em] text-muted-foreground">Project / activity</span>
+        <span className="text-caption text-muted-foreground">Project or activity</span>
         <ProjectCombobox value={project} onChange={setProject} projects={knownProjects} />
       </label>
 
       <label className="flex flex-col gap-1">
-        <span className="text-micro uppercase tracking-[0.1em] text-muted-foreground">What did you do?</span>
+        <span className="text-caption text-muted-foreground">What did you do?</span>
         <InlineEditorBlock
           value={topic}
           placeholder="e.g. Studio session — landscape"
           onChange={setTopic}
           markdown={false}
           ariaLabel="What did you do?"
-          className="overflow-hidden rounded-md border border-border/50 bg-background/60 px-2 py-1.5 text-xs text-foreground focus-within:border-border"
+          className="overflow-hidden rounded-md border border-border/50 bg-background/60 px-2 py-1.5 text-label leading-4 text-foreground focus-within:border-border"
         />
       </label>
 
       <div className="grid grid-cols-2 gap-3">
         <label className="flex flex-col gap-1">
-          <span className="text-micro uppercase tracking-[0.1em] text-muted-foreground">Date</span>
-          <input
+          <span className="text-caption text-muted-foreground">Date</span>
+          <InputBlock
             type="date"
             value={date}
             onChange={e => setDate(e.target.value)}
-            className="rounded-md border border-border/50 bg-background/60 px-2 py-1.5 text-xs text-foreground focus:border-border focus:outline-none"
+            className="px-2 py-1.5 text-label leading-4"
           />
         </label>
         <label className="flex flex-col gap-1">
-          <span className="text-micro uppercase tracking-[0.1em] text-muted-foreground">Start</span>
-          <input
+          <span className="text-caption text-muted-foreground">Start</span>
+          <InputBlock
             type="time"
             value={startTime}
             onChange={e => setStartTime(e.target.value)}
-            className="rounded-md border border-border/50 bg-background/60 px-2 py-1.5 text-xs text-foreground focus:border-border focus:outline-none"
+            className="px-2 py-1.5 text-label leading-4"
           />
         </label>
       </div>
 
       <div className="flex items-end gap-3">
         <label className="flex flex-col gap-1">
-          <span className="text-micro uppercase tracking-[0.1em] text-muted-foreground">Hours</span>
-          <input
+          <span className="text-caption text-muted-foreground">Hours</span>
+          <InputBlock
             type="number" min={0} step={1} value={hours}
             onChange={e => setHours(e.target.value)}
-            className="w-20 rounded-md border border-border/50 bg-background/60 px-2 py-1.5 text-xs tabular-nums text-foreground focus:border-border focus:outline-none"
+            className="w-20 px-2 py-1.5 text-label leading-4 tabular-nums"
           />
         </label>
         <label className="flex flex-col gap-1">
-          <span className="text-micro uppercase tracking-[0.1em] text-muted-foreground">Minutes</span>
-          <input
+          <span className="text-caption text-muted-foreground">Minutes</span>
+          <InputBlock
             type="number" min={0} max={59} step={5} value={minutes}
             onChange={e => setMinutes(e.target.value)}
-            className="w-20 rounded-md border border-border/50 bg-background/60 px-2 py-1.5 text-xs tabular-nums text-foreground focus:border-border focus:outline-none"
+            className="w-20 px-2 py-1.5 text-label leading-4 tabular-nums"
           />
         </label>
         <div className="ml-auto flex items-baseline gap-1.5 pb-1.5 text-caption">
           <span className="text-muted-foreground">Duration</span>
-          <span className="tabular-nums text-foreground/85">{fmtDurationMs(durationMs)}</span>
+          <span className="tabular-nums text-foreground/85">{humanDurationBlock(durationMs)}</span>
         </div>
       </div>
 
       <div className="flex flex-col gap-1">
         <span
-          className="text-micro uppercase tracking-[0.1em] text-muted-foreground"
+          className="text-caption text-muted-foreground"
           onMouseDown={(e) => { e.preventDefault(); noteRef.current?.focus() }}
         >Note (optional)</span>
         <div
           onMouseDown={(e) => { if (e.target === e.currentTarget) { e.preventDefault(); noteRef.current?.focus() } }}
-          className="cursor-text rounded-md border border-border/50 bg-background/60 px-2 py-1.5 text-xs text-foreground focus-within:border-border"
+          className="cursor-text rounded-md border border-border/50 bg-background/60 px-2 py-1.5 text-label leading-4 text-foreground focus-within:border-border"
         >
           <InlineEditorBlock
             ref={noteRef}
@@ -291,9 +297,9 @@ export default function ManualSessionEditModalBlock({
         </div>
       </div>
 
-      {!isValid && (
-        <div className="text-caption text-warning">
-          Pick a project, a start time, and at least a minute of duration.
+      {tried && !isValid && (
+        <div role="alert" className="text-caption text-warning">
+          {!project.trim() ? 'Say which project or activity it was.' : startMs == null ? 'Give it a date and a start time.' : 'It needs at least a minute.'}
         </div>
       )}
       {error && (

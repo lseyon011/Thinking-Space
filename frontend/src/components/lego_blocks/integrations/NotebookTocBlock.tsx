@@ -1,11 +1,15 @@
+import type { NotebookTocViewMode } from '@/components/lego_blocks/hooks/shared/useNotebookPagesBlock'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { IconButtonBlock } from '@/components/lego_blocks/units/ui/TabActionsBlock'
 import { Folder, FileText, File, GripVertical, LayoutGrid, List, ChevronDown } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { isExcalidrawPathBlock } from '@/services/lego_blocks/units/excalidrawPathBlock'
 import { isPdfDocumentPathBlock } from '@/services/lego_blocks/units/pdfDocumentPathBlock'
 import { readMarkdownDocument } from '@/services/orchestrators/markdownDocumentsOrch'
-import { loadExcalidrawSvgPreviewBlock } from '@/services/lego_blocks/units/excalidrawPreviewBlock'
-import type { NotebookEntry } from '@/components/lego_blocks/hooks/shared/useNotebookEntriesBlock'
+import { loadExcalidrawSvgPreviewBlock } from '@/services/lego_blocks/integrations/excalidrawPreviewBlock'
+import { notebookPageNumbersBlock, type NotebookEntry } from '@/components/lego_blocks/hooks/shared/useNotebookEntriesBlock'
+import { SELECTED_FILE_CLASS_BLOCK } from '@/components/lego_blocks/units/ui/selectedStyleBlock'
+import { panelClassBlock } from '@/components/lego_blocks/units/ui/WorkspacePartsBlock'
 
 function getEntryIcon(entry: NotebookEntry) {
   if (entry.kind === 'folder') return Folder
@@ -22,7 +26,20 @@ function getEntryIconColor(entry: NotebookEntry): string {
   return 'text-muted-foreground'
 }
 
-export type NotebookTocViewMode = 'list' | 'grid'
+const isOrdered = (entry: NotebookEntry) => entry.kind === 'file' && /\.md$/i.test(entry.name)
+
+/** The pages of the folder a page is in, in their order. */
+function pagesBeside(items: NotebookEntry[], path: string): string[] | null {
+  const own = items.filter(item => item.kind === 'file').map(item => item.path)
+  if (own.includes(path)) return own
+  for (const item of items) {
+    const found = item.children && pagesBeside(item.children, path)
+    if (found) return found
+  }
+  return null
+}
+
+const folderOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')))
 
 type DropEdge = 'before' | 'after'
 
@@ -46,7 +63,7 @@ interface NotebookTocBlockProps {
 
 interface TocEntryProps {
   entry: NotebookEntry
-  pageCounter: { value: number }
+  pageNumbers: ReadonlyMap<string, number>
   activeEntryPath: string | null
   activePagePath: string | null
   onSelectPage: (path: string) => void
@@ -71,7 +88,7 @@ interface TocEntryProps {
 
 function TocEntry({
   entry,
-  pageCounter,
+  pageNumbers,
   activeEntryPath,
   activePagePath,
   onSelectPage,
@@ -103,10 +120,11 @@ function TocEntry({
         <button
           type="button"
           ref={(node) => registerEntryButton(entry.path, node)}
+          aria-current={isSelected ? 'page' : undefined}
           className={cn(
             'flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left transition-colors',
             isSelected
-              ? 'bg-primary/10 text-foreground'
+              ? SELECTED_FILE_CLASS_BLOCK
               : 'text-muted-foreground hover:bg-muted hover:text-foreground',
           )}
           onClick={() => {
@@ -122,7 +140,7 @@ function TocEntry({
           onKeyDown={(event) => onEntryKeyDown(entry, event)}
         >
           <Icon className={cn('h-3.5 w-3.5 shrink-0', iconColor)} />
-          <span className="truncate text-caption font-semibold uppercase tracking-wider text-muted-foreground">
+          <span className="truncate text-caption font-semibold text-muted-foreground">
             {entry.name}
           </span>
         </button>
@@ -132,7 +150,7 @@ function TocEntry({
               <TocEntry
                 key={child.path}
                 entry={child}
-                pageCounter={pageCounter}
+                pageNumbers={pageNumbers}
                 activeEntryPath={activeEntryPath}
                 activePagePath={activePagePath}
                 onSelectPage={onSelectPage}
@@ -161,7 +179,6 @@ function TocEntry({
     )
   }
 
-  const pageNum = ++pageCounter.value
   const isActive = activePagePath === entry.path
   const isDragging = draggingPath === entry.path
   const isDropTarget = dragOverPath === entry.path
@@ -181,10 +198,11 @@ function TocEntry({
       <button
         type="button"
         ref={(node) => registerEntryButton(entry.path, node)}
+        aria-current={isActive ? 'page' : undefined}
         className={cn(
-          'group flex w-full items-center gap-1 rounded-md px-1.5 py-1.5 text-left text-xs transition-colors',
+          'group flex w-full items-center gap-1 rounded-md px-1.5 py-1.5 text-left text-label leading-4 transition-colors',
           isActive
-            ? 'bg-primary/10 text-foreground font-medium'
+            ? SELECTED_FILE_CLASS_BLOCK
             : 'text-muted-foreground hover:bg-muted hover:text-foreground',
           isDragging && 'opacity-40',
         )}
@@ -197,6 +215,8 @@ function TocEntry({
         onContextMenu={onEntryContextMenu ? (event) => onEntryContextMenu(entry, event) : undefined}
         onKeyDown={(event) => onEntryKeyDown(entry, event)}
         draggable={isMarkdown}
+        title={isMarkdown ? 'Drag to move, or Option+↑ and ↓' : undefined}
+        aria-keyshortcuts={isMarkdown ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
         onDragStart={(event) => onDragStart(entry.path, event)}
         onDragEnd={onDragEnd}
       >
@@ -204,7 +224,7 @@ function TocEntry({
           <GripVertical className="h-3 w-3 shrink-0 cursor-grab opacity-0 transition-opacity group-hover:opacity-50 active:cursor-grabbing" />
         ) : null}
         <span className="w-4 shrink-0 text-right text-micro tabular-nums opacity-60">
-          {pageNum}
+          {pageNumbers.get(entry.path)}
         </span>
         <Icon className={cn('h-3.5 w-3.5 shrink-0', isActive ? iconColor : 'text-muted-foreground/70')} />
         <span className="min-w-0 truncate">{entry.name}</span>
@@ -271,11 +291,11 @@ function GridThumbnail({
         const title = lines[0]?.replace(/^#+\s*/, '') ?? entry.name
         const body = lines.slice(1, 6).join('\n')
         setThumbnail(
-          <div className="pointer-events-none flex h-full w-full flex-col overflow-hidden bg-white p-2">
-            <div className="mb-0.5 truncate text-mini font-bold leading-[9px] text-black/80">
+          <div className="pointer-events-none flex h-full w-full flex-col overflow-hidden bg-paper p-2">
+            <div className="mb-0.5 truncate text-micro font-bold leading-[9px] text-foreground">
               {title}
             </div>
-            <div className="flex-1 overflow-hidden text-[5px] leading-[7px] text-black/50">
+            <div className="flex-1 overflow-hidden text-[5px] leading-[7px] text-muted-foreground">
               {body}
             </div>
           </div>,
@@ -286,7 +306,7 @@ function GridThumbnail({
       const Icon = getEntryIcon(entry)
       const iconColor = getEntryIconColor(entry)
       setThumbnail(
-        <div className="flex h-full w-full items-center justify-center bg-white">
+        <div className="flex h-full w-full items-center justify-center bg-paper">
           <Icon className={cn('h-6 w-6', iconColor)} />
         </div>,
       )
@@ -300,11 +320,10 @@ function GridThumbnail({
     <button
       type="button"
       ref={(node) => registerEntryButton(entry.path, node)}
+      aria-current={isActive ? 'page' : undefined}
       className={cn(
-        'group flex flex-col overflow-hidden rounded-md border transition-all text-left',
-        isActive
-          ? 'border-primary ring-2 ring-primary/30'
-          : 'border-border/50 hover:border-border hover:shadow-sm',
+        'group flex flex-col overflow-hidden text-left',
+        panelClassBlock({ press: true, picked: isActive }),
       )}
       onClick={onClick}
       onPointerDown={onPointerDown}
@@ -318,7 +337,7 @@ function GridThumbnail({
       <div className="aspect-[4/3] w-full overflow-hidden bg-background">
         {loaded ? thumbnail : (
           <div className="flex h-full w-full items-center justify-center">
-            <div className="h-3 w-3 animate-pulse rounded-full bg-muted-foreground/20" />
+            <div className="ltm-waiting-soon h-3 w-3 rounded-full bg-foreground/[0.07]" />
           </div>
         )}
       </div>
@@ -332,6 +351,7 @@ function GridThumbnail({
 
 interface GridViewProps {
   entries: NotebookEntry[]
+  pageNumbers: ReadonlyMap<string, number>
   activeEntryPath: string | null
   activePagePath: string | null
   onSelectPage: (path: string) => void
@@ -348,6 +368,7 @@ interface GridViewProps {
 
 function GridView({
   entries,
+  pageNumbers,
   activeEntryPath,
   activePagePath,
   onSelectPage,
@@ -361,7 +382,7 @@ function GridView({
   onEntryPointerUp,
   onEntryClickCapture,
 }: GridViewProps) {
-  function renderGridEntries(items: NotebookEntry[], pageCounter: { value: number }) {
+  function renderGridEntries(items: NotebookEntry[]) {
     const result: React.ReactNode[] = []
 
     for (const entry of items) {
@@ -381,7 +402,7 @@ function GridView({
               className={cn(
                 'flex w-full items-center gap-1.5 rounded-md px-1 py-1 text-left transition-colors',
                 activeEntryPath === entry.path
-                  ? 'bg-primary/10 text-foreground'
+                  ? SELECTED_FILE_CLASS_BLOCK
                   : 'text-muted-foreground hover:bg-muted hover:text-foreground',
               )}
               onClick={() => {
@@ -398,26 +419,25 @@ function GridView({
             >
               <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
               <Folder className="h-3 w-3 shrink-0 text-tone-blue-vivid" />
-              <span className="truncate text-caption font-semibold uppercase tracking-wider text-muted-foreground">
+              <span className="truncate text-caption font-semibold text-muted-foreground">
                 {entry.name}
               </span>
-              <span className="text-micro text-muted-foreground/60">{childCount}</span>
+              <span className="text-micro text-muted-foreground">{childCount}</span>
             </button>
           </div>,
         )
 
         if (entry.children && entry.children.length > 0) {
-          result.push(...renderGridEntries(entry.children, pageCounter))
+          result.push(...renderGridEntries(entry.children))
         }
         continue
       }
 
-      pageCounter.value += 1
       result.push(
         <GridThumbnail
           key={entry.path}
           entry={entry}
-          pageNumber={pageCounter.value}
+          pageNumber={pageNumbers.get(entry.path) ?? 0}
           isActive={activePagePath === entry.path}
           onClick={() => onSelectPage(entry.path)}
           onContextMenu={onEntryContextMenu ? (event) => onEntryContextMenu(entry, event) : undefined}
@@ -436,7 +456,7 @@ function GridView({
 
   return (
     <div className="grid grid-cols-2 gap-2 px-2 py-2">
-      {renderGridEntries(entries, { value: 0 })}
+      {renderGridEntries(entries)}
     </div>
   )
 }
@@ -461,7 +481,8 @@ function NotebookTocBlock({
   const [draggingPath, setDraggingPath] = useState<string | null>(null)
   const [dragOverPath, setDragOverPath] = useState<string | null>(null)
   const [dragOverEdge, setDragOverEdge] = useState<DropEdge | null>(null)
-  const pageCounter = { value: 0 }
+  const [moved, setMoved] = useState('')
+  const pageNumbers = useMemo(() => notebookPageNumbersBlock(entries), [entries])
   const entryButtonRefs = useRef(new Map<string, HTMLButtonElement>())
   const longPressTimerRef = useRef<number | null>(null)
   const longPressTargetRef = useRef<{ entry: NotebookEntry; x: number; y: number } | null>(null)
@@ -539,6 +560,19 @@ function NotebookTocBlock({
   const onEntryKeyDown = useCallback((entry: NotebookEntry, event: React.KeyboardEvent<HTMLButtonElement>) => {
     const currentIndex = visibleEntries.findIndex((item) => item.path === entry.path)
 
+    // As a line moves in an editor: what a drag does, by keyboard.
+    if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+      event.preventDefault()
+      const pages = isOrdered(entry) && onReorderFiles ? pagesBeside(entries, entry.path) : null
+      const from = pages?.indexOf(entry.path) ?? 0
+      const to = from + (event.key === 'ArrowUp' ? -1 : 1)
+      if (!pages || to < 0 || to >= pages.length) return
+      const ordered = pages.filter(path => path !== entry.path)
+      ordered.splice(to, 0, entry.path)
+      onReorderFiles?.(folderOf(entry.path), ordered)
+      setMoved(`${entry.name}, ${to + 1} of ${pages.length}`)
+      return
+    }
     if (event.key === 'ArrowDown') {
       event.preventDefault()
       focusEntry(visibleEntries[currentIndex + 1])
@@ -574,7 +608,7 @@ function NotebookTocBlock({
       event.preventDefault()
       openEntryContextMenuFromKeyboard(entry)
     }
-  }, [focusEntry, onSelectFolder, onSelectPage, onToggleFolder, openEntryContextMenuFromKeyboard, visibleEntries])
+  }, [entries, focusEntry, onReorderFiles, onSelectFolder, onSelectPage, onToggleFolder, openEntryContextMenuFromKeyboard, visibleEntries])
 
   const handleDragStart = useCallback((path: string, event: React.DragEvent) => {
     setDraggingPath(path)
@@ -606,38 +640,8 @@ function NotebookTocBlock({
       return
     }
 
-    const sourceDir = draggingPath.includes('/') ? draggingPath.slice(0, draggingPath.lastIndexOf('/')) : ''
-    const targetDir = targetPath.includes('/') ? targetPath.slice(0, targetPath.lastIndexOf('/')) : ''
-    if (sourceDir !== targetDir) {
-      setDraggingPath(null)
-      setDragOverPath(null)
-      setDragOverEdge(null)
-      return
-    }
-
-    function getFilePaths(items: NotebookEntry[]): string[] | null {
-      for (const item of items) {
-        if (item.kind === 'folder' && item.children) {
-          const directFiles = item.children.filter((child) => child.kind === 'file').map((child) => child.path)
-          if (draggingPath && directFiles.includes(draggingPath) && directFiles.includes(targetPath)) {
-            return directFiles
-          }
-          const nested = getFilePaths(item.children)
-          if (nested) return nested
-        }
-      }
-      return null
-    }
-
-    let filePaths = getFilePaths(entries)
-    if (!filePaths) {
-      const rootFiles = entries.filter((entry) => entry.kind === 'file').map((entry) => entry.path)
-      if (rootFiles.includes(draggingPath) && rootFiles.includes(targetPath)) {
-        filePaths = rootFiles
-      }
-    }
-
-    if (!filePaths) {
+    const filePaths = pagesBeside(entries, draggingPath)
+    if (!filePaths?.includes(targetPath)) {
       setDraggingPath(null)
       setDragOverPath(null)
       setDragOverEdge(null)
@@ -648,7 +652,7 @@ function NotebookTocBlock({
     const targetIdx = ordered.indexOf(targetPath)
     const insertIdx = dragOverEdge === 'before' ? targetIdx : targetIdx + 1
     ordered.splice(insertIdx, 0, draggingPath)
-    onReorderFiles(sourceDir, ordered)
+    onReorderFiles(folderOf(draggingPath), ordered)
 
     setDraggingPath(null)
     setDragOverPath(null)
@@ -662,39 +666,16 @@ function NotebookTocBlock({
   }, [])
 
   return (
-    <nav className="flex h-full min-h-0 flex-col">
+    <nav aria-label="Pages" className="flex h-full min-h-0 flex-col">
+      <span role="status" className="sr-only">{moved}</span>
       {showHeader ? (
         <div className="flex shrink-0 items-center gap-1 border-b border-border/50 px-2 py-1.5">
-          <h3 className="flex-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          <h3 className="flex-1 text-label font-medium text-muted-foreground">
             Pages
-            <span className="ml-1.5 font-normal normal-case tracking-normal opacity-60">{totalPages}</span>
+            <span className="ml-1.5 font-normal tabular-nums">{totalPages}</span>
           </h3>
-          <button
-            type="button"
-            className={cn(
-              'rounded p-1 transition-colors',
-              viewMode === 'grid'
-                ? 'bg-muted text-foreground'
-                : 'text-muted-foreground hover:text-foreground',
-            )}
-            onClick={() => onViewModeChange('grid')}
-            title="Grid view"
-          >
-            <LayoutGrid className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            className={cn(
-              'rounded p-1 transition-colors',
-              viewMode === 'list'
-                ? 'bg-muted text-foreground'
-                : 'text-muted-foreground hover:text-foreground',
-            )}
-            onClick={() => onViewModeChange('list')}
-            title="List view"
-          >
-            <List className="h-3.5 w-3.5" />
-          </button>
+          <IconButtonBlock icon={LayoutGrid} label="Grid view" size="sm" on={viewMode === 'grid'} onClick={() => onViewModeChange('grid')} />
+          <IconButtonBlock icon={List} label="List view" size="sm" on={viewMode === 'list'} onClick={() => onViewModeChange('list')} />
         </div>
       ) : null}
 
@@ -702,6 +683,7 @@ function NotebookTocBlock({
         {viewMode === 'grid' ? (
           <GridView
             entries={entries}
+            pageNumbers={pageNumbers}
             activeEntryPath={activeEntryPath}
             activePagePath={activePagePath}
             onSelectPage={onSelectPage}
@@ -720,7 +702,7 @@ function NotebookTocBlock({
             <TocEntry
               key={entry.path}
               entry={entry}
-              pageCounter={pageCounter}
+              pageNumbers={pageNumbers}
               activeEntryPath={activeEntryPath}
               activePagePath={activePagePath}
               onSelectPage={onSelectPage}

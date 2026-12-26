@@ -14,8 +14,10 @@
 // First run on a fresh machine backfills the whole ~28-day window in one
 // shot (cursor starts at 0). Subsequent runs are O(new rows only).
 
+import * as fs from 'fs';
 import * as fsPromises from 'fs/promises';
 import * as path from 'path';
+import { appendLinesSyncBlock } from './appendLinesBlock';
 
 import {
   appleScreenTimeAvailableBlock,
@@ -136,11 +138,7 @@ async function appendDayFile(
   day: string,
   events: AppleScreenTimeEvent[],
 ): Promise<void> {
-  if (events.length === 0) return;
-  await fsPromises.mkdir(dir, { recursive: true });
-  const file = path.join(dir, `${day}.jsonl`);
-  const payload = events.map(e => JSON.stringify(e)).join('\n') + '\n';
-  await fsPromises.appendFile(file, payload, 'utf-8');
+  appendLinesSyncBlock(path.join(dir, `${day}.jsonl`), events.map(e => JSON.stringify(e)));
 }
 
 async function dumpStream(
@@ -193,7 +191,7 @@ export async function harvestAppleScreenTimeBlock(
   vaultRoot: string,
   streams: readonly string[] = DEFAULT_TRACKED_STREAMS,
 ): Promise<AppleScreenTimeHarvestResult> {
-  if (!vaultRoot) return { perStream: [] };
+  if (!vaultRoot || !fs.existsSync(vaultRoot)) return { perStream: [] }; // moved, or its disk is out: it is not made again
   if (!appleScreenTimeAvailableBlock()) {
     return { perStream: [], unavailable: true };
   }

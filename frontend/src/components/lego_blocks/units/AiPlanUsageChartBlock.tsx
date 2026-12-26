@@ -1,22 +1,19 @@
-import { useEffect, useMemo, useState } from 'react'
-import {
-  Bar,
-  CartesianGrid,
-  ComposedChart,
-  ReferenceArea,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts'
+import { appLocaleBlock } from '@/services/lego_blocks/units/regionFormatBlock'
+import { memo, useMemo } from 'react'
+import { useElementSizeBlock } from '@/components/lego_blocks/hooks/shared/useElementSizeBlock'
+import { ScienceChartBlock } from '@/components/lego_blocks/units/ui/ScienceChartBlock'
+import type { ScienceBarRowBlock, ScienceBarSeriesBlock } from '@/components/lego_blocks/units/ui/scienceChartTypesBlock'
 import {
   formatPlanUsagePctBlock,
+  planUsageWeekLabelsBlock,
   type PlanUsageDayBlock,
   type PlanUsageWeekBlock,
 } from '@/services/lego_blocks/units/aiPlanUsageHistoryBlock'
-import { CHART_GUTTER_PX, LEGEND_TOP_PROJECTS, getProjectColor } from '@/components/lego_blocks/units/aiActivityColorsBlock'
+import ChartAsTableBlock from '@/components/lego_blocks/units/ChartAsTableBlock'
+import { CHART_GUTTER_PX, CHART_ROOM_CLASS_BLOCK, LEGEND_TOP_PROJECTS, REST_SURFACE_BLOCK, getProjectColor, projectSurfaceBlock } from '@/components/lego_blocks/units/aiActivityColorsBlock'
 import { projectLabelBlock } from '@/services/lego_blocks/units/projectRegistryBlock'
 import { useDarkModeClassBlock } from '@/components/lego_blocks/hooks/shared/useDarkModeClassBlock'
+import { chartPartsBlock } from '@/services/lego_blocks/units/chartPaletteBlock'
 
 interface AiPlanUsageChartBlockProps {
   /** One row per day on the x-axis, oldest first. */
@@ -31,51 +28,96 @@ interface AiPlanUsageChartBlockProps {
   weeks?: readonly PlanUsageWeekBlock[]
 }
 
-interface WeekSpanBlock {
-  x1: string
-  x2: string
-  label: string | null
-  shaded: boolean
-}
-
 /** Past this many weeks on screen, only a week over the limit is labelled. */
 const LABEL_EVERY_WEEK_UP_TO = 8
 
 /** Which visible days fall in each week: a day belongs to the week its noon is in. */
-function weekSpansBlock(days: PlanUsageDayBlock[], weeks: readonly PlanUsageWeekBlock[]): WeekSpanBlock[] {
-  const spans: Array<{ week: PlanUsageWeekBlock; x1: string; x2: string }> = []
+function weekSpansBlock(days: PlanUsageDayBlock[], weeks: readonly PlanUsageWeekBlock[], plotPx: number) {
+  const spans: Array<{ week: PlanUsageWeekBlock; x1: string; x2: string; days: number }> = []
   for (const day of days) {
     const noon = new Date(`${day.date}T12:00:00`).getTime() / 1000
     const week = weeks.find(w => noon >= w.startsAt && noon < w.endsAt)
     if (!week) continue
     const last = spans[spans.length - 1]
-    if (last?.week === week) last.x2 = day.date
-    else spans.push({ week, x1: day.date, x2: day.date })
+    if (last?.week === week) { last.x2 = day.date; last.days++ }
+    else spans.push({ week, x1: day.date, x2: day.date, days: 1 })
   }
   const labelAll = spans.length <= LABEL_EVERY_WEEK_UP_TO
-  return spans.map(({ week, x1, x2 }) => ({
-    x1,
-    x2,
+  const labels = planUsageWeekLabelsBlock(spans.map(({ week, days: count }) => ({
     // A week whose start the capture missed has a total that is too low.
-    label: week.complete && (labelAll || week.pct > 100) ? `${formatPlanUsagePctBlock(week.pct)} this week` : null,
+    pct: week.complete && (labelAll || week.pct > 100) ? week.pct : null,
+    widthPx: (plotPx / days.length) * count,
+  })))
+  return spans.map(({ week, x1, x2 }, i) => ({
+    from: x1,
+    to: x2,
+    label: labels[i] ?? undefined,
     // Every other week by its own reset, so a band keeps its shade as the range moves.
-    shaded: Math.round(week.endsAt / (7 * 24 * 60 * 60)) % 2 === 0,
+    isShaded: Math.round(week.endsAt / (7 * 24 * 60 * 60)) % 2 === 0,
   }))
 }
 
-/** Dataset key for usage no known session accounts for. Not a project name. */
-const UNATTRIBUTED_KEY = '__unattributed'
-const UNATTRIBUTED_COLOR = 'rgba(148,163,184,0.45)'
-
-function formatTickDate(iso: string): string {
-  const d = new Date(iso + 'T00:00:00')
-  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+/** One colour in a day's bar. `project` is null for usage no known session accounts for. */
+interface UsagePartBlock {
+  project: string | null
+  agent: boolean
+  pct: number
 }
+
+/** One day: what it used in all, and of what, lowest first. */
+interface UsageDayRowBlock {
+  date: string
+  total: number
+  parts: UsagePartBlock[]
+}
+
+const OF_THE_WEEK = { name: '', format: (value: number) => `${value}%`, isWhole: true }
+const partNameBlock = ({ project, agent }: Pick<UsagePartBlock, 'project' | 'agent'>) => (project === null ? 'Not from a session here' : `${projectLabelBlock(project)}${agent ? ' · agents' : ''}`)
+/** The mark before a part's name: striped for what agents did, as in the bar. */
+function markOf({ project, agent }: UsagePartBlock, isDark: boolean): string {
+  const color = project === null ? chartPartsBlock(isDark).rest : getProjectColor(project, isDark).stroke
+  return agent ? `repeating-linear-gradient(45deg, ${color} 0 2px, transparent 2px 4px)` : color
+}
+const partKeyBlock = (part: UsagePartBlock) => `${part.project === null ? 'rest' : `project:${part.project}`}${part.agent ? ':agent' : ''}`
+
+const TICK_DATE = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
+const formatTickDate = (iso: string) => TICK_DATE.format(new Date(iso + 'T00:00:00'))
 
 function formatTooltipDate(iso: string): string {
   const d = new Date(iso + 'T00:00:00')
-  return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
+  return d.toLocaleDateString(appLocaleBlock(), { weekday: 'short', month: 'short', day: 'numeric' })
 }
+
+/** The projects that used the most, and how many more there are. */
+function UsageLegendBlock({ rows, more, isDark }: { rows: Array<[string, number]>; more: number; isDark: boolean }) {
+  if (rows.length === 0) return null
+  return (
+    <div data-activity-names="" className="mt-4 flex flex-wrap gap-x-5 gap-y-1.5 text-caption"
+      style={{ paddingLeft: CHART_GUTTER_PX }}>
+      {rows.map(([name, pct]) => (
+        <span key={name} className="inline-flex items-baseline gap-1.5">
+          <span
+            className="h-1.5 w-1.5 shrink-0 self-center rounded-full"
+            style={{ background: getProjectColor(name, isDark).stroke }}
+          />
+          <span className="text-muted-foreground">{projectLabelBlock(name)}</span>
+          <span className="tabular-nums text-foreground/80">{formatPlanUsagePctBlock(pct)}</span>
+        </span>
+      ))}
+      {more > 0 && <span className="text-muted-foreground">+{more} more</span>}
+    </div>
+  )
+}
+
+/** The same days in words, for who hears the page: the arrow keys show a day's card, which nothing reads out. */
+const usageRows = (rows: UsageDayRowBlock[]) => rows.map(({ date, total, parts }) => ({
+  key: date,
+  cells: [
+    formatTooltipDate(date),
+    formatPlanUsagePctBlock(total),
+    [...parts].reverse().map(part => `${part.project === null ? 'Not from a session here' : projectLabelBlock(part.project)}${part.agent ? ', agents' : ''} ${formatPlanUsagePctBlock(part.pct)}`).join('; '),
+  ],
+}))
 
 /**
  * How much of the weekly plan limit each day used, stacked by project.
@@ -84,10 +126,7 @@ function formatTooltipDate(iso: string): string {
  * so the two read as one pair: Trend is the time spent, this is what that time
  * cost against the plan.
  */
-/** Data-key suffix for a project's agent part. A NUL can't occur in a name. */
-const AGENT_SUFFIX = '\u0000agent'
-
-export default function AiPlanUsageChartBlock({
+function AiPlanUsageChartBlock({
   days,
   filterProject = null,
   weeks = [],
@@ -119,208 +158,70 @@ export default function AiPlanUsageChartBlock({
 
   const data = useMemo(
     () =>
-      days.map(day => {
-        const row: Record<string, number | string> = { date: day.date }
-        // Each project is two stacked parts of one total: the person's (solid)
-        // and the agents' (hatched). They share one limit, so both always show.
-        for (const name of projects) {
-          const agent = day.agentByProject?.[name] ?? 0
-          row[name] = Math.max(0, (day.byProject[name] ?? 0) - agent)
-          if (agent > 0) row[`${name}${AGENT_SUFFIX}`] = agent
+      days.map((day): UsageDayRowBlock => {
+        const parts: UsagePartBlock[] = []
+        // Each project is two stacked parts of one total: the person's (solid) and the agents'
+        // (hatched), right on top. They share one limit, so both always show.
+        for (const project of projects) {
+          const agent = day.agentByProject?.[project] ?? 0
+          parts.push(
+            { project, agent: false, pct: Math.max(0, (day.byProject[project] ?? 0) - agent) },
+            { project, agent: true, pct: agent },
+          )
         }
-        if (showUnattributed) row[UNATTRIBUTED_KEY] = day.unattributed
-        return row
+        if (showUnattributed) parts.push({ project: null, agent: false, pct: day.unattributed })
+        const drawn = parts.filter(part => part.pct > 0)
+        return { date: day.date, total: drawn.reduce((sum, part) => sum + part.pct, 0), parts: drawn }
       }),
     [days, projects, showUnattributed],
   )
 
-  const yMax = useMemo(() => {
-    let max = 0
-    for (const row of data) {
-      let sum = 0
-      for (const [key, value] of Object.entries(row)) {
-        if (key !== 'date') sum += value as number
-      }
-      if (sum > max) max = sum
+  // A colour for each kind of part there is, in the order of the pile: a project's own, then its agents' striped on it.
+  const { series, rows } = useMemo(() => {
+    const there = new Map(data.flatMap(day => day.parts.map(part => [partKeyBlock(part), part] as const)))
+    const order = [...projects.flatMap(project => [{ project, agent: false }, { project, agent: true }]), { project: null, agent: false }]
+      .map(part => there.get(partKeyBlock({ ...part, pct: 0 }))).filter(part => part !== undefined)
+    return {
+      series: order.map((part): ScienceBarSeriesBlock => ({ key: partKeyBlock(part), name: partNameBlock(part), isHatched: part.agent, color: part.project === null ? REST_SURFACE_BLOCK : projectSurfaceBlock(part.project) })),
+      rows: data.map((day): ScienceBarRowBlock => {
+        const own = new Map(day.parts.map(part => [partKeyBlock(part), part.pct]))
+        return { key: day.date, name: formatTickDate(day.date), values: order.map(part => own.get(partKeyBlock(part)) ?? null), total: day.parts.length > 0 ? day.total : null }
+      }),
     }
-    return Math.max(4, Math.ceil(max * 1.15))
-  }, [data])
-
-  const spans = useMemo(() => weekSpansBlock(days, weeks), [days, weeks])
-
-  const { hostRef, isDark } = useDarkModeClassBlock()
-  const [ready, setReady] = useState(false)
-  useEffect(() => {
-    const node = hostRef.current
-    if (!node) return
-    const tick = () => setReady(node.clientWidth > 0 && node.clientHeight > 0)
-    tick()
-    const obs = new ResizeObserver(tick)
-    obs.observe(node)
-    return () => obs.disconnect()
-  }, [hostRef])
+  }, [data, projects])
+  const byDate = useMemo(() => new Map(data.map(day => [day.date, day])), [data])
+  const { hostRef, isDark } = useDarkModeClassBlock<HTMLDivElement>()
+  const { width } = useElementSizeBlock(hostRef)
+  const spans = useMemo(() => weekSpansBlock(days, weeks, width - 2 * CHART_GUTTER_PX), [days, weeks, width])
 
   return (
-    <div className="min-w-0">
-    <div ref={hostRef} className="h-44 min-w-0">
-      {ready && (
-        <ResponsiveContainer
-          width="100%"
-          height="100%"
-          minWidth={1}
-          minHeight={1}
-          initialDimension={{ width: 1, height: 1 }}
-        >
-          <ComposedChart
-            data={data}
-            margin={{ top: spans.some(span => span.label) ? 22 : 8, right: CHART_GUTTER_PX, bottom: 0, left: 0 }}
-          >
-            <CartesianGrid stroke="rgba(148,163,184,0.08)" vertical={false} />
-            <XAxis
-              dataKey="date"
-              tick={{ fontSize: 10, fill: 'rgba(148,163,184,0.7)' }}
-              tickLine={false}
-              axisLine={false}
-              interval="preserveStartEnd"
-              tickFormatter={formatTickDate}
-              minTickGap={24}
-            />
-            <YAxis
-              domain={[0, yMax]}
-              tick={{ fontSize: 10, fill: 'rgba(148,163,184,0.7)' }}
-              tickLine={false}
-              axisLine={false}
-              // Same width as the Trend chart's axis, so the two plots' bars
-              // sit on the same dates down the card.
-              width={CHART_GUTTER_PX}
-              allowDecimals={false}
-              tickFormatter={(v: number) => `${v}%`}
-            />
-            <Tooltip
-              cursor={{ fill: 'rgba(148,163,184,0.08)' }}
-              content={({ active, payload, label }) => {
-                if (!active || !payload || payload.length === 0) return null
-                const rows = payload
-                  .filter(p => typeof p.value === 'number' && (p.value as number) > 0)
-                  .reverse()
-                if (rows.length === 0) return null
-                const total = rows.reduce((n, r) => n + (r.value as number), 0)
-                return (
-                  <div className="rounded-lg border border-border/60 bg-background/95 px-3 py-2 text-xs shadow-lg backdrop-blur">
-                    <div className="flex items-baseline gap-3 text-foreground/70">
-                      <span>{formatTooltipDate(String(label))}</span>
-                      <span className="ml-auto tabular-nums text-foreground/85">
-                        {formatPlanUsagePctBlock(total)} of the week
-                      </span>
-                    </div>
-                    <div className="mt-1 space-y-0.5">
-                      {rows.map(row => {
-                        const rawKey = String(row.dataKey)
-                        const unattributed = rawKey === UNATTRIBUTED_KEY
-                        const isAgent = rawKey.endsWith(AGENT_SUFFIX)
-                        const key = isAgent ? rawKey.slice(0, -AGENT_SUFFIX.length) : rawKey
-                        const stroke = unattributed
-                          ? UNATTRIBUTED_COLOR
-                          : getProjectColor(key, isDark).stroke
-                        return (
-                          <div key={rawKey} className="flex items-baseline gap-2">
-                            <span
-                              className="h-2 w-2 rounded-full"
-                              style={isAgent ? { boxShadow: `inset 0 0 0 1px ${stroke}` } : { background: stroke }}
-                            />
-                            <span className="text-foreground/80">
-                              {unattributed ? 'Not from a session here' : projectLabelBlock(key)}
-                              {isAgent && <span className="text-muted-foreground/70"> · agents</span>}
-                            </span>
-                            <span
-                              className="ml-auto tabular-nums"
-                              style={unattributed ? undefined : { color: stroke }}
-                            >
-                              {formatPlanUsagePctBlock(row.value as number)}
-                            </span>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  </div>
-                )
-              }}
-            />
-            {spans.map(span => (
-              <ReferenceArea
-                key={span.x1}
-                x1={span.x1}
-                x2={span.x2}
-                fill={span.shaded ? 'rgba(148,163,184,0.07)' : 'transparent'}
-                fillOpacity={1}
-                ifOverflow="visible"
-                label={
-                  span.label
-                    ? { value: span.label, position: 'top', fontSize: 10, fill: 'rgba(148,163,184,0.85)' }
-                    : undefined
-                }
-              />
-            ))}
-            <defs>
-              {projects.map((name, i) => (
-                <pattern key={name} id={`plan-agent-hatch-${i}`} patternUnits="userSpaceOnUse" width="6" height="6" patternTransform="rotate(45)">
-                  <rect width="3" height="6" fill={getProjectColor(name, isDark).fill} />
-                </pattern>
-              ))}
-            </defs>
-            {projects.flatMap((name, i) => [
-              <Bar
-                key={name}
-                dataKey={name}
-                stackId="1"
-                fill={getProjectColor(name, isDark).fill}
-                fillOpacity={1}
-                isAnimationActive
-                animationDuration={550}
-                animationEasing="ease-out"
-              />,
-              // The agents' part sits right on top of the same project's
-              // solid part, hatched — the mark agent time has everywhere.
-              <Bar
-                key={`${name}${AGENT_SUFFIX}`}
-                dataKey={`${name}${AGENT_SUFFIX}`}
-                stackId="1"
-                fill={`url(#plan-agent-hatch-${i})`}
-                isAnimationActive
-                animationDuration={550}
-                animationEasing="ease-out"
-              />,
-            ])}
-            {showUnattributed && (
-              <Bar
-                dataKey={UNATTRIBUTED_KEY}
-                stackId="1"
-                fill={UNATTRIBUTED_COLOR}
-                isAnimationActive
-                animationDuration={550}
-                animationEasing="ease-out"
-              />
-            )}
-          </ComposedChart>
-        </ResponsiveContainer>
-      )}
-    </div>
-    {legend.length > 0 && (
-      <div className="mt-4 flex flex-wrap gap-x-5 gap-y-1.5 text-caption"
-        style={{ paddingLeft: CHART_GUTTER_PX }}>
-        {legend.map(([name, pct]) => (
-          <span key={name} className="inline-flex items-baseline gap-1.5">
-            <span
-              className="h-1.5 w-1.5 shrink-0 self-center rounded-full"
-              style={{ background: getProjectColor(name, isDark).stroke }}
-            />
-            <span className="text-muted-foreground">{projectLabelBlock(name)}</span>
-            <span className="tabular-nums text-foreground/80">{formatPlanUsagePctBlock(pct)}</span>
-          </span>
-        ))}
-        {legendMore > 0 && <span className="text-muted-foreground/60">+{legendMore} more</span>}
-      </div>
-    )}
+    <div ref={hostRef} className="relative min-w-0">
+    <ChartAsTableBlock caption="Weekly limit used each day" head={['Day', 'Used', 'By']} rows={usageRows(data)} />
+    <ScienceChartBlock
+      bare
+      kind="bars"
+      layout="stack"
+      isTime
+      isQuiet
+      legend={false}
+      tall={150}
+      className={CHART_ROOM_CLASS_BLOCK}
+      title="Plan use over time"
+      measure={OF_THE_WEEK}
+      say={formatPlanUsagePctBlock}
+      series={series}
+      rows={rows}
+      spans={spans}
+      tip={row => ({
+        title: formatTooltipDate(row.key),
+        side: `${formatPlanUsagePctBlock(row.total ?? 0)} of the week`,
+        rows: [...byDate.get(row.key)?.parts ?? []].reverse().map(part => ({ key: partKeyBlock(part), name: partNameBlock(part), value: formatPlanUsagePctBlock(part.pct), color: markOf(part, isDark) })),
+      })}
+    />
+    <UsageLegendBlock rows={legend} more={legendMore} isDark={isDark} />
     </div>
   )
 }
+
+// Drawn again only when its own days, weeks or project change, not with every redraw of the panel around it.
+export default memo(AiPlanUsageChartBlock)
