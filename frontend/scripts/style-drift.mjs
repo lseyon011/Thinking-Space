@@ -24,7 +24,7 @@ export const SRC = join(HERE, '../src')
 export const BASELINE = join(HERE, '../tests/styleDriftBaseline.json')
 
 // Separate repositories most checkouts do not have (see privateFolderSeam.test.ts).
-const ABSENT = ['personal_extension/thinkingspace-personal', 'personal_extension/my-tabs', 'personal_extension/realestate']
+const ABSENT = ['personal_extension/thinkingspace-personal', 'personal_extension/my-tabs']
 const SKIP = ['vendor']
 /** The piece itself may draw one. */
 const LABEL_PIECE = 'ChipBadgeBlock.tsx'

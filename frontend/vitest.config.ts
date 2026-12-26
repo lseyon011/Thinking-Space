@@ -62,7 +62,6 @@ export default defineConfig({
     include: [
       'tests/**/*.test.{ts,tsx}',
       'src/personal_extension/thinkingspace-personal/tests/**/*.test.{ts,tsx}',
-      'src/personal_extension/realestate/tests/**/*.test.{ts,tsx}',
       'src/personal_extension/thinkingspace-personal/tabs/*/tests/**/*.test.{ts,tsx}',
       'src/personal_extension/my-tabs/*/tests/**/*.test.{ts,tsx}',
       'src/personal_extension/example-tabs/*/tests/**/*.test.{ts,tsx}',

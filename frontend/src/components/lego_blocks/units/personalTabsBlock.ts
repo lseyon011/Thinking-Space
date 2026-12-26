@@ -37,15 +37,13 @@ import { registerTabDataFoldersBlock } from '@/services/lego_blocks/units/tabDat
 const OWN_TAB_MODULES = import.meta.glob('../../../personal_extension/my-tabs/*/tab.{ts,tsx}', { eager: true })
 const PRIVATE_TAB_MODULES = import.meta.glob('../../../personal_extension/thinkingspace-personal/tabs/*/tab.{ts,tsx}', { eager: true })
 const PRIVATE_OLDER_TAB_MODULES = import.meta.glob('../../../personal_extension/thinkingspace-personal/*.tab.{ts,tsx}', { eager: true })
-// personal_extension/realestate/<id>.tab.tsx: the same, for this fork's own private repository.
-const REALESTATE_TAB_MODULES = import.meta.glob('../../../personal_extension/realestate/*.tab.{ts,tsx}', { eager: true })
 const EXAMPLE_TAB_MODULES = import.meta.glob('../../../personal_extension/example-tabs/*/tab.{ts,tsx}', { eager: true })
 
 const examples = collectPersonalTabsBlock(EXAMPLE_TAB_MODULES)
 const tried = new Set(shownExampleTabsBlock())
 const triedModules = Object.fromEntries(Object.entries(EXAMPLE_TAB_MODULES).filter(([path]) => tried.has(path.split('/').slice(-2)[0])))
 
-const collected = collectPersonalTabsBlock({ ...triedModules, ...OWN_TAB_MODULES, ...PRIVATE_TAB_MODULES, ...(IS_STATIC_WEB_BUILD_BLOCK ? {} : { ...PRIVATE_OLDER_TAB_MODULES, ...REALESTATE_TAB_MODULES }) })
+const collected = collectPersonalTabsBlock({ ...triedModules, ...OWN_TAB_MODULES, ...PRIVATE_TAB_MODULES, ...(IS_STATIC_WEB_BUILD_BLOCK ? {} : PRIVATE_OLDER_TAB_MODULES) })
 
 // Each tab's declared data folders are known from here on: the file functions
 // check against them, and the unindexed ones are left out of the vault index.
